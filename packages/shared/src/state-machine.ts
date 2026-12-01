@@ -1,4 +1,4 @@
-import type { AgentEvent, Session, SessionStatus } from './types.js';
+import { TOKEN_FIELDS, type AgentEvent, type Session, type SessionStatus } from './types.js';
 
 const TERMINAL: SessionStatus[] = ['done'];
 
@@ -12,7 +12,7 @@ export function createSession(ev: AgentEvent): Session {
     startedAt: ev.ts,
     lastEventAt: ev.ts,
     pendingApprovalIds: [],
-    tokens: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 },
+    tokens: {},
   };
 }
 
@@ -35,7 +35,7 @@ export function reduceSession(prev: Session | undefined, ev: AgentEvent): Sessio
     ...base,
     tokens: { ...base.tokens },
     pendingApprovalIds: [...base.pendingApprovalIds],
-    lastEventAt: Math.max(base.lastEventAt, ev.ts),
+    lastEventAt: ev.type === 'usage' && ev.usageMode === 'total' ? base.lastEventAt : Math.max(base.lastEventAt, ev.ts),
   };
   if (ev.title) s.title = ev.title;
   if (ev.cwd) s.cwd = ev.cwd;
@@ -108,10 +108,13 @@ export function reduceSession(prev: Session | undefined, ev: AgentEvent): Sessio
       break;
     case 'usage':
       if (ev.usage) {
-        s.tokens.input += ev.usage.input ?? 0;
-        s.tokens.output += ev.usage.output ?? 0;
-        s.tokens.cacheRead += ev.usage.cacheRead ?? 0;
-        s.tokens.cacheCreation += ev.usage.cacheCreation ?? 0;
+        if (ev.usageMode === 'total') s.tokens = {};
+        for (const field of TOKEN_FIELDS) {
+          const count = ev.usage[field];
+          if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) {
+            s.tokens[field] = (s.tokens[field] ?? 0) + count;
+          }
+        }
       }
       break;
   }

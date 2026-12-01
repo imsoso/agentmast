@@ -5,6 +5,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { MAX_APPROVAL_REPLY_LENGTH, type AgentEvent, type ApprovalRequest, type ClientMessage, type Decision } from '@agentdeck/shared';
 import { DEFAULT_APPROVAL_TIMEOUT_SEC, MAX_APPROVAL_TIMEOUT_SEC } from '../approval-limits.js';
+import { TranscriptUsage } from '../tokens/transcripts.js';
 import type { Bus } from './bus.js';
 
 export interface ServerOptions {
@@ -83,6 +84,7 @@ function readDecision(approvalId: unknown, value: unknown): Pick<Decision, 'appr
 
 export function startServer(opts: ServerOptions) {
   const { bus } = opts;
+  const transcripts = bus.mode === 'live' ? new TranscriptUsage(event => bus.ingest(event)) : undefined;
   const approvalTimeoutSec = opts.approvalTimeoutSec ?? DEFAULT_APPROVAL_TIMEOUT_SEC;
   if (!Number.isFinite(approvalTimeoutSec) || approvalTimeoutSec <= 0 || approvalTimeoutSec > MAX_APPROVAL_TIMEOUT_SEC) {
     throw new Error(`Approval timeout must be greater than 0 and at most ${MAX_APPROVAL_TIMEOUT_SEC} seconds`);
@@ -120,9 +122,11 @@ export function startServer(opts: ServerOptions) {
     if (req.method === 'GET' && path === '/api/tokens/datasets') return send(res, 200, bus.listDatasets());
 
     if (req.method === 'POST' && path === '/api/events') {
-      const ev = await readJson<AgentEvent>(req);
+      const { transcriptPath, ...ev } = await readJson<AgentEvent & { transcriptPath?: unknown }>(req);
       if (!ev.sessionId || !ev.type) return send(res, 400, { error: 'sessionId and type are required' });
-      bus.ingest({ ...ev, kind: ev.kind ?? 'generic', ts: ev.ts ?? Date.now() });
+      const event = { ...ev, kind: ev.kind ?? 'generic', ts: ev.ts ?? Date.now() };
+      bus.ingest(event);
+      transcripts?.track(event, transcriptPath);
       return send(res, 202, { ok: true });
     }
 
@@ -239,6 +243,7 @@ export function startServer(opts: ServerOptions) {
       resolve({
         url: `http://${host}:${port}`,
         close: () => {
+          transcripts?.close();
           wss.close();
           server.close();
         },

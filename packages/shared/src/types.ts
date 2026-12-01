@@ -15,6 +15,8 @@ export interface TokenUsage {
   cacheCreation: number;
 }
 
+export const TOKEN_FIELDS = ['input', 'output', 'cacheRead', 'cacheCreation'] as const satisfies readonly (keyof TokenUsage)[];
+
 export interface Session {
   id: string;
   kind: AgentKind;
@@ -27,7 +29,7 @@ export interface Session {
   lastAction?: string;
   pendingApprovalIds: string[];
   nativeApprovalPending?: boolean;
-  tokens: TokenUsage;
+  tokens: Partial<TokenUsage>;
 }
 
 export type AgentEventType =
@@ -53,6 +55,8 @@ export interface AgentEvent {
   cwd?: string;
   tool?: { name: string; input: unknown };
   usage?: Partial<TokenUsage>;
+  /** Transcript collectors send cumulative totals. Replay can still emit individual increments. */
+  usageMode?: 'total';
   text?: string;
   approvalId?: string;
   approvalFallback?: boolean;

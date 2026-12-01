@@ -81,7 +81,9 @@ export async function runHook([source, providerArgument, mode]: readonly string[
         }
       }
     }
-    await post('/api/events', event);
+    const transcriptPath = (event.kind === 'claude-code' || event.kind === 'codex')
+      ? (payload as Record<string, unknown>).transcript_path : undefined;
+    await post('/api/events', typeof transcriptPath === 'string' ? { ...event, transcriptPath } : event);
   } catch {
     // An empty response leaves permission decisions with the agent's native flow.
   } finally {

@@ -107,7 +107,7 @@ interface Session {
   status: SessionStatus; startedAt: number; lastEventAt: number;
   lastAction?: string;
   pendingApprovalIds: string[];        // 同一会话可能同时挂起多个审批
-  tokens: TokenUsage;
+  tokens: Partial<TokenUsage>;
 }
 // 「失联」由前端计算，不是状态：status 为 running 或 waiting_*，且 now - lastEventAt > 10min 时显示 stale 标记
 
@@ -119,6 +119,7 @@ interface AgentEvent {
   notifyKind?: 'permission_prompt' | 'idle_prompt' | 'other';
   tool?: { name: string; input: unknown };
   usage?: Partial<TokenUsage>;
+  usageMode?: 'total'; // 省略时为增量，total 表示替换已知分项
 }
 
 interface ApprovalRequest {
@@ -186,7 +187,7 @@ stateDiagram-v2
 |---|---|---|---|---|---|
 | GET | `/api/health` | 任意 | Host | — | `{ ok, mode, version }` |
 | GET | `/api/state` | Web | Host（有 Origin 时校验） | — | `snapshot` |
-| POST | `/api/events` | hook / pty | Host + Token | `AgentEvent`（`ts` 可省略） | `202` |
+| POST | `/api/events` | hook / pty | Host + Token | `AgentEvent`（`ts` 可省略），支持 Hook 附带 `transcriptPath` | `202` |
 | POST | `/api/approvals` | hook | Host + Token | `{ sessionId, summary, risk, ruleId, detail, tool }` | **长轮询**：拿到决定返回 `200 Decision`；超时或被取消返回 `204` |
 | POST | `/api/approvals/:id/decide` | Web | Host + Origin | `{ action, text? }` | `200` / `404`（已处理或已过期） |
 | GET | `/api/tokens/datasets` | Web | Host（有 Origin 时校验） | — | `TokenDataset[]` |
@@ -345,11 +346,12 @@ interface PromptMatcher {
 
 ### 6.5 Token 统计
 
-**解析 transcript**
-- 只读 `type: "assistant"` 且带 `message.usage` 的行。
-- **去重**：流式输出时，同一条 assistant message 会写成多行，每行带着相同的 usage。按 `message.id`（有 `requestId` 时用 `message.id + requestId`）去重，每个 ID 只计一次，取最后出现的那一行。
-- 四个分项分别累加：`input_tokens`、`output_tokens`、`cache_read_input_tokens`、`cache_creation_input_tokens`。
-- 增量读取：记住每个 transcript 文件读到的字节位置，只处理新追加的内容；文件被截断时从头重读。
+**实时用量**
+
+- **Claude Code** 从主会话 transcript 的 `assistant` 记录读取 `message.usage`，跳过子会话与合成占位消息。按 `message.id` 和可用的 `requestId` 去重，同一条消息取最后一次记录，分别累计输入、输出、缓存读取和缓存写入。
+- **Codex** 读取 rollout 最后一条可用的 `token_count.info.total_token_usage`。总输入里已包含缓存读写，总输出里已包含推理 Token。看板从输入里扣除已单列的缓存部分，防止重复累加。没有提供的分项显示为 `—`。
+- daemon 根据受认证 Hook 提供的路径增量读取 JSONL。会话结束后保留短暂的读取窗口以接收晚到的用量。文件被替换或检测到截断时从头读取。看板收到累计值并替换旧值。transcript 路径和内容留在本机采集进程，事件流和 AgentDeck 事件日志只包含用量字段。
+- 会话从无用量记录开始时显示「Token usage unavailable」。服务报告的 `0` 显示为实际用量零。无持久 transcript 的会话显示不可用。
 
 **两种统计口径（同时展示，主次分明）**
 
