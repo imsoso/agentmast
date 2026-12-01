@@ -137,7 +137,7 @@ export function startServer(opts: ServerOptions) {
       }>(req);
       if (!body || typeof body.sessionId !== 'string' || !body.sessionId || typeof body.summary !== 'string' || !body.summary
         || typeof body.detail?.tool !== 'string' || !body.detail.tool) return send(res, 400, { error: 'invalid approval request' });
-      const origin = body.origin === 'codex' ? 'codex' : undefined;
+      const origin = body.origin === 'codex' || body.origin === 'zcode' ? body.origin : undefined;
       if (origin && bus.mode !== 'live') return send(res, 204);
       if (res.destroyed) return;
       const id = randomUUID();

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLAUDE_HOOKS, HOOK_MARKER } from '../adapters/claude-hooks.js';
 import { CODEX_HOOKS } from '../adapters/codex-hooks.js';
-import { updateClaudeHooks, updateCodexHooks } from './hooks.js';
+import { updateAntigravityHooks, updateClaudeHooks, updateCodexHooks, updateZCodeHooks } from './hooks.js';
 
 let directory: string;
 let settings: string;
@@ -56,6 +56,55 @@ describe('Codex project hooks', () => {
     expect(readFileSync(file, 'utf8')).toBe(installed);
     updateCodexHooks(true);
     expect(readFileSync(file, 'utf8')).toBe(original);
+  });
+});
+
+describe('ZCode and Antigravity project hooks', () => {
+  beforeEach(() => {
+    execFileSync('git', ['init', '-q', directory]);
+    vi.spyOn(process, 'cwd').mockReturnValue(directory);
+  });
+
+  it('follows the existing ZCode workspace config and restores it byte for byte', () => {
+    const path = join(directory, 'zcode.json');
+    const original = '{ "hooks":{"enabled": false, "events":{"Stop":[]}}, "custom":true }\n';
+    writeFileSync(path, original);
+    updateZCodeHooks(true, script);
+    const installed = readFileSync(path, 'utf8');
+    const data = JSON.parse(installed);
+    expect(data.custom).toBe(true);
+    expect(data.hooks.enabled).toBe(false);
+    expect(data.hooks.events.PermissionRequest[0].hooks[0]).toEqual({
+      type: 'process', command: process.execPath,
+      args: [script, 'zcode', 'permission-request', 'web-approval', HOOK_MARKER], timeoutMs: 600_000,
+    });
+    updateZCodeHooks(true, script);
+    expect(readFileSync(path, 'utf8')).toBe(installed);
+    updateZCodeHooks(true);
+    expect(readFileSync(path, 'utf8')).toBe(original);
+  });
+
+  it('enables the fresh ZCode hook scope and removes the generated file on uninstall', () => {
+    const path = join(directory, '.zcode', 'config.json');
+    updateZCodeHooks(true, script);
+    expect(JSON.parse(readFileSync(path, 'utf8')).hooks.enabled).toBe(true);
+    updateZCodeHooks(true);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('writes flat and grouped Antigravity hooks while preserving unrelated groups', () => {
+    const folder = join(directory, '.agents');
+    const path = join(folder, 'hooks.json');
+    mkdirSync(folder);
+    const original = '{ "other":{"Stop":[{"command":"echo existing"}]} }\n';
+    writeFileSync(path, original);
+    updateAntigravityHooks(true, script);
+    const installed = JSON.parse(readFileSync(path, 'utf8'));
+    expect(installed.other.Stop[0].command).toBe('echo existing');
+    expect(installed.agentdeck.SessionStart[0].command).toContain(' antigravity session-start ');
+    expect(installed.agentdeck.PreToolUse[0].hooks[0].command).toContain(' antigravity pre-tool ');
+    updateAntigravityHooks(true);
+    expect(readFileSync(path, 'utf8')).toBe(original);
   });
 });
 

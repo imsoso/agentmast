@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useRef, useCallback } from 'react';
+import { KIND_LABEL } from './format';
 import type {
   ApprovalRequest,
   ClientMessage,
@@ -24,8 +25,9 @@ function decisionToast(decision: Decision, title: string, origin?: ApprovalReque
   const { action, by } = decision;
   if (by === 'session_end') return;
   if (by === 'cancelled') return { tone: 'info', text: `${title} · Approval cancelled` };
-  if (by === 'timeout') return { tone: 'warning', text: `${title} · Approval timed out. Continue in ${origin === 'codex' ? 'Codex' : 'the terminal'}.` };
-  if (action === 'defer') return { tone: 'info', text: `${title} · Continue in Codex` };
+  const destination = origin ? KIND_LABEL[origin] : 'the terminal';
+  if (by === 'timeout') return { tone: 'warning', text: `${title} · Approval timed out. Continue in ${destination}.` };
+  if (action === 'defer') return { tone: 'info', text: `${title} · Continue in ${destination}` };
   const outcome = { approve: 'Approved', reject: 'Rejected', reply: 'Reply sent' }[action];
   const source = by === 'telegram' ? ' · via Telegram' : by === 'web' ? ' · via Web' : '';
   return { tone: action === 'reject' ? 'info' : 'success', text: `${title} · ${outcome}${source}` };

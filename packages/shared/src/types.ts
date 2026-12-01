@@ -1,4 +1,4 @@
-export type AgentKind = 'claude-code' | 'codex' | 'generic';
+export type AgentKind = 'claude-code' | 'codex' | 'zcode' | 'antigravity' | 'generic';
 
 export type SessionStatus =
   | 'idle'
@@ -71,7 +71,7 @@ export interface ApprovalRequest {
   /** one-line summary, used as Telegram card title */
   summary: string;
   ruleId?: string;
-  origin?: 'codex';
+  origin?: 'codex' | 'zcode';
   detail: { tool: string; command?: string; filePath?: string; diffPreview?: string; context?: string; description?: string };
 }
 

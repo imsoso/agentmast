@@ -52,8 +52,8 @@ flowchart LR
 |---|---|---|
 | `agentdeck demo [--scenario video] [--loop] [--speed] [--delay] [--port] [--no-open]` | v0.1 | 播放内置剧本，不需要任何配置 |
 | `agentdeck up [--port] [--no-open]` | v0.1 | 启动实时模式的 daemon |
-| `agentdeck install-hooks [--project]` / `uninstall-hooks [--project]` | v0.1 | 合并写入 / 还原 Claude Code 的 hooks 配置，写入前先备份 |
-| `agentdeck hook <event>` | v0.1 | 由 Claude Code 调用，用户不直接使用 |
+| `agentdeck install-hooks` / `agentdeck uninstall-hooks` | v0.1 | 默认配置 Claude Code。加 `--codex`、`--zcode` 或 `--antigravity` 选择对应客户端，加 `--project` 限定项目。写入前先备份 |
+| `agentdeck hook` | v0.1 | 由各客户端的 Hook 进程调用 |
 | `agentdeck policy test <tool> <command-or-path>` | v0.1 | 离线验证一条命令会命中哪条规则 |
 | `agentdeck telegram setup` | v0.1 | 配置 bot token，并完成配对 |
 | `agentdeck bench <task> [--runs 3] [--variants baseline,trimmed,fewer]` | v0.1 | 跑 A/B 基准，产出 measured 数据集 |
@@ -92,7 +92,7 @@ agentdeck/
 > 以本节为契约来源。`packages/shared/src/types.ts` 开工时同步到本节的定义。
 
 ```ts
-type AgentKind = 'claude-code' | 'codex' | 'generic';
+type AgentKind = 'claude-code' | 'codex' | 'zcode' | 'antigravity' | 'generic';
 type SessionStatus =
   | 'idle' | 'running'
   | 'waiting_approval'     // AgentDeck 拦下的审批：可在 Web / Telegram 远程处理
@@ -123,8 +123,9 @@ interface AgentEvent {
 
 interface ApprovalRequest {
   id: string; sessionId: string; createdAt: number; expiresAt: number;
-  risk: 'low' | 'medium' | 'high'; summary: string; ruleId?: string;
-  detail: { tool: string; command?: string; filePath?: string; diffPreview?: string };
+  risk: 'low' | 'medium' | 'high' | 'unrated'; summary: string; ruleId?: string;
+  origin?: 'codex' | 'zcode';
+  detail: { tool: string; command?: string; filePath?: string; diffPreview?: string; context?: string; description?: string };
 }
 
 interface Decision {
@@ -288,6 +289,15 @@ PreToolUse 的输出：
 - 集成测试：启动 daemon + hook 子进程，模拟审批等待 6 分钟（用假时钟或缩短配置），断言结果是 `204` 加静默退出，而不是报错。
 
 > 备选：`PermissionRequest` hook 只在原生权限系统要弹确认时触发，可以复用用户已有的权限设置。v0.1 用 PreToolUse + 自有策略，行为可控；v0.2 增加 `--mode permission-request`。
+
+#### ZCode 与 Antigravity Hooks
+
+先启动 `agentdeck up`，再为需要的客户端安装 Hook，并开启新会话。
+
+- **ZCode** 用 `agentdeck install-hooks --zcode` 安装到 `~/.zcode/cli/config.json`。加 `--project` 使用项目的 `.zcode/config.json`，或复用已有的 `zcode.json`。在 ZCode 的 Settings → Hooks 启用 Hook 并信任项目配置。会话状态进入看板。ZCode 的原生 `PermissionRequest` 支持从网页或已配对的 Telegram 接受决定。超时或选择回原应用时恢复原生权限确认。[ZCode Hooks](https://zcode.z.ai/en/docs/hooks)
+- **Antigravity** 用 `agentdeck install-hooks --antigravity` 安装到 `~/.gemini/config/hooks.json`。加 `--project` 使用 `.agents/hooks.json`。看板追踪会话、模型调用和工具活动。工具权限由 Antigravity 处理。[Antigravity Hooks](https://antigravity.google/docs/hooks)
+
+`Stop` 表示当前轮结束。Antigravity 仍有后台任务时，看板继续显示运行中。
 
 ### 6.2 审批策略（`~/.agentdeck/config.json` 的 `policy` 字段）
 
