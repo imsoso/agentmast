@@ -72,8 +72,10 @@ describe('Codex web approvals', () => {
     ['reject', undefined, { behavior: 'deny', message: 'Rejected in AgentDeck.' }],
     ['reply', ' Please use a read-only tool ', { behavior: 'deny', message: 'Please use a read-only tool' }],
   ])('translates %s to the native hook decision', (action, text, decision) => {
-    expect(codexPermissionOutput({ approvalId: 'approval', by: 'web', action, text }))
-      .toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } });
+    for (const by of ['web', 'telegram']) {
+      expect(codexPermissionOutput({ approvalId: 'approval', by, action, text }))
+        .toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } });
+    }
   });
 
   it('declines to decide on fallback, cancellation, malformed or non-Web results', () => {

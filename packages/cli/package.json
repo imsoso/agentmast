@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "grammy": "^1.48.0",
     "ws": "^8.18.0"
   },
   "devDependencies": {

@@ -66,6 +66,10 @@ async function cmdUp(flags: Record<string, string | boolean>) {
   }
   banner(srv.url, ' — live mode');
   if (!flags['no-open']) openBrowser(srv.url);
+  void import('./telegram/config.js').then(async ({ loadTelegramConfig }) => {
+    const telegram = loadTelegramConfig();
+    if (telegram) await (await import('./telegram/bot.js')).runTelegram(telegram, bus);
+  }).catch(error => console.warn(error instanceof Error ? error.message : 'Telegram integration stopped.'));
 }
 
 async function cmdDemo(flags: Record<string, string | boolean>) {
@@ -121,8 +125,9 @@ Usage:
   agentdeck up   [--port 7788] [--approval-timeout 300] [--no-open]
   agentdeck install-hooks [--codex] [--project]   install agent hooks (Claude Code by default)
   agentdeck uninstall-hooks [--codex] [--project] remove AgentDeck's hooks for that agent
+  agentdeck telegram setup                       pair a private Telegram chat
 
-Coming next: policy test, telegram setup, run -- <cmd>, bench
+Coming next: policy test, run -- <cmd>, bench
 `);
 }
 
@@ -132,6 +137,10 @@ const commands: Record<string, () => Promise<void> | void> = {
   demo: () => cmdDemo(flags),
   'install-hooks': () => cmdHooks(flags, true),
   'uninstall-hooks': () => cmdHooks(flags, false),
+  telegram: async () => {
+    if (positional[0] !== 'setup') return help();
+    await (await import('./telegram/pairing.js')).setupTelegram();
+  },
   hook: async () => (await import('./adapters/hook-transport.js')).runHook(positional),
   help,
   '--help': help,

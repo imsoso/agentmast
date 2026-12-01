@@ -1,0 +1,192 @@
+import { Bot } from 'grammy';
+import type { ApprovalRequest } from '@agentdeck/shared';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Bus } from '../daemon/bus.js';
+import { installTelegramApprovals } from './bot.js';
+import { installPairing } from './pairing.js';
+import { pollTelegram } from './poll.js';
+
+const token = '123456:test_bot_token';
+const operator = { id: 41, is_bot: false, first_name: 'Operator' } as const;
+const botInfo = { id: 11, is_bot: true, first_name: 'Deck', username: 'AgentDeckFixtureBot',
+  can_join_groups: true, can_read_all_group_messages: false, supports_inline_queries: false,
+  can_connect_to_business: false, has_main_web_app: false, supports_guest_queries: false,
+  needs_inline_query_location: false, has_topics_enabled: false, allows_users_to_create_topics: false,
+  has_topic_sidebar: false, can_manage_bots: false, supports_join_request_queries: false } as const;
+const privateChat = { type: 'private', id: operator.id, first_name: operator.first_name } as const;
+
+function fixture() {
+  const bot = new Bot(token, { botInfo });
+  const calls: { method: string; payload: Record<string, unknown>; messageId?: number }[] = [];
+  let id = 100;
+  bot.api.config.use(async (_next, method, args) => {
+    const payload = args as Record<string, unknown>;
+    const messageId = method === 'sendMessage' ? ++id : method === 'editMessageText' ? Number(payload.message_id) : undefined;
+    calls.push({ method, payload, messageId });
+    return {
+      ok: true,
+      result: (messageId === undefined ? true : { message_id: messageId, date: 1, chat: privateChat, from: botInfo, text: payload.text }) as never,
+    };
+  });
+  let updateId = 0;
+  function command(text: string, date = Math.floor(Date.now() / 1000), from = operator) {
+    return bot.handleUpdate({ update_id: ++updateId, message: {
+      message_id: updateId, date, chat: { ...privateChat, id: from.id }, from, text,
+      entities: [{ type: 'bot_command', offset: 0, length: 6 }],
+    } });
+  }
+  function tap(message_id: number, data: string, from: { id: number; is_bot: false; first_name: string } = operator) {
+    return bot.handleUpdate({ update_id: ++updateId, callback_query: {
+      id: String(updateId), chat_instance: 'test', from, data,
+      message: { message_id, date: 1, chat: privateChat, from: botInfo, text: 'Approval' },
+    } });
+  }
+  function reply(message_id: number, text: string) {
+    return bot.handleUpdate({ update_id: ++updateId, message: {
+      message_id: ++id, date: 1, chat: privateChat, from: operator, text,
+      reply_to_message: { message_id, date: 1, chat: privateChat, from: botInfo, text: 'Reply with feedback.', reply_to_message: undefined },
+    } });
+  }
+  return { bot, calls, command, tap, reply };
+}
+
+function approval(bus: Bus, id: string, detail: Partial<ApprovalRequest['detail']> = {}) {
+  return bus.requestApproval({
+    id, sessionId: 'session', title: 'Native test', origin: 'codex', risk: 'unrated',
+    summary: 'Codex permission request', detail: { tool: 'Bash', command: `printf ${id}`, ...detail },
+  });
+}
+
+async function settled() {
+  await new Promise<void>(resolve => setImmediate(resolve));
+}
+
+afterEach(() => vi.useRealTimers());
+
+describe('Telegram pairing', () => {
+  it('pairs one private user and ignores updates from before setup', async () => {
+    const { bot, command, calls } = fixture();
+    const startsAt = Date.now();
+    const finish = vi.fn(() => true);
+    installPairing(bot, '012345', startsAt, finish);
+    await command('/start 012345', Math.floor(startsAt / 1000) - 1);
+    expect(finish).not.toHaveBeenCalled();
+    await command('/start 012345');
+    await command('/start 012345');
+    expect(finish.mock.calls).toEqual([[{ chatId: 41, userId: 41 }]]);
+    expect(calls.at(-1)?.payload.text).toContain('AgentDeck paired');
+  });
+
+  it('consumes at most five invalid attempts and expires after five minutes', async () => {
+    vi.useFakeTimers();
+    const locked = fixture();
+    const finish = vi.fn(() => false);
+    installPairing(locked.bot, '012345', Date.now(), finish);
+    for (let attempt = 0; attempt < 5; attempt++) await locked.command('/start 111111');
+    await locked.command('/start 012345');
+    expect(finish.mock.calls).toEqual([[undefined]]);
+
+    const expired = fixture();
+    const expire = vi.fn(() => false);
+    installPairing(expired.bot, '012345', Date.now(), expire);
+    vi.setSystemTime(Date.now() + 300_000);
+    await expired.command('/start 012345');
+    expect(expire.mock.calls).toEqual([[undefined]]);
+  });
+});
+
+describe('Telegram approvals', () => {
+  it('groups requests and accepts only buttons in the authorized chat and original message', async () => {
+    const { bot, calls, tap } = fixture();
+    const bus = new Bus({ mode: 'live' });
+    const report = vi.fn();
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, report);
+    try {
+      const first = approval(bus, 'first');
+      const second = approval(bus, 'second');
+      await settled();
+
+      const sent = calls.filter(call => call.method === 'sendMessage');
+      expect(sent).toHaveLength(1);
+      const message = sent[0].messageId!;
+      expect(calls.at(-1)?.payload.text).toMatch(/printf first[\s\S]*printf second/);
+      await tap(message, 'a:first:approve', { ...operator, id: 99 });
+      await tap(999, 'a:first:approve');
+      expect(bus.snapshot().approvals).toHaveLength(2);
+      expect(report).toHaveBeenCalledWith('Ignored an update from an unpaired Telegram chat.');
+
+      await tap(message, 'a:first:approve');
+      await expect(first).resolves.toMatchObject({ action: 'approve', by: 'telegram' });
+      expect(bus.decide({ approvalId: 'first', action: 'reject', by: 'web' })).toBe(false);
+      expect(bus.decide({ approvalId: 'second', action: 'reject', by: 'web' })).toBe(true);
+      await expect(second).resolves.toMatchObject({ action: 'reject', by: 'web' });
+      await settled();
+      const updated = calls.filter(call => call.method === 'editMessageText').at(-1);
+      expect(updated?.payload.text).toMatch(/Approved · via Telegram[\s\S]*Rejected · via Web/);
+      expect(updated?.payload.reply_markup).toEqual({ inline_keyboard: [] });
+    } finally {
+      bus.reset();
+      dispose();
+    }
+  });
+
+  it('routes only replies to the specific ForceReply prompt', async () => {
+    const { bot, calls, tap, reply } = fixture();
+    const bus = new Bus({ mode: 'live' });
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus);
+    try {
+      const request = approval(bus, 'reply-target');
+      await settled();
+      await tap(calls[0].messageId!, 'a:reply-target:reply');
+      const prompt = calls.filter(call => call.method === 'sendMessage').at(-1)!;
+      expect(prompt.payload.reply_markup).toMatchObject({ force_reply: true });
+      await reply(999, 'Unrelated feedback');
+      expect(bus.getApproval('reply-target')).toBeDefined();
+      await reply(prompt.messageId!, '  Prefer a read-only check.  ');
+      await expect(request).resolves.toMatchObject({ action: 'reply', text: 'Prefer a read-only check.', by: 'telegram' });
+    } finally {
+      bus.reset();
+      dispose();
+    }
+  });
+
+  it('leaves oversized requests for AgentDeck and edits the message on timeout', async () => {
+    vi.useFakeTimers();
+    const { bot, calls } = fixture();
+    const bus = new Bus({ mode: 'live' });
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus);
+    try {
+      const request = approval(bus, 'large', { command: 'x'.repeat(6000) });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(calls[0].payload).toMatchObject({ reply_markup: { inline_keyboard: [] } });
+      expect(calls[0].payload.text).toContain('review the complete permission request');
+      await vi.advanceTimersByTimeAsync(300_000);
+      await expect(request).resolves.toMatchObject({ by: 'timeout' });
+      expect(calls.at(-1)?.payload.text).toContain('Timed out · Continue in Codex');
+    } finally {
+      bus.reset();
+      dispose();
+    }
+  });
+
+  it('retries polling after a transient outage', async () => {
+    vi.useFakeTimers();
+    const { bot } = fixture();
+    const controller = new AbortController();
+    const report = vi.fn();
+    vi.spyOn(bot.api, 'getUpdates')
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce([])
+      .mockImplementation(async () => {
+        controller.abort();
+        return [];
+      });
+    const polling = pollTelegram(bot, ['message'], controller.signal, report);
+    await vi.advanceTimersByTimeAsync(1000);
+    await polling;
+    expect(report.mock.calls.flat()).toEqual([
+      'Telegram polling paused while the connection recovers.',
+      'Telegram polling reconnected.',
+    ]);
+  });
+});
