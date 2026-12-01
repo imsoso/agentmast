@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "tsx watch src/bin.ts demo --no-open --loop",
     "build": "tsup && node scripts/copy-web.mjs",
+    "test": "vitest run",
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {

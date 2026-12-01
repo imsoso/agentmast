@@ -26,6 +26,7 @@ export interface Session {
   /** e.g. "Edit src/api.ts" / "Bash: pnpm test" */
   lastAction?: string;
   pendingApprovalIds: string[];
+  nativeApprovalPending?: boolean;
   tokens: TokenUsage;
 }
 
@@ -36,6 +37,7 @@ export type AgentEventType =
   | 'tool_post'
   | 'notify'
   | 'stop'
+  | 'interrupt'
   | 'session_end'
   | 'usage'
   | 'approval_request'
@@ -53,10 +55,12 @@ export interface AgentEvent {
   usage?: Partial<TokenUsage>;
   text?: string;
   approvalId?: string;
+  approvalFallback?: boolean;
+  turnId?: string;
   notifyKind?: 'permission_prompt' | 'idle_prompt' | 'other';
 }
 
-export type RiskLevel = 'low' | 'medium' | 'high';
+export type RiskLevel = 'low' | 'medium' | 'high' | 'unrated';
 
 export interface ApprovalRequest {
   id: string;
@@ -67,16 +71,18 @@ export interface ApprovalRequest {
   /** one-line summary, used as Telegram card title */
   summary: string;
   ruleId?: string;
-  detail: { tool: string; command?: string; filePath?: string; diffPreview?: string };
+  origin?: 'codex';
+  detail: { tool: string; command?: string; filePath?: string; diffPreview?: string; context?: string; description?: string };
 }
 
-export type DecisionAction = 'approve' | 'reject' | 'reply';
+export type DecisionAction = 'approve' | 'reject' | 'reply' | 'defer';
+export const MAX_APPROVAL_REPLY_LENGTH = 2000;
 
 export interface Decision {
   approvalId: string;
   action: DecisionAction;
   text?: string;
-  by: 'web' | 'telegram' | 'timeout' | 'session_end' | 'replay';
+  by: 'web' | 'telegram' | 'timeout' | 'session_end' | 'cancelled' | 'replay';
   resolvedAt?: number;
 }
 

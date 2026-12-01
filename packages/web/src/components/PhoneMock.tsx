@@ -1,5 +1,6 @@
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { MAX_APPROVAL_REPLY_LENGTH } from '@agentdeck/shared';
 import type { DeckState, PhoneMessage } from '../ws';
 import { RISK_STYLE } from '../format';
 import type { OnDecide } from './ApprovalList';
@@ -9,6 +10,8 @@ function decisionLabel({ approval, decision }: PhoneMessage) {
   if (!decision) return;
   if (decision.by === 'timeout') return { label: 'Timed out · Return to terminal', style: 'text-amber-200' };
   if (decision.by === 'session_end') return { label: 'Session ended', style: 'text-zinc-300' };
+  if (decision.by === 'cancelled') return { label: 'Cancelled', style: 'text-zinc-300' };
+  if (decision.action === 'defer') return { label: 'Continue in Codex', style: 'text-zinc-300' };
 
   const result = { approve: 'Approved', reject: 'Rejected', reply: 'Reply sent' }[decision.action];
   const via = decision.by === 'telegram' ? ' · via Telegram' : decision.by === 'web' ? ' · via Web' : '';
@@ -163,7 +166,7 @@ export function PhoneMock({ messages, replayReply, connected, onDecide }: {
                 </div>
                 <div className="flex items-end gap-2">
                   {manualTarget ? (
-                    <textarea ref={input} rows={2} aria-label="Telegram reply" placeholder="Write a reply…" className="phone-input resize-none"
+                    <textarea ref={input} rows={2} maxLength={MAX_APPROVAL_REPLY_LENGTH} aria-label="Telegram reply" placeholder="Write a reply…" className="phone-input resize-none"
                       value={reply?.text ?? ''} onChange={event => setReply({ approvalId: manualTarget.approval.id, text: event.target.value })} />
                   ) : replayReply && <ReplayTyping key={replayReply.approvalId} text={replayReply.text} durationMs={replayReply.durationMs} />}
                   <button type="submit" aria-label="Send Telegram reply" disabled={!manualTarget || !connected || !reply?.text.trim()}

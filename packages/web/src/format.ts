@@ -19,6 +19,7 @@ export const STATUS: Record<SessionStatus, { label: string; dot: string; text: s
 };
 
 export const RISK_STYLE = {
+  unrated: 'bg-zinc-700 text-zinc-200',
   low: 'bg-zinc-700 text-zinc-200',
   medium: 'bg-amber-500/20 text-amber-300 ring-1 ring-amber-500/40',
   high: 'bg-red-500/20 text-red-300 ring-1 ring-red-500/50',

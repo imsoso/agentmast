@@ -2,10 +2,6 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Bus } from './daemon/bus.js';
-import { startServer } from './daemon/server.js';
-import { ScenarioPlayer } from './adapters/replay.js';
-import { scenarios } from './scenarios/video.js';
 
 const VERSION = '0.1.0';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -50,14 +46,35 @@ const banner = (url: string, extra = '') =>
   console.log(`\n  ▣ AgentDeck v${VERSION}${extra}\n  ➜ ${url}\n`);
 
 async function cmdUp(flags: Record<string, string | boolean>) {
-  const port = Number(flags.port ?? 7788);
+  const [{ Bus }, { startServer }, { DEFAULT_PORT, loadOrCreateToken, stateDir, writeAtomically }] = await Promise.all([
+    import('./daemon/bus.js'),
+    import('./daemon/server.js'),
+    import('./local-state.js'),
+  ]);
+  const port = Number(flags.port ?? DEFAULT_PORT);
+  if (flags.port === true || !Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid port');
+  const token = loadOrCreateToken();
   const bus = new Bus({ mode: 'live', persist: true });
-  const srv = await startServer({ bus, port, webDir: webDir() });
+  const approvalTimeoutSec = flags['approval-timeout'] === undefined ? undefined : Number(flags['approval-timeout']);
+  if (flags['approval-timeout'] === true) throw new Error('Expected seconds after --approval-timeout');
+  const srv = await startServer({ bus, port, token, approvalTimeoutSec, webDir: webDir() });
+  try {
+    writeAtomically(join(stateDir(), 'port'), `${new URL(srv.url).port}\n`);
+  } catch (error) {
+    srv.close();
+    throw error;
+  }
   banner(srv.url, ' — live mode');
   if (!flags['no-open']) openBrowser(srv.url);
 }
 
 async function cmdDemo(flags: Record<string, string | boolean>) {
+  const [{ Bus }, { startServer }, { ScenarioPlayer }, { scenarios }] = await Promise.all([
+    import('./daemon/bus.js'),
+    import('./daemon/server.js'),
+    import('./adapters/replay.js'),
+    import('./scenarios/video.js'),
+  ]);
   const port = Number(flags.port ?? 7788);
   const name = String(flags.scenario ?? 'video');
   const scenario = scenarios[name];
@@ -85,21 +102,37 @@ async function cmdDemo(flags: Record<string, string | boolean>) {
   if (!flags['no-open']) openBrowser(srv.url);
 }
 
+async function cmdHooks(flags: Record<string, string | boolean>, install: boolean) {
+  const { updateClaudeHooks, updateCodexHooks } = await import('./install/hooks.js');
+  const hookPath = install
+    ? [join(here, 'hook.js'), resolve(here, '../dist/hook.js')].find(path => existsSync(path))
+    : undefined;
+  if (install && !hookPath) throw new Error('AgentDeck hook executable is missing. Run npm run build first.');
+  const update = flags.codex ? updateCodexHooks : updateClaudeHooks;
+  console.log(update(Boolean(flags.project), hookPath));
+  if (install && flags.codex) console.log('Open /hooks in a new Codex session to review and trust the AgentDeck hooks.');
+}
+
 function help() {
   console.log(`AgentDeck v${VERSION}
 
 Usage:
   agentdeck demo [--scenario video] [--loop] [--speed 1] [--delay 1.5] [--port 7788] [--no-open]
-  agentdeck up   [--port 7788] [--no-open]          start the live daemon
+  agentdeck up   [--port 7788] [--approval-timeout 300] [--no-open]
+  agentdeck install-hooks [--codex] [--project]   install agent hooks (Claude Code by default)
+  agentdeck uninstall-hooks [--codex] [--project] remove AgentDeck's hooks for that agent
 
-Coming next: install-hooks, hook, run -- <cmd>, bench
+Coming next: policy test, telegram setup, run -- <cmd>, bench
 `);
 }
 
-const { cmd, flags } = parseArgs(process.argv.slice(2));
+const { cmd, flags, positional } = parseArgs(process.argv.slice(2));
 const commands: Record<string, () => Promise<void> | void> = {
   up: () => cmdUp(flags),
   demo: () => cmdDemo(flags),
+  'install-hooks': () => cmdHooks(flags, true),
+  'uninstall-hooks': () => cmdHooks(flags, false),
+  hook: async () => (await import('./adapters/hook-transport.js')).runHook(positional),
   help,
   '--help': help,
   '-h': help,

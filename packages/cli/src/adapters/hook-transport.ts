@@ -1,0 +1,79 @@
+import { request } from 'node:http';
+import { HOOK_APPROVAL_WAIT_MS } from '../approval-limits.js';
+import { readDaemonPort, readToken } from '../local-state.js';
+import { normalizeClaudeHook } from './claude-hooks.js';
+import { codexApproval, codexPermissionOutput, normalizeCodexHook } from './codex-hooks.js';
+
+function post(path: '/api/events' | '/api/approvals', payload: object) {
+  const body = JSON.stringify(payload);
+  const longPoll = path === '/api/approvals';
+  return new Promise<{ status?: number; body: string } | undefined>(resolve => {
+    const req = request({
+      host: '127.0.0.1',
+      port: readDaemonPort(),
+      path,
+      method: 'POST',
+      agent: false,
+      signal: AbortSignal.timeout(longPoll ? HOOK_APPROVAL_WAIT_MS : 300),
+      headers: {
+        'content-type': 'application/json',
+        'content-length': Buffer.byteLength(body),
+        'x-agentdeck-token': readToken(),
+      },
+    }, res => {
+      let response = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => {
+        response += chunk;
+        if (response.length > 16_384) res.destroy();
+      });
+      res.once('end', () => resolve({ status: res.statusCode, body: response }));
+    });
+    if (longPoll) {
+      const connectTimer = setTimeout(() => req.destroy(), 300);
+      req.once('socket', socket => socket.once('connect', () => clearTimeout(connectTimer)));
+      req.once('close', () => clearTimeout(connectTimer));
+    }
+    req.once('close', () => resolve(undefined));
+    req.once('error', () => resolve(undefined));
+    req.end(body);
+  });
+}
+
+export async function runHook([source, codexArgument, mode]: readonly string[]): Promise<void> {
+  const codex = source === 'codex';
+  const argument = codex ? codexArgument : source;
+  if (!argument) return;
+  const normalize = codex ? normalizeCodexHook : normalizeClaudeHook;
+
+  try {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of process.stdin) {
+      size += chunk.length;
+      if (size > 4_000_000) return;
+      chunks.push(chunk);
+    }
+    const payload: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const event = normalize(argument, payload);
+    if (!event) return;
+
+    if (codex && argument === 'permission-request' && mode === 'web-approval') {
+      const approval = codexApproval(event, payload);
+      if (approval) {
+        const response = await post('/api/approvals', approval);
+        if (response?.status === 204) return;
+        if (response?.status === 200) {
+          const output = codexPermissionOutput(JSON.parse(response.body));
+          if (output) {
+            process.stdout.write(JSON.stringify(output) + '\n');
+            return;
+          }
+        }
+      }
+    }
+    await post('/api/events', event);
+  } catch {
+    // An empty response leaves permission decisions with the agent's native flow.
+  }
+}

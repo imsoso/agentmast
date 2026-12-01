@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import type { ApprovalRequest, DecisionAction } from '@agentdeck/shared';
+import { MAX_APPROVAL_REPLY_LENGTH, type ApprovalRequest, type DecisionAction } from '@agentdeck/shared';
 import { RISK_STYLE } from '../format';
 import { Icon } from './Icon';
 
@@ -12,23 +12,32 @@ function ApprovalItem({ approval, connected, onDecide }: {
 }) {
   const [replying, setReplying] = useState(false);
   const [draft, setDraft] = useState('');
+  const native = approval.origin === 'codex';
   const detail = approval.detail.command ?? approval.detail.filePath ?? approval.detail.tool;
 
   return (
     <div className="rounded-xl border border-amber-500/25 bg-amber-400/[0.045] p-3.5">
       <div className="flex items-start gap-2.5">
         <span className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${RISK_STYLE[approval.risk]}`}>
-          {approval.risk}
+          {native ? 'Native' : approval.risk}
         </span>
         <p className="min-w-0 break-words text-sm font-medium text-amber-100">{approval.summary}</p>
       </div>
-      <code className="mt-2 block break-all font-mono text-xs leading-5 text-zinc-300">{detail}</code>
+      {approval.detail.description && <p className="mt-2 break-words text-xs text-zinc-300">{approval.detail.description}</p>}
+      <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-xs leading-5 text-zinc-300"><code>{approval.detail.diffPreview && native ? approval.detail.diffPreview : detail}</code></pre>
+      {approval.detail.context && (
+        <details className="mt-2 rounded-md border border-zinc-700/70 px-2.5 py-1.5 text-xs text-zinc-300">
+          <summary className="cursor-pointer">{approval.detail.command || approval.detail.diffPreview ? 'Additional request details' : 'Tool arguments'}</summary>
+          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono">{approval.detail.context}</pre>
+        </details>
+      )}
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" disabled={!connected} className="deck-button deck-button-approve" onClick={() => onDecide(approval.id, 'approve')}>Approve</button>
         <button type="button" disabled={!connected} className="deck-button" onClick={() => onDecide(approval.id, 'reject')}>Reject</button>
         <button type="button" disabled={!connected} className="deck-button" aria-expanded={replying} onClick={() => setReplying(value => !value)}>
           <Icon name="reply" className="size-3.5" /> Reply
         </button>
+        {native && <button type="button" disabled={!connected} className="deck-button" onClick={() => onDecide(approval.id, 'defer')}>Use Codex</button>}
       </div>
       {replying && (
         <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={event => {
@@ -36,7 +45,8 @@ function ApprovalItem({ approval, connected, onDecide }: {
           const text = draft.trim();
           if (text && connected) onDecide(approval.id, 'reply', text);
         }}>
-          <textarea autoFocus rows={2} aria-label="Reply to agent" placeholder="Tell the agent what to change" value={draft} onChange={event => setDraft(event.target.value)}
+          <textarea autoFocus rows={2} maxLength={MAX_APPROVAL_REPLY_LENGTH} aria-label="Reply to agent"
+            placeholder={native ? 'Decline and tell Codex what to change' : 'Tell the agent what to change'} value={draft} onChange={event => setDraft(event.target.value)}
             className="min-w-36 grow rounded-lg border border-zinc-700 bg-zinc-950 p-2 text-sm text-zinc-100 placeholder:text-zinc-400" />
           <button disabled={!connected || !draft.trim()} className="deck-button deck-button-approve">Send reply</button>
         </form>

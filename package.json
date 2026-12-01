@@ -12,7 +12,7 @@
     "dev:web": "npm run dev -w @agentdeck/web",
     "build": "npm run build -w @agentdeck/web && npm run build -w agentdeck",
     "demo": "npm run build && node packages/cli/dist/bin.js demo",
-    "test": "npm test -w @agentdeck/shared",
+    "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "engines": {

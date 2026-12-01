@@ -47,17 +47,28 @@ export function reduceSession(prev: Session | undefined, ev: AgentEvent): Sessio
     case 'session_start':
       s.status = 'idle';
       s.pendingApprovalIds = [];
+      delete s.nativeApprovalPending;
       break;
     case 'prompt':
-      if (s.status !== 'waiting_approval') s.status = 'running';
+      if (s.status !== 'waiting_approval') {
+        s.status = 'running';
+        delete s.nativeApprovalPending;
+      }
       if (ev.text) s.lastAction = `Prompt: ${truncate(ev.text, 80)}`;
       break;
     case 'tool_pre':
-      if (s.status !== 'waiting_approval') s.status = 'running';
+      if (s.status !== 'waiting_approval') {
+        s.status = 'running';
+        delete s.nativeApprovalPending;
+      }
       s.lastAction = describeTool(ev.tool) ?? s.lastAction;
       break;
     case 'tool_post':
-      if (s.status !== 'waiting_approval') s.status = 'running';
+      if (s.status !== 'waiting_approval') {
+        s.status = 'running';
+        delete s.nativeApprovalPending;
+      }
+      s.lastAction ??= describeTool(ev.tool);
       break;
     case 'approval_request':
       if (ev.approvalId && !s.pendingApprovalIds.includes(ev.approvalId)) {
@@ -69,21 +80,31 @@ export function reduceSession(prev: Session | undefined, ev: AgentEvent): Sessio
     case 'approval_resolved':
       if (ev.approvalId && s.pendingApprovalIds.includes(ev.approvalId)) {
         s.pendingApprovalIds = s.pendingApprovalIds.filter(id => id !== ev.approvalId);
-        if (!s.pendingApprovalIds.length) s.status = 'running';
+        if (ev.approvalFallback) s.nativeApprovalPending = true;
+        if (!s.pendingApprovalIds.length) s.status = s.nativeApprovalPending ? 'waiting_terminal' : 'running';
         if (ev.text) s.lastAction = ev.text;
       }
       break;
     case 'notify':
-      if (ev.text) s.lastAction = ev.text;
-      if (s.status === 'running' && ev.notifyKind === 'permission_prompt') s.status = 'waiting_terminal';
-      else if (s.status === 'idle' && ev.notifyKind === 'idle_prompt') s.status = 'waiting_input';
+      s.lastAction = ev.text ?? describeTool(ev.tool) ?? s.lastAction;
+      if (ev.notifyKind === 'permission_prompt') {
+        s.nativeApprovalPending = true;
+        if (s.status !== 'waiting_approval') s.status = 'waiting_terminal';
+      }
+      else if (ev.notifyKind === 'idle_prompt' && s.status === 'idle') s.status = 'waiting_input';
       break;
     case 'stop':
-      if (s.status === 'running' || s.status === 'waiting_terminal') s.status = 'waiting_input';
+    case 'interrupt':
+      if (s.status === 'running' || s.status === 'waiting_terminal') {
+        s.status = 'waiting_input';
+        delete s.nativeApprovalPending;
+        if (ev.text) s.lastAction = ev.text;
+      }
       break;
     case 'session_end':
       s.status = 'done';
       s.pendingApprovalIds = [];
+      delete s.nativeApprovalPending;
       break;
     case 'usage':
       if (ev.usage) {

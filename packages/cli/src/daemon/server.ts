@@ -3,13 +3,15 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { extname, join, normalize } from 'node:path';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
-import type { AgentEvent, ClientMessage, DecisionAction, RiskLevel } from '@agentdeck/shared';
+import { MAX_APPROVAL_REPLY_LENGTH, type AgentEvent, type ApprovalRequest, type ClientMessage, type Decision } from '@agentdeck/shared';
+import { DEFAULT_APPROVAL_TIMEOUT_SEC, MAX_APPROVAL_TIMEOUT_SEC } from '../approval-limits.js';
 import type { Bus } from './bus.js';
 
 export interface ServerOptions {
   bus: Bus;
   port: number;
   token?: string;
+  approvalTimeoutSec?: number;
   host?: string;
   /** directory with the built web UI (index.html) */
   webDir?: string;
@@ -51,7 +53,7 @@ function validToken(value: string | string[] | undefined, expected?: string): bo
 }
 
 function send(res: ServerResponse, status: number, body?: unknown) {
-  if (res.writableEnded) return;
+  if (res.writableEnded || res.destroyed) return;
   if (body === undefined) {
     res.writeHead(status).end();
     return;
@@ -70,8 +72,21 @@ async function readJson<T>(req: IncomingMessage, limit = 1_000_000): Promise<T> 
   return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as T;
 }
 
+function readDecision(approvalId: unknown, value: unknown): Pick<Decision, 'approvalId' | 'action' | 'text'> | undefined {
+  if (typeof approvalId !== 'string' || !approvalId || !value || typeof value !== 'object') return;
+  const { action, text } = value as Record<string, unknown>;
+  if (action === 'approve' || action === 'reject' || action === 'defer') return { approvalId, action };
+  if (action === 'reply' && typeof text === 'string' && text.length <= MAX_APPROVAL_REPLY_LENGTH && text.trim()) {
+    return { approvalId, action, text: text.trim() };
+  }
+}
+
 export function startServer(opts: ServerOptions) {
   const { bus } = opts;
+  const approvalTimeoutSec = opts.approvalTimeoutSec ?? DEFAULT_APPROVAL_TIMEOUT_SEC;
+  if (!Number.isFinite(approvalTimeoutSec) || approvalTimeoutSec <= 0 || approvalTimeoutSec > MAX_APPROVAL_TIMEOUT_SEC) {
+    throw new Error(`Approval timeout must be greater than 0 and at most ${MAX_APPROVAL_TIMEOUT_SEC} seconds`);
+  }
   const host = opts.host ?? '127.0.0.1';
   let webClients = 0;
   let sawFirstClient = false;
@@ -113,32 +128,45 @@ export function startServer(opts: ServerOptions) {
 
     // Long-poll: the hook process blocks here until a decision is made.
     if (req.method === 'POST' && path === '/api/approvals') {
-      const body = await readJson<{
-        sessionId: string;
-        risk?: RiskLevel;
-        summary: string;
-        detail: { tool: string; command?: string; filePath?: string; diffPreview?: string };
+      const body = await readJson<Partial<Omit<ApprovalRequest, 'id' | 'createdAt' | 'expiresAt'>> & {
+        title?: string;
+        cwd?: string;
+        turnId?: string;
         tool?: AgentEvent['tool'];
         timeoutSec?: number;
       }>(req);
+      if (!body || typeof body.sessionId !== 'string' || !body.sessionId || typeof body.summary !== 'string' || !body.summary
+        || typeof body.detail?.tool !== 'string' || !body.detail.tool) return send(res, 400, { error: 'invalid approval request' });
+      const origin = body.origin === 'codex' ? 'codex' : undefined;
+      if (origin && bus.mode !== 'live') return send(res, 204);
+      if (res.destroyed) return;
       const id = randomUUID();
-      // If the hook process dies / user answers in the terminal, drop the pending approval.
-      res.on('close', () => {
-        if (!res.writableEnded) bus.decide({ approvalId: id, action: 'reject', by: 'timeout' });
+      res.once('close', () => {
+        if (!res.writableEnded) bus.decide({ approvalId: id, action: 'reject', by: 'cancelled' });
       });
+      const timeoutSec = typeof body.timeoutSec === 'number' && Number.isFinite(body.timeoutSec) && body.timeoutSec > 0
+        ? Math.min(approvalTimeoutSec, body.timeoutSec) : approvalTimeoutSec;
       const decision = await bus.requestApproval(
-        { id, sessionId: body.sessionId, risk: body.risk ?? 'medium', summary: body.summary, detail: body.detail, timeoutSec: body.timeoutSec },
+        {
+          id, sessionId: body.sessionId, summary: body.summary, detail: body.detail, origin, timeoutSec,
+          risk: origin ? 'unrated' : body.risk === 'low' || body.risk === 'high' ? body.risk : 'medium',
+          title: typeof body.title === 'string' ? body.title : undefined,
+          cwd: typeof body.cwd === 'string' ? body.cwd : undefined,
+          turnId: typeof body.turnId === 'string' ? body.turnId : undefined,
+        },
         body.tool,
       );
-      if (decision.by === 'timeout' || decision.by === 'session_end') return send(res, 204);
+      if (decision.action === 'defer' || decision.by === 'timeout' || decision.by === 'session_end' || decision.by === 'cancelled') {
+        return send(res, 204);
+      }
       return send(res, 200, decision);
     }
 
     const m = path.match(/^\/api\/approvals\/([\w-]+)\/decide$/);
     if (req.method === 'POST' && m) {
-      const body = await readJson<{ action: DecisionAction; text?: string }>(req);
-      if (!['approve', 'reject', 'reply'].includes(body.action) || (body.action === 'reply' && (typeof body.text !== 'string' || !body.text.trim()))) return send(res, 400, { error: 'invalid decision' });
-      const ok = bus.decide({ approvalId: m[1], action: body.action, text: body.text, by: 'web' });
+      const decision = readDecision(m[1], await readJson<unknown>(req));
+      if (!decision) return send(res, 400, { error: 'invalid decision' });
+      const ok = bus.decide({ ...decision, by: 'web' });
       return send(res, ok ? 200 : 404, ok ? { ok } : { error: 'approval not found or already handled' });
     }
 
@@ -185,11 +213,12 @@ export function startServer(opts: ServerOptions) {
       } catch {
         return;
       }
-      if (role !== 'web') return;
-      if (msg.type === 'decide' && msg.decision && ['approve', 'reject', 'reply'].includes(msg.decision.action) && (msg.decision.action !== 'reply' || (typeof msg.decision.text === 'string' && !!msg.decision.text.trim()))) {
-        const { approvalId, action, text } = msg.decision;
+      if (role !== 'web' || !msg) return;
+      if (msg.type === 'decide') {
+        const decision = readDecision(msg.decision?.approvalId, msg.decision);
+        if (!decision) return;
         const by = bus.mode === 'demo' && msg.source === 'phone_mock' ? 'telegram' : 'web';
-        bus.decide({ approvalId, action, text, by });
+        if (!bus.decide({ ...decision, by })) ws.send(JSON.stringify({ type: 'toast', text: 'This approval is no longer pending.' }));
       }
       if (msg.type === 'demo_restart' && bus.mode === 'demo') opts.onClientMessage?.(msg, ws);
     });

@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { stateDir } from '../local-state.js';
+import { DEFAULT_APPROVAL_TIMEOUT_SEC } from '../approval-limits.js';
 import {
   reduceSession,
   type AgentEvent,
@@ -15,6 +16,7 @@ type Listener = (msg: ServerMessage) => void;
 
 interface PendingApproval {
   req: ApprovalRequest;
+  turnId?: string;
   resolve: (d: Decision) => void;
   timer: NodeJS.Timeout;
 }
@@ -30,6 +32,7 @@ export class Bus {
   readonly mode: 'live' | 'demo';
   private sessions = new Map<string, Session>();
   private approvals = new Map<string, PendingApproval>();
+  private interruptedTurns = new Map<string, string>();
   private datasets = new Map<string, TokenDataset>();
   private listeners = new Set<Listener>();
   private logFile?: string;
@@ -37,8 +40,8 @@ export class Bus {
   constructor(opts: BusOptions) {
     this.mode = opts.mode;
     if (opts.persist) {
-      const dir = join(homedir(), '.agentdeck');
-      mkdirSync(dir, { recursive: true });
+      const dir = stateDir();
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
       this.logFile = join(dir, 'events.jsonl');
     }
   }
@@ -71,16 +74,20 @@ export class Bus {
   }
 
   ingest(ev: AgentEvent): Session {
-    if (ev.type === 'session_end') {
+    if (ev.type === 'interrupt' && ev.turnId) this.interruptedTurns.set(ev.sessionId, ev.turnId);
+    if (ev.type === 'session_end' || ev.type === 'interrupt') {
       for (const [id, pending] of this.approvals) {
-        if (pending.req.sessionId === ev.sessionId) this.decide({ approvalId: id, action: 'reject', by: 'session_end' });
+        if (pending.req.sessionId !== ev.sessionId) continue;
+        if (ev.type === 'session_end' || !ev.turnId || !pending.turnId || ev.turnId === pending.turnId) {
+          this.decide({ approvalId: id, action: 'reject', by: ev.type === 'session_end' ? 'session_end' : 'cancelled' });
+        }
       }
     }
     const next = reduceSession(this.sessions.get(ev.sessionId), ev);
     this.sessions.set(ev.sessionId, next);
     if (this.logFile) {
       try {
-        appendFileSync(this.logFile, JSON.stringify(ev) + '\n');
+        appendFileSync(this.logFile, JSON.stringify(ev) + '\n', { mode: 0o600 });
       } catch {
         /* logging must never break the pipeline */
       }
@@ -91,34 +98,43 @@ export class Bus {
 
   /** Registers an approval and resolves when someone (web / telegram / timeout) decides. */
   requestApproval(
-    req: Omit<ApprovalRequest, 'createdAt' | 'expiresAt'> & { timeoutSec?: number },
+    req: Omit<ApprovalRequest, 'createdAt' | 'expiresAt'> & { timeoutSec?: number; title?: string; cwd?: string; turnId?: string },
     tool?: AgentEvent['tool'],
   ): Promise<Decision> {
     const now = Date.now();
-    const timeoutMs = (req.timeoutSec ?? 300) * 1000;
+    const timeoutMs = (req.timeoutSec ?? DEFAULT_APPROVAL_TIMEOUT_SEC) * 1000;
+    const session = this.sessions.get(req.sessionId);
+    if (req.origin === 'codex') {
+      const interrupted = req.turnId && this.interruptedTurns.get(req.sessionId) === req.turnId;
+      if (session?.status === 'done' || interrupted) {
+        return Promise.resolve({ approvalId: req.id, action: 'reject', by: interrupted ? 'cancelled' : 'session_end' });
+      }
+    }
     const full: ApprovalRequest = {
       id: req.id,
       sessionId: req.sessionId,
       risk: req.risk,
       ruleId: req.ruleId,
+      origin: req.origin,
       summary: req.summary,
       detail: req.detail,
       createdAt: now,
       expiresAt: now + timeoutMs,
     };
-    const session = this.sessions.get(req.sessionId);
     return new Promise<Decision>((resolve) => {
       const timer = setTimeout(
         () => this.decide({ approvalId: full.id, action: 'reject', by: 'timeout' }),
         timeoutMs,
       );
-      this.approvals.set(full.id, { req: full, resolve, timer });
+      this.approvals.set(full.id, { req: full, turnId: req.turnId, resolve, timer });
       this.ingest({
         sessionId: req.sessionId,
-        kind: session?.kind ?? 'claude-code',
+        kind: req.origin ?? session?.kind ?? 'claude-code',
         ts: now,
         type: 'approval_request',
         approvalId: full.id,
+        title: req.title,
+        cwd: req.cwd,
         tool,
       });
       this.broadcast({ type: 'approval_created', approval: full });
@@ -128,17 +144,22 @@ export class Bus {
   /** Returns false if the approval does not exist (already handled / expired). */
   decide(d: Decision): boolean {
     const p = this.approvals.get(d.approvalId);
-    if (!p) return false;
+    if (!p || (d.action === 'defer' && (d.by !== 'web' || p.req.origin !== 'codex'))) return false;
+    const resolvedAt = Date.now();
+    if ((d.by === 'web' || d.by === 'telegram' || d.by === 'replay') && resolvedAt >= p.req.expiresAt) {
+      this.decide({ approvalId: d.approvalId, action: 'reject', by: 'timeout' });
+      return false;
+    }
     this.approvals.delete(d.approvalId);
     clearTimeout(p.timer);
     const session = this.sessions.get(p.req.sessionId);
-    const resolvedAt = Date.now();
     this.ingest({
       sessionId: p.req.sessionId,
       kind: session?.kind ?? 'claude-code',
       ts: resolvedAt,
       type: 'approval_resolved',
       approvalId: d.approvalId,
+      approvalFallback: p.req.origin === 'codex' && (d.by === 'timeout' || d.action === 'defer'),
       text: describeDecision(d),
     });
     this.broadcast({ type: 'approval_resolved', decision: { ...d, resolvedAt } });
@@ -154,11 +175,13 @@ export class Bus {
   reset() {
     for (const id of [...this.approvals.keys()]) this.decide({ approvalId: id, action: 'reject', by: 'session_end' });
     this.sessions.clear();
+    this.interruptedTurns.clear();
     this.broadcast(this.snapshot());
   }
 }
 
 export function describeDecision(d: Decision): string {
+  if (d.by === 'cancelled') return 'Approval cancelled';
   const via = d.by === 'telegram' ? ' via Telegram' : d.by === 'web' ? ' via Web' : '';
   switch (d.action) {
     case 'approve':
@@ -167,5 +190,7 @@ export function describeDecision(d: Decision): string {
       return d.by === 'timeout' ? '⏱ Timed out → native prompt' : `⛔ Rejected${via}`;
     case 'reply':
       return `💬 ${d.text ?? ''}`.trim();
+    case 'defer':
+      return 'Continue in Codex';
   }
 }

@@ -20,10 +20,12 @@ export interface DeckToast {
   tone: 'info' | 'success' | 'warning';
 }
 
-function decisionToast(decision: Decision, title: string): Omit<DeckToast, 'id'> | undefined {
+function decisionToast(decision: Decision, title: string, origin?: ApprovalRequest['origin']): Omit<DeckToast, 'id'> | undefined {
   const { action, by } = decision;
   if (by === 'session_end') return;
-  if (by === 'timeout') return { tone: 'warning', text: `${title} · Approval timed out. Return to the terminal.` };
+  if (by === 'cancelled') return { tone: 'info', text: `${title} · Approval cancelled` };
+  if (by === 'timeout') return { tone: 'warning', text: `${title} · Approval timed out. Continue in ${origin === 'codex' ? 'Codex' : 'the terminal'}.` };
+  if (action === 'defer') return { tone: 'info', text: `${title} · Continue in Codex` };
   const outcome = { approve: 'Approved', reject: 'Rejected', reply: 'Reply sent' }[action];
   const source = by === 'telegram' ? ' · via Telegram' : by === 'web' ? ' · via Web' : '';
   return { tone: action === 'reject' ? 'info' : 'success', text: `${title} · ${outcome}${source}` };
@@ -113,7 +115,7 @@ function reducer(state: DeckState, action: Action): DeckState {
       return {
         ...state,
         approvals: rest,
-        ...appendToast(state, approval && decisionToast(msg.decision, state.sessions[approval.sessionId]?.title ?? approval.sessionId)),
+        ...appendToast(state, approval && decisionToast(msg.decision, state.sessions[approval.sessionId]?.title ?? approval.sessionId, approval.origin)),
         demoReply: state.demoReply?.approvalId === msg.decision.approvalId ? undefined : state.demoReply,
         phone: state.phone.map((p) => (p.approval.id === msg.decision.approvalId ? { ...p, decision: msg.decision } : p)),
       };

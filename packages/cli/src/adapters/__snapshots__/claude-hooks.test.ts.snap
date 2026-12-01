@@ -1,0 +1,71 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`Claude Code hook payloads > maps the seven documented events to dashboard events 1`] = `
+[
+  {
+    "cwd": "/workspace/project",
+    "kind": "claude-code",
+    "sessionId": "sample-session",
+    "title": "project",
+    "ts": 42,
+    "type": "session_start",
+  },
+  {
+    "cwd": "/workspace/project",
+    "kind": "claude-code",
+    "sessionId": "sample-session",
+    "text": "Add a test",
+    "ts": 42,
+    "type": "prompt",
+  },
+  {
+    "cwd": "/workspace/project",
+    "kind": "claude-code",
+    "sessionId": "sample-session",
+    "tool": {
+      "input": {
+        "file_path": "/project/api.test.ts",
+      },
+      "name": "Write",
+    },
+    "ts": 42,
+    "type": "tool_pre",
+  },
+  {
+    "cwd": "/workspace/project",
+    "kind": "claude-code",
+    "sessionId": "sample-session",
+    "tool": {
+      "input": {
+        "command": "npm test",
+      },
+      "name": "Bash",
+    },
+    "ts": 42,
+    "type": "tool_post",
+  },
+  {
+    "cwd": "/workspace/project",
+    "kind": "claude-code",
+    "notifyKind": "permission_prompt",
+    "sessionId": "sample-session",
+    "text": "Claude needs your permission",
+    "ts": 42,
+    "type": "notify",
+  },
+  {
+    "cwd": "/workspace/project",
+    "kind": "claude-code",
+    "sessionId": "sample-session",
+    "ts": 42,
+    "type": "stop",
+  },
+  {
+    "cwd": "/workspace/project",
+    "kind": "claude-code",
+    "sessionId": "sample-session",
+    "ts": 42,
+    "type": "session_end",
+  },
+]
+`;
