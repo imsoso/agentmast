@@ -1,0 +1,75 @@
+import { useId, useState } from 'react';
+import type { ApprovalRequest, DecisionAction } from '@agentdeck/shared';
+import { RISK_STYLE } from '../format';
+import { Icon } from './Icon';
+
+export type OnDecide = (id: string, action: DecisionAction, text?: string) => void;
+
+function ApprovalItem({ approval, connected, onDecide }: {
+  approval: ApprovalRequest;
+  connected: boolean;
+  onDecide: OnDecide;
+}) {
+  const [replying, setReplying] = useState(false);
+  const [draft, setDraft] = useState('');
+  const detail = approval.detail.command ?? approval.detail.filePath ?? approval.detail.tool;
+
+  return (
+    <div className="rounded-xl border border-amber-500/25 bg-amber-400/[0.045] p-3.5">
+      <div className="flex items-start gap-2.5">
+        <span className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${RISK_STYLE[approval.risk]}`}>
+          {approval.risk}
+        </span>
+        <p className="min-w-0 break-words text-sm font-medium text-amber-100">{approval.summary}</p>
+      </div>
+      <code className="mt-2 block break-all font-mono text-xs leading-5 text-zinc-300">{detail}</code>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" disabled={!connected} className="deck-button deck-button-approve" onClick={() => onDecide(approval.id, 'approve')}>Approve</button>
+        <button type="button" disabled={!connected} className="deck-button" onClick={() => onDecide(approval.id, 'reject')}>Reject</button>
+        <button type="button" disabled={!connected} className="deck-button" aria-expanded={replying} onClick={() => setReplying(value => !value)}>
+          <Icon name="reply" className="size-3.5" /> Reply
+        </button>
+      </div>
+      {replying && (
+        <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={event => {
+          event.preventDefault();
+          const text = draft.trim();
+          if (text && connected) onDecide(approval.id, 'reply', text);
+        }}>
+          <textarea autoFocus rows={2} aria-label="Reply to agent" placeholder="Tell the agent what to change" value={draft} onChange={event => setDraft(event.target.value)}
+            className="min-w-36 grow rounded-lg border border-zinc-700 bg-zinc-950 p-2 text-sm text-zinc-100 placeholder:text-zinc-400" />
+          <button disabled={!connected || !draft.trim()} className="deck-button deck-button-approve">Send reply</button>
+        </form>
+      )}
+    </div>
+  );
+}
+
+export function ApprovalList({ approvals, connected, onDecide }: {
+  approvals: ApprovalRequest[];
+  connected: boolean;
+  onDecide: OnDecide;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const stackId = useId();
+  const [first, ...later] = approvals;
+  if (!first) return null;
+
+  return (
+    <div className="mt-4">
+      <ApprovalItem key={first.id} approval={first} connected={connected} onDecide={onDecide} />
+      {later.length > 0 && (
+        <>
+          <button type="button" aria-expanded={expanded} aria-controls={stackId} className="approval-stack" onClick={() => setExpanded(value => !value)}>
+            <Icon name="layers" className="size-4" />
+            <span>{expanded ? 'Show only the first approval' : `+${later.length} more ${later.length === 1 ? 'approval' : 'approvals'}`}</span>
+            <Icon name="chevron" className={`ml-auto size-4 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+          </button>
+          <div id={stackId} hidden={!expanded} className="mt-2.5 space-y-2.5">
+            {expanded && later.map(approval => <ApprovalItem key={approval.id} approval={approval} connected={connected} onDecide={onDecide} />)}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

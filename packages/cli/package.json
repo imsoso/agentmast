@@ -1,0 +1,34 @@
+{
+  "name": "agentdeck",
+  "version": "0.1.0",
+  "description": "Local control room for parallel AI coding agents: live session board, Telegram remote approvals, and token-saving comparison.",
+  "type": "module",
+  "bin": {
+    "agentdeck": "dist/bin.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "dev": "tsx watch src/bin.ts demo --no-open --loop",
+    "build": "tsup && node scripts/copy-web.mjs",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@agentdeck/shared": "*",
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "tsup": "^8.3.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "keywords": ["claude-code", "codex", "ai-agent", "telegram", "dashboard", "tokens"]
+}

@@ -1,0 +1,21 @@
+{
+  "name": "agentdeck-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/shared",
+    "packages/cli",
+    "packages/web"
+  ],
+  "scripts": {
+    "dev:daemon": "npm run dev -w agentdeck",
+    "dev:web": "npm run dev -w @agentdeck/web",
+    "build": "npm run build -w @agentdeck/web && npm run build -w agentdeck",
+    "demo": "npm run build && node packages/cli/dist/bin.js demo",
+    "test": "npm test -w @agentdeck/shared",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

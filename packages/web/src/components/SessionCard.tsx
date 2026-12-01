@@ -1,0 +1,100 @@
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import type { ApprovalRequest, Session } from '@agentdeck/shared';
+import { fmtElapsed, fmtTokens, KIND_LABEL, STATUS } from '../format';
+import { ApprovalList, type OnDecide } from './ApprovalList';
+import { Icon } from './Icon';
+
+interface Props {
+  session: Session;
+  approvals: ApprovalRequest[];
+  connected: boolean;
+  now: number;
+  onDecide: OnDecide;
+}
+
+export function SessionCard({ session, approvals, connected, now, onDecide }: Props) {
+  const st = STATUS[session.status];
+  const reduceMotion = useReducedMotion();
+  const waiting = session.status === 'waiting_approval';
+  const terminal = session.status === 'waiting_terminal';
+  const stale = (session.status === 'running' || session.status.startsWith('waiting_')) && now - session.lastEventAt > 10 * 60_000;
+  const total = session.tokens.input + session.tokens.output + session.tokens.cacheRead + session.tokens.cacheCreation;
+  const elapsed = (session.status === 'done' ? session.lastEventAt : now) - session.startedAt;
+
+  return (
+    <motion.article
+      layout="position"
+      initial={{ opacity: 0, y: 12 }}
+      animate={waiting && !stale && !reduceMotion ? { opacity: 1, y: 0, x: [0, -5, 5, -3, 3, 0] } : { opacity: 1, y: 0, x: 0 }}
+      transition={{ duration: 0.45 }}
+      className={`session-card relative flex min-w-0 flex-col rounded-2xl border p-4 sm:p-5 xl:p-6 ${st.border} ${st.glow} ${waiting && !stale ? 'ring-pulse' : ''}`}
+    >
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2.5">
+            <span className="shrink-0 rounded-md border border-zinc-700/70 bg-zinc-800/75 px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-zinc-300">
+              {KIND_LABEL[session.kind]}
+            </span>
+            <span className="truncate font-mono text-xs text-zinc-400" title={session.cwd}>{session.cwd}</span>
+          </div>
+          <h3 className="mt-2.5 break-words text-lg font-semibold tracking-tight xl:text-[22px]">{session.title}</h3>
+        </div>
+        <motion.div
+          key={session.status}
+          initial={{ scale: 0.85, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          className={`flex shrink-0 items-center gap-2 rounded-full border border-current/20 bg-zinc-900/75 px-2.5 py-1.5 text-xs font-medium ${st.text}`}
+        >
+          {session.status === 'done' ? <Icon name="check" className="size-3.5" /> : (
+            <span className={`size-1.5 rounded-full ${st.dot} ${!stale && (session.status === 'running' || waiting) ? 'breathe' : ''}`} />
+          )}
+          {st.label}{waiting && approvals.length > 1 ? ` · ${approvals.length}` : ''}
+        </motion.div>
+      </div>
+
+      <div className="relative mt-4 h-10 overflow-hidden rounded-lg border border-zinc-800/90 bg-black/35 px-3 font-mono text-[12px] leading-[38px] text-zinc-300" title={session.lastAction}>
+        <AnimatePresence mode="popLayout" initial={false}>
+          <motion.div
+            key={session.lastAction ?? 'none'}
+            initial={{ y: 20, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: -20, opacity: 0 }}
+            transition={{ duration: 0.25 }}
+            className="truncate"
+          >
+            <span className={`mr-1.5 ${st.text}`}>›</span>
+            {session.lastAction ?? 'Waiting for activity'}
+          </motion.div>
+        </AnimatePresence>
+      </div>
+
+      <AnimatePresence initial={false}>
+        {waiting && approvals.length > 0 && (
+          <motion.div key="approvals" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
+            <ApprovalList approvals={approvals} connected={connected} onDecide={onDecide} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {terminal && (
+        <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-orange-500/25 bg-orange-400/5 px-3.5 py-3 text-sm text-orange-200">
+          <Icon name="terminal" className="mt-0.5 size-4 shrink-0 text-orange-300" />
+          <p>Respond to the permission prompt in your terminal.</p>
+        </div>
+      )}
+
+      <div className="mt-auto pt-4">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-zinc-800/80 pt-3 text-xs text-zinc-400">
+          <span className="tabular inline-flex items-center gap-1.5 font-mono" title="Session duration"><Icon name="clock" className="size-3.5" /> {fmtElapsed(elapsed)}</span>
+          {stale && (
+            <span className="inline-flex items-center gap-1 rounded-md border border-orange-500/25 bg-orange-400/10 px-1.5 py-0.5 text-orange-200"
+              title={`No events for ${fmtElapsed(now - session.lastEventAt)}`}>
+              <Icon name="warning" className="size-3.5" /> Stale <span className="sr-only">No events for more than 10 minutes</span>
+            </span>
+          )}
+          <span className="tabular ml-auto font-mono"><span className="text-zinc-200">{fmtTokens(total)}</span> tokens</span>
+        </div>
+      </div>
+    </motion.article>
+  );
+}

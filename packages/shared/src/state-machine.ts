@@ -1,0 +1,102 @@
+import type { AgentEvent, Session, SessionStatus } from './types.js';
+
+const TERMINAL: SessionStatus[] = ['done'];
+
+export function createSession(ev: AgentEvent): Session {
+  return {
+    id: ev.sessionId,
+    kind: ev.kind,
+    title: ev.title ?? ev.sessionId.slice(0, 8),
+    cwd: ev.cwd ?? '',
+    status: 'idle',
+    startedAt: ev.ts,
+    lastEventAt: ev.ts,
+    pendingApprovalIds: [],
+    tokens: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 },
+  };
+}
+
+export function describeTool(tool: AgentEvent['tool']): string | undefined {
+  if (!tool) return undefined;
+  const input = (tool.input ?? {}) as Record<string, unknown>;
+  if (typeof input.command === 'string') return `${tool.name}: ${input.command}`;
+  const p = input.file_path ?? input.path ?? input.pattern;
+  if (typeof p === 'string') return `${tool.name} ${p}`;
+  return tool.name;
+}
+
+/**
+ * Pure reducer: given previous session (or undefined) and an event, return the next session.
+ * See docs/architecture.md for the state diagram.
+ */
+export function reduceSession(prev: Session | undefined, ev: AgentEvent): Session {
+  const base = prev ?? createSession(ev);
+  const s: Session = {
+    ...base,
+    tokens: { ...base.tokens },
+    pendingApprovalIds: [...base.pendingApprovalIds],
+    lastEventAt: Math.max(base.lastEventAt, ev.ts),
+  };
+  if (ev.title) s.title = ev.title;
+  if (ev.cwd) s.cwd = ev.cwd;
+
+  // A finished session only revives on a new session_start.
+  if (TERMINAL.includes(s.status) && ev.type !== 'session_start' && ev.type !== 'usage') return s;
+
+  switch (ev.type) {
+    case 'session_start':
+      s.status = 'idle';
+      s.pendingApprovalIds = [];
+      break;
+    case 'prompt':
+      if (s.status !== 'waiting_approval') s.status = 'running';
+      if (ev.text) s.lastAction = `Prompt: ${truncate(ev.text, 80)}`;
+      break;
+    case 'tool_pre':
+      if (s.status !== 'waiting_approval') s.status = 'running';
+      s.lastAction = describeTool(ev.tool) ?? s.lastAction;
+      break;
+    case 'tool_post':
+      if (s.status !== 'waiting_approval') s.status = 'running';
+      break;
+    case 'approval_request':
+      if (ev.approvalId && !s.pendingApprovalIds.includes(ev.approvalId)) {
+        s.pendingApprovalIds.push(ev.approvalId);
+        s.status = 'waiting_approval';
+      }
+      if (ev.tool) s.lastAction = describeTool(ev.tool) ?? s.lastAction;
+      break;
+    case 'approval_resolved':
+      if (ev.approvalId && s.pendingApprovalIds.includes(ev.approvalId)) {
+        s.pendingApprovalIds = s.pendingApprovalIds.filter(id => id !== ev.approvalId);
+        if (!s.pendingApprovalIds.length) s.status = 'running';
+        if (ev.text) s.lastAction = ev.text;
+      }
+      break;
+    case 'notify':
+      if (ev.text) s.lastAction = ev.text;
+      if (s.status === 'running' && ev.notifyKind === 'permission_prompt') s.status = 'waiting_terminal';
+      else if (s.status === 'idle' && ev.notifyKind === 'idle_prompt') s.status = 'waiting_input';
+      break;
+    case 'stop':
+      if (s.status === 'running' || s.status === 'waiting_terminal') s.status = 'waiting_input';
+      break;
+    case 'session_end':
+      s.status = 'done';
+      s.pendingApprovalIds = [];
+      break;
+    case 'usage':
+      if (ev.usage) {
+        s.tokens.input += ev.usage.input ?? 0;
+        s.tokens.output += ev.usage.output ?? 0;
+        s.tokens.cacheRead += ev.usage.cacheRead ?? 0;
+        s.tokens.cacheCreation += ev.usage.cacheCreation ?? 0;
+      }
+      break;
+  }
+  return s;
+}
+
+function truncate(t: string, n: number) {
+  return t.length > n ? t.slice(0, n - 1) + '…' : t;
+}

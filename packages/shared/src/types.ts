@@ -1,0 +1,124 @@
+export type AgentKind = 'claude-code' | 'codex' | 'generic';
+
+export type SessionStatus =
+  | 'idle'
+  | 'running'
+  | 'waiting_approval'
+  | 'waiting_terminal'
+  | 'waiting_input'
+  | 'done';
+
+export interface TokenUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheCreation: number;
+}
+
+export interface Session {
+  id: string;
+  kind: AgentKind;
+  title: string;
+  cwd: string;
+  status: SessionStatus;
+  startedAt: number;
+  lastEventAt: number;
+  /** e.g. "Edit src/api.ts" / "Bash: pnpm test" */
+  lastAction?: string;
+  pendingApprovalIds: string[];
+  tokens: TokenUsage;
+}
+
+export type AgentEventType =
+  | 'session_start'
+  | 'prompt'
+  | 'tool_pre'
+  | 'tool_post'
+  | 'notify'
+  | 'stop'
+  | 'session_end'
+  | 'usage'
+  | 'approval_request'
+  | 'approval_resolved';
+
+/** Every adapter (hooks / pty / replay) normalizes into this shape. */
+export interface AgentEvent {
+  sessionId: string;
+  kind: AgentKind;
+  ts: number;
+  type: AgentEventType;
+  title?: string;
+  cwd?: string;
+  tool?: { name: string; input: unknown };
+  usage?: Partial<TokenUsage>;
+  text?: string;
+  approvalId?: string;
+  notifyKind?: 'permission_prompt' | 'idle_prompt' | 'other';
+}
+
+export type RiskLevel = 'low' | 'medium' | 'high';
+
+export interface ApprovalRequest {
+  id: string;
+  sessionId: string;
+  createdAt: number;
+  expiresAt: number;
+  risk: RiskLevel;
+  /** one-line summary, used as Telegram card title */
+  summary: string;
+  ruleId?: string;
+  detail: { tool: string; command?: string; filePath?: string; diffPreview?: string };
+}
+
+export type DecisionAction = 'approve' | 'reject' | 'reply';
+
+export interface Decision {
+  approvalId: string;
+  action: DecisionAction;
+  text?: string;
+  by: 'web' | 'telegram' | 'timeout' | 'session_end' | 'replay';
+  resolvedAt?: number;
+}
+
+export interface TokenSample {
+  t: number; // seconds since run start
+  cumulative: number;
+}
+
+export interface TokenVariant {
+  id: string;
+  label: string;
+  samples: TokenSample[];
+  totals: TokenUsage & { costUsd?: number };
+}
+
+export interface TokenDataset {
+  id: string;
+  task: string;
+  model: string;
+  metric: 'cost_usd' | 'context_tokens';
+  meta?: { runs: number; commit?: string; command?: string; recordedAt?: string; claudeCodeVersion?: string };
+  /** budget used to draw the "limit" progress bar */
+  limitBudget: number;
+  /** true = real A/B usage recorded by `agentdeck bench`; false = simulated */
+  measured: boolean;
+  variants: TokenVariant[];
+}
+
+/** daemon -> clients */
+export type ServerMessage =
+  | { type: 'snapshot'; mode: 'live' | 'demo'; sessions: Session[]; approvals: ApprovalRequest[] }
+  | { type: 'session_update'; session: Session }
+  | { type: 'session_removed'; sessionId: string }
+  | { type: 'approval_created'; approval: ApprovalRequest }
+  | { type: 'approval_resolved'; decision: Decision }
+  | { type: 'token_dataset'; dataset: TokenDataset }
+  | { type: 'token_tick'; datasetId: string; t: number }
+  | { type: 'demo_phone_reply'; approvalId: string; text: string; durationMs: number }
+  | { type: 'toast'; text: string };
+
+/** clients -> daemon */
+export type ClientMessage =
+  | { type: 'decide'; decision: Pick<Decision, 'approvalId' | 'action' | 'text'>; source?: 'phone_mock' }
+  | { type: 'hello'; role: 'web' | 'pty' }
+  | { type: 'demo_restart' };

@@ -1,0 +1,220 @@
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { extname, join, normalize } from 'node:path';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { WebSocketServer, type WebSocket } from 'ws';
+import type { AgentEvent, ClientMessage, DecisionAction, RiskLevel } from '@agentdeck/shared';
+import type { Bus } from './bus.js';
+
+export interface ServerOptions {
+  bus: Bus;
+  port: number;
+  token?: string;
+  host?: string;
+  /** directory with the built web UI (index.html) */
+  webDir?: string;
+  onClientMessage?: (msg: ClientMessage, ws: WebSocket) => void;
+  onFirstWebClient?: () => void;
+}
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+  '.json': 'application/json',
+  '.woff2': 'font/woff2',
+};
+
+/**
+ * Browsers may hit 127.0.0.1 from any website. Only accept browser requests whose
+ * Origin is local; non-browser clients (hooks, curl) send no Origin header.
+ */
+function isAllowedOrigin(origin: string | undefined, port: number): boolean {
+  if (!origin) return false;
+  try {
+    const url = new URL(origin);
+    return url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) && url.port === String(port) && url.origin === origin;
+  } catch { return false; }
+}
+
+function isAllowedHost(host: string | undefined, port: number): boolean {
+  return [`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`].includes(host ?? '');
+}
+
+function validToken(value: string | string[] | undefined, expected?: string): boolean {
+  if (typeof value !== 'string' || !expected) return false;
+  const a = Buffer.from(value), b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function send(res: ServerResponse, status: number, body?: unknown) {
+  if (res.writableEnded) return;
+  if (body === undefined) {
+    res.writeHead(status).end();
+    return;
+  }
+  res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+}
+
+async function readJson<T>(req: IncomingMessage, limit = 1_000_000): Promise<T> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > limit) throw new Error('payload too large');
+    chunks.push(c as Buffer);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as T;
+}
+
+export function startServer(opts: ServerOptions) {
+  const { bus } = opts;
+  const host = opts.host ?? '127.0.0.1';
+  let webClients = 0;
+  let sawFirstClient = false;
+
+  const server = createServer(async (req, res) => {
+    const port = (server.address() as import('node:net').AddressInfo).port;
+    if (!isAllowedHost(req.headers.host, port)) return send(res, 421, { error: 'host not allowed' });
+    const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+    const path = url.pathname;
+
+    if (path.startsWith('/api/')) {
+      const tokenAuth = validToken(req.headers['x-agentdeck-token'], opts.token);
+      const originAuth = isAllowedOrigin(req.headers.origin, port);
+      if (req.headers.origin && !originAuth) return send(res, 403, { error: 'origin not allowed' });
+      if (req.method === 'POST' && (path === '/api/events' || path === '/api/approvals' ? !tokenAuth : !originAuth)) return send(res, 403, { error: 'authentication required' });
+      if (req.method === 'POST' && !(req.headers['content-type'] ?? '').includes('application/json')) {
+        return send(res, 415, { error: 'content-type must be application/json' });
+      }
+      try {
+        return await handleApi(req, res, path);
+      } catch (err) {
+        return send(res, 400, { error: (err as Error).message });
+      }
+    }
+    return serveStatic(res, path);
+  });
+
+  async function handleApi(req: IncomingMessage, res: ServerResponse, path: string) {
+    if (req.method === 'GET' && path === '/api/health') return send(res, 200, { ok: true, mode: bus.mode });
+    if (req.method === 'GET' && path === '/api/state') return send(res, 200, bus.snapshot());
+    if (req.method === 'GET' && path === '/api/tokens/datasets') return send(res, 200, bus.listDatasets());
+
+    if (req.method === 'POST' && path === '/api/events') {
+      const ev = await readJson<AgentEvent>(req);
+      if (!ev.sessionId || !ev.type) return send(res, 400, { error: 'sessionId and type are required' });
+      bus.ingest({ ...ev, kind: ev.kind ?? 'generic', ts: ev.ts ?? Date.now() });
+      return send(res, 202, { ok: true });
+    }
+
+    // Long-poll: the hook process blocks here until a decision is made.
+    if (req.method === 'POST' && path === '/api/approvals') {
+      const body = await readJson<{
+        sessionId: string;
+        risk?: RiskLevel;
+        summary: string;
+        detail: { tool: string; command?: string; filePath?: string; diffPreview?: string };
+        tool?: AgentEvent['tool'];
+        timeoutSec?: number;
+      }>(req);
+      const id = randomUUID();
+      // If the hook process dies / user answers in the terminal, drop the pending approval.
+      res.on('close', () => {
+        if (!res.writableEnded) bus.decide({ approvalId: id, action: 'reject', by: 'timeout' });
+      });
+      const decision = await bus.requestApproval(
+        { id, sessionId: body.sessionId, risk: body.risk ?? 'medium', summary: body.summary, detail: body.detail, timeoutSec: body.timeoutSec },
+        body.tool,
+      );
+      if (decision.by === 'timeout' || decision.by === 'session_end') return send(res, 204);
+      return send(res, 200, decision);
+    }
+
+    const m = path.match(/^\/api\/approvals\/([\w-]+)\/decide$/);
+    if (req.method === 'POST' && m) {
+      const body = await readJson<{ action: DecisionAction; text?: string }>(req);
+      if (!['approve', 'reject', 'reply'].includes(body.action) || (body.action === 'reply' && (typeof body.text !== 'string' || !body.text.trim()))) return send(res, 400, { error: 'invalid decision' });
+      const ok = bus.decide({ approvalId: m[1], action: body.action, text: body.text, by: 'web' });
+      return send(res, ok ? 200 : 404, ok ? { ok } : { error: 'approval not found or already handled' });
+    }
+
+    return send(res, 404, { error: 'not found' });
+  }
+
+  function serveStatic(res: ServerResponse, path: string) {
+    const dir = opts.webDir;
+    if (!dir || !existsSync(join(dir, 'index.html'))) {
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+      return res.end('AgentDeck daemon is running. Web UI not built — run `npm run build`, or use the Vite dev server.');
+    }
+    const safe = normalize(decodeURIComponent(path)).replace(/^(\.\.[/\\])+/, '');
+    let file = join(dir, safe);
+    if (!file.startsWith(dir) || !existsSync(file) || statSync(file).isDirectory()) file = join(dir, 'index.html');
+    res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
+    createReadStream(file).pipe(res);
+  }
+
+  const wss = new WebSocketServer({ noServer: true });
+  server.on('upgrade', (req, socket, head) => {
+    const port = (server.address() as import('node:net').AddressInfo).port;
+    const origin = isAllowedOrigin(req.headers.origin, port);
+    const token = validToken(req.headers['x-agentdeck-token'], opts.token);
+    if (!isAllowedHost(req.headers.host, port) || req.url !== '/ws' || (req.headers.origin && !origin) || (!origin && !token)) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req, origin ? 'web' : 'pty'));
+  });
+
+  wss.on('connection', (ws: WebSocket, _req: IncomingMessage, role: 'web' | 'pty') => {
+    webClients++;
+    ws.send(JSON.stringify(bus.snapshot()));
+    for (const ds of bus.listDatasets()) ws.send(JSON.stringify({ type: 'token_dataset', dataset: ds }));
+    const unsub = bus.subscribe((msg) => {
+      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
+    });
+    ws.on('message', (raw) => {
+      let msg: ClientMessage;
+      try {
+        msg = JSON.parse(String(raw));
+      } catch {
+        return;
+      }
+      if (role !== 'web') return;
+      if (msg.type === 'decide' && msg.decision && ['approve', 'reject', 'reply'].includes(msg.decision.action) && (msg.decision.action !== 'reply' || (typeof msg.decision.text === 'string' && !!msg.decision.text.trim()))) {
+        const { approvalId, action, text } = msg.decision;
+        const by = bus.mode === 'demo' && msg.source === 'phone_mock' ? 'telegram' : 'web';
+        bus.decide({ approvalId, action, text, by });
+      }
+      if (msg.type === 'demo_restart' && bus.mode === 'demo') opts.onClientMessage?.(msg, ws);
+    });
+    ws.on('close', () => {
+      webClients--;
+      unsub();
+    });
+    if (!sawFirstClient) {
+      sawFirstClient = true;
+      opts.onFirstWebClient?.();
+    }
+  });
+
+  return new Promise<{ url: string; close: () => void; clients: () => number }>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(opts.port, host, () => {
+      const port = (server.address() as import('node:net').AddressInfo).port;
+      resolve({
+        url: `http://${host}:${port}`,
+        close: () => {
+          wss.close();
+          server.close();
+        },
+        clients: () => webClients,
+      });
+    });
+  });
+}
