@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
 import type { AgentEvent } from '@agentdeck/shared';
 
@@ -10,6 +11,21 @@ export const ZCODE_HOOKS = {
   PostToolUseFailure: { argument: 'post-tool-failure', type: 'tool_post' },
   Stop: { argument: 'stop', type: 'stop' },
 } as const satisfies Record<string, { argument: string; type: AgentEvent['type'] }>;
+
+export function zcodeToolIdentity(payload: unknown) {
+  if (!payload || typeof payload !== 'object') return;
+  const data = payload as Record<string, unknown>;
+  if ((data.hook_event_name ?? data.hookEventName) !== 'PermissionRequest') return;
+  const tool = data.tool_name ?? data.toolName;
+  const input = data.tool_input ?? data.toolInput;
+  if (typeof tool !== 'string' || !input || typeof input !== 'object' || Array.isArray(input)) return;
+  const id = data.tool_use_id ?? data.toolUseId ?? data.tool_call_id ?? data.toolCallId;
+  if (typeof id !== 'string' || !id.trim() || id.length > 512) return;
+  return {
+    id,
+    fingerprint: createHash('sha256').update(JSON.stringify([tool, input])).digest('hex'),
+  };
+}
 
 export function normalizeZCodeHook(argument: string, payload: unknown, ts = Date.now()): AgentEvent | undefined {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return;

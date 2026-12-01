@@ -1,9 +1,9 @@
 import { appendFile, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '@agentdeck/shared';
-import { TranscriptUsage } from './transcripts.js';
+import { TRANSCRIPT_IDLE_MS, TranscriptUsage } from './transcripts.js';
 import { createUsageReader } from './usage.js';
 
 const assistant = (id: string, output: number, requestId = 'request-a') => JSON.stringify({
@@ -60,6 +60,30 @@ describe('transcript token usage', () => {
       expect(updates.every(update => update.usageMode === 'total')).toBe(true);
     } finally {
       collector.close();
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
+
+  it('stops polling idle sessions and rebuilds totals on the next hook', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const temp = await mkdtemp(join(tmpdir(), 'agentdeck-usage-idle-'));
+    const path = join(temp, 'transcript.jsonl');
+    const updates: AgentEvent[] = [];
+    const collector = new TranscriptUsage(event => updates.push(event));
+    const track = () => collector.track({ sessionId: 'session', kind: 'claude-code', type: 'prompt', ts: Date.now() }, path);
+    try {
+      await writeFile(path, assistant('a', 1) + '\n');
+      track();
+      await expect.poll(() => updates.at(-1)?.usage?.output).toBe(1);
+      vi.setSystemTime(Date.now() + TRANSCRIPT_IDLE_MS);
+      vi.advanceTimersByTime(1000);
+      expect(vi.getTimerCount()).toBe(0);
+      await appendFile(path, assistant('b', 4) + '\n');
+      track();
+      await expect.poll(() => updates.at(-1)?.usage?.output).toBe(5);
+    } finally {
+      collector.close();
+      vi.useRealTimers();
       await rm(temp, { recursive: true, force: true });
     }
   });

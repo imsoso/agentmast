@@ -13,6 +13,8 @@ import { writeAtomically } from '../local-state.js';
 type JsonObject = Record<string, unknown>;
 const adapters = { 'claude-code': CLAUDE_HOOKS, codex: CODEX_HOOKS, antigravity: ANTIGRAVITY_HOOKS, zcode: ZCODE_HOOKS };
 type HookSource = keyof typeof adapters;
+const POWERSHELL_HOOK = String.raw`"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -EncodedCommand `;
+const POWERSHELL_EXIT = '; exit $LASTEXITCODE';
 
 function isObject(value: unknown): value is JsonObject {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -42,10 +44,16 @@ function parseSettings(contents: Buffer, path: string): JsonObject {
 
 function isManaged(handler: unknown, argument: string, source: HookSource): boolean {
   if (!isObject(handler)) return false;
-  if (source === 'codex' || source === 'antigravity') return handler.type === 'command' && typeof handler.command === 'string' && (
-    handler.command.endsWith(` ${source} ${argument} ${HOOK_MARKER}`)
-    || handler.command.endsWith(` ${source} ${argument} web-approval ${HOOK_MARKER}`)
-  );
+  if (source === 'codex' || source === 'antigravity') {
+    if (handler.type !== 'command' || typeof handler.command !== 'string') return false;
+    const command = handler.command;
+    if (source === 'antigravity' && command.startsWith(POWERSHELL_HOOK)) {
+      const script = Buffer.from(command.slice(POWERSHELL_HOOK.length), 'base64').toString('utf16le');
+      return script.endsWith(` antigravity ${argument} ${HOOK_MARKER}${POWERSHELL_EXIT}`);
+    }
+    return command.endsWith(` ${source} ${argument} ${HOOK_MARKER}`)
+      || command.endsWith(` ${source} ${argument} web-approval ${HOOK_MARKER}`);
+  }
   if (handler.type !== (source === 'zcode' ? 'process' : 'command')) return false;
   if (!Array.isArray(handler.args)) return false;
   if (source === 'zcode') {
@@ -83,7 +91,13 @@ function buildGroup(source: HookSource, event: string, argument: string, hookPat
     const quoteWindows = (path: string) => "'" + path.replaceAll("'", "''") + "'";
     const command = `& ${quoteWindows(process.execPath)} ${quoteWindows(hookPath)} ${suffix}`;
     if (source === 'codex') handler.commandWindows = command;
-    else handler.command = command;
+    else {
+      // Antigravity launches commands with cmd.exe. Encode the PowerShell script
+      // so cmd.exe cannot expand path characters, and pipe the hook's UTF-8 stdin.
+      const encoding = '$utf8 = [System.Text.UTF8Encoding]::new($false); [Console]::InputEncoding = $utf8; [Console]::OutputEncoding = $utf8; $OutputEncoding = $utf8; ';
+      const pipeline = `${encoding}[Console]::In.ReadToEnd() | ${command}${POWERSHELL_EXIT}`;
+      handler.command = POWERSHELL_HOOK + Buffer.from(pipeline, 'utf16le').toString('base64');
+    }
   }
   if (flatHandler(source, event)) return handler;
   return {
@@ -172,7 +186,16 @@ export function updateZCodeHooks(project: boolean, hookPath?: string): string {
   const root = projectRoot();
   const config = join(root, '.zcode', 'config.json');
   const alternative = join(root, 'zcode.json');
-  return updateHooks('zcode', existsSync(config) || !existsSync(alternative) ? config : alternative, hookPath);
+  if (hookPath) return updateHooks('zcode', existsSync(config) || !existsSync(alternative) ? config : alternative, hookPath);
+
+  const messages: string[] = [];
+  const errors: unknown[] = [];
+  for (const path of [config, alternative]) {
+    try { messages.push(updateHooks('zcode', path)); }
+    catch (error) { errors.push(error); }
+  }
+  if (errors.length) throw new Error([...messages, ...errors.map(error => error instanceof Error ? error.message : String(error))].join('\n'));
+  return messages.join('\n');
 }
 
 export function updateAntigravityHooks(project: boolean, hookPath?: string): string {

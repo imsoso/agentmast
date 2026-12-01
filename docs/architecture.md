@@ -298,6 +298,8 @@ PreToolUse 的输出：
 - **ZCode** 用 `agentdeck install-hooks --zcode` 安装到 `~/.zcode/cli/config.json`。加 `--project` 使用项目的 `.zcode/config.json`，或复用已有的 `zcode.json`。在 ZCode 的 Settings → Hooks 启用 Hook 并信任项目配置。会话状态进入看板。ZCode 的原生 `PermissionRequest` 支持从网页或已配对的 Telegram 接受决定。超时或选择回原应用时恢复原生权限确认。[ZCode Hooks](https://zcode.z.ai/en/docs/hooks)
 - **Antigravity** 用 `agentdeck install-hooks --antigravity` 安装到 `~/.gemini/config/hooks.json`。加 `--project` 使用 `.agents/hooks.json`。看板追踪会话、模型调用和工具活动。工具权限由 Antigravity 处理。[Antigravity Hooks](https://antigravity.google/docs/hooks)
 
+ZCode 的项目级卸载会检查两个配置位置。只有 `PermissionRequest` 自带原生工具调用 ID 时，AgentDeck 才会受理该请求，并在重复 Hook 之间复用同一决定。缺少调用 ID 的请求交由 ZCode 原生确认。Telegram 只展示可安全预览的读取路径，其他请求提示到本地看板查看完整参数。Windows 上的 Antigravity Hook 从 `cmd.exe` 显式启动 PowerShell 并传递标准输入。
+
 `Stop` 表示当前轮结束。Antigravity 仍有后台任务时，看板继续显示运行中。
 
 ### 6.2 审批策略（`~/.agentdeck/config.json` 的 `policy` 字段）
@@ -350,7 +352,7 @@ interface PromptMatcher {
 
 - **Claude Code** 从主会话 transcript 的 `assistant` 记录读取 `message.usage`，跳过子会话与合成占位消息。按 `message.id` 和可用的 `requestId` 去重，同一条消息取最后一次记录，分别累计输入、输出、缓存读取和缓存写入。
 - **Codex** 读取 rollout 最后一条可用的 `token_count.info.total_token_usage`。总输入里已包含缓存读写，总输出里已包含推理 Token。看板从输入里扣除已单列的缓存部分，防止重复累加。没有提供的分项显示为 `—`。
-- daemon 根据受认证 Hook 提供的路径增量读取 JSONL。会话结束后保留短暂的读取窗口以接收晚到的用量。文件被替换或检测到截断时从头读取。看板收到累计值并替换旧值。transcript 路径和内容留在本机采集进程，事件流和 AgentDeck 事件日志只包含用量字段。
+- daemon 根据受认证 Hook 提供的路径增量读取 JSONL。会话结束后保留短暂的读取窗口以接收晚到的用量。连续 30 分钟没有 Hook 或新用量时回收采集任务，下一次带路径的 Hook 会恢复采集。文件被替换或检测到截断时从头读取。看板收到累计值并替换旧值。transcript 路径和内容留在本机采集进程，事件流和 AgentDeck 事件日志只包含用量字段。
 - 会话从无用量记录开始时显示「Token usage unavailable」。服务报告的 `0` 显示为实际用量零。无持久 transcript 的会话显示不可用。
 
 **两种统计口径（同时展示，主次分明）**

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { reduceSession, type AgentEvent, type Session } from '@agentdeck/shared';
 import { antigravityHookOutput, normalizeAntigravityHook } from './antigravity-hooks.js';
 import { nativeApproval, nativePermissionOutput } from './native-approval.js';
-import { normalizeZCodeHook } from './zcode-hooks.js';
+import { normalizeZCodeHook, zcodeToolIdentity } from './zcode-hooks.js';
 
 describe('ZCode hooks', () => {
   const envelope = { session_id: 'zc-1', cwd: '/work/zc' };
@@ -33,6 +33,14 @@ describe('ZCode hooks', () => {
     expect(nativePermissionOutput({ approvalId: 'approval', action: 'reply', text: 'Use an example file.', by: 'telegram' })).toEqual({
       hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: 'Use an example file.' } },
     });
+  });
+
+  it('uses only the native PermissionRequest ID outside the tool arguments', () => {
+    const input = { command: 'printf example', tool_use_id: 'tool-supplied-id' };
+    const request = { ...envelope, hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: input };
+    expect(zcodeToolIdentity(request)).toBeUndefined();
+    expect(zcodeToolIdentity({ ...request, hook_event_name: 'PreToolUse', tool_use_id: 'native-id' })).toBeUndefined();
+    expect(zcodeToolIdentity({ ...request, tool_use_id: 'native-id' })).toMatchObject({ id: 'native-id' });
   });
 });
 

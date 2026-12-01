@@ -9,8 +9,14 @@ export interface TelegramApproval {
   decision?: Decision;
 }
 
-export function approvalText(approval: ApprovalRequest): string {
+export function approvalText(approval: ApprovalRequest): string | undefined {
   const { detail } = approval;
+  if (approval.origin === 'zcode') {
+    // Only a read with a bounded, explicit path can be reviewed from Telegram.
+    if (detail.tool !== 'Read' || typeof detail.filePath !== 'string' || !detail.filePath.trim()
+      || detail.filePath.length > 512 || /[\p{Cc}\p{Cf}]/u.test(detail.filePath)) return;
+    return `NATIVE · ZCode permission request\nRead\n${detail.filePath}`;
+  }
   return [
     `${approval.origin ? 'NATIVE' : approval.risk.toUpperCase()} · ${approval.summary}`,
     detail.tool, detail.description, detail.command, detail.filePath, detail.diffPreview, detail.context,

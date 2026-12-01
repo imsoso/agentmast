@@ -84,10 +84,10 @@ export function installTelegramApprovals(
     const title = session?.title ?? request.sessionId;
     const fullHeader = `AgentDeck · ${title}${session?.cwd ? `\n${session.cwd}` : ''}`;
     const fullText = approvalText(request);
-    const actionable = /^[\w-]+$/.test(request.id) && Buffer.byteLength(`a:${request.id}:approve`) <= 64
+    const actionable = fullText !== undefined && /^[\w-]+$/.test(request.id) && Buffer.byteLength(`a:${request.id}:approve`) <= 64
       && fullHeader.length + fullText.length + 100 <= MESSAGE_BUDGET;
     const header = actionable ? fullHeader : `AgentDeck · ${title.slice(0, 120)}`;
-    const item: TelegramApproval = { request, fullText: actionable ? fullText : '', actionable };
+    const item: TelegramApproval = { request, fullText: fullText ?? '', actionable };
     let group = active.get(request.sessionId);
     if (!group || group.header !== header || request.createdAt - group.createdAt > 10_000 || group.items.every(entry => entry.decision)
       || renderApprovals(group.header, [...group.items, item]).text.length + (group.items.length + 1) * 80 > MESSAGE_BUDGET) {

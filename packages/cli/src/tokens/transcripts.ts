@@ -9,6 +9,7 @@ const CHECKPOINT_SIZE = 128;
 const MAX_LINE_SIZE = 16 * 1024 * 1024;
 const POLL_INTERVAL_MS = 1000;
 const END_GRACE_MS = 10_000;
+export const TRANSCRIPT_IDLE_MS = 30 * 60_000;
 
 class TranscriptCursor {
   private offset = 0;
@@ -89,7 +90,8 @@ interface Source {
   kind: TranscriptKind;
   cursor: TranscriptCursor;
   published?: Partial<TokenUsage>;
-  expiresAt?: number;
+  lastActivityAt: number;
+  endedAt?: number;
   reading?: boolean;
 }
 
@@ -103,14 +105,16 @@ export class TranscriptUsage {
   track(event: AgentEvent, path: unknown) {
     const { kind, type, sessionId } = event;
     if (kind !== 'claude-code' && kind !== 'codex') return;
+    const now = Date.now();
     let source = this.sources.get(sessionId);
     if (typeof path === 'string' && isAbsolute(path) && extname(path).toLowerCase() === '.jsonl' && source?.path !== path) {
-      source = { path, kind, cursor: new TranscriptCursor(kind, path), published: source?.published };
+      source = { path, kind, cursor: new TranscriptCursor(kind, path), published: source?.published, lastActivityAt: now };
       this.sources.set(sessionId, source);
     }
     if (!source) return;
-    if (type === 'session_end') source.expiresAt = Date.now() + END_GRACE_MS;
-    else if (type === 'session_start' || type === 'prompt') delete source.expiresAt;
+    source.lastActivityAt = now;
+    if (type === 'session_end') source.endedAt = now;
+    else if (type === 'session_start' || type === 'prompt') delete source.endedAt;
 
     this.timer ??= setInterval(() => this.poll(), POLL_INTERVAL_MS).unref();
     if (type === 'session_start' || type === 'stop' || type === 'session_end' || !source.published) void this.sample(sessionId, source);
@@ -125,7 +129,8 @@ export class TranscriptUsage {
   private poll() {
     const now = Date.now();
     for (const [id, source] of this.sources) {
-      if (source.expiresAt !== undefined && source.expiresAt <= now) this.sources.delete(id);
+      const expiresAt = source.endedAt === undefined ? source.lastActivityAt + TRANSCRIPT_IDLE_MS : source.endedAt + END_GRACE_MS;
+      if (expiresAt <= now) this.sources.delete(id);
       else void this.sample(id, source);
     }
     if (this.sources.size === 0) this.close();
@@ -137,8 +142,9 @@ export class TranscriptUsage {
     try {
       const usage = await source.cursor.read();
       if (!usage || this.sources.get(sessionId) !== source) return;
-      if (!TOKEN_FIELDS.some(field => usage[field] !== source.published?.[field])) return;
+      if (source.published && !TOKEN_FIELDS.some(field => usage[field] !== source.published?.[field])) return;
       source.published = usage;
+      source.lastActivityAt = Date.now();
       this.publish({ sessionId, kind: source.kind, type: 'usage', usageMode: 'total', usage, ts: Date.now() });
     } catch {
       // The provider may create, rotate, or retire a transcript between hooks.

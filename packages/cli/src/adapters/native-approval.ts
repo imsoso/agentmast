@@ -14,6 +14,7 @@ export function nativeApproval(event: AgentEvent, payload: unknown) {
 
   const { command, description, ...context } = input as Record<string, unknown>;
   const detail: ApprovalRequest['detail'] = { tool };
+  if (origin === 'zcode' && tool === 'Read' && typeof context.file_path === 'string') detail.filePath = context.file_path;
   if (typeof description === 'string') detail.description = description;
   else if (description !== undefined) context.description = description;
   const patch = tool === 'apply_patch' || tool === 'ApplyPatch';

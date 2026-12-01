@@ -3,7 +3,7 @@ import { HOOK_APPROVAL_WAIT_MS } from '../approval-limits.js';
 import { readDaemonPort, readToken } from '../local-state.js';
 import { normalizeClaudeHook } from './claude-hooks.js';
 import { normalizeCodexHook } from './codex-hooks.js';
-import { normalizeZCodeHook } from './zcode-hooks.js';
+import { normalizeZCodeHook, zcodeToolIdentity } from './zcode-hooks.js';
 import { antigravityHookOutput, normalizeAntigravityHook } from './antigravity-hooks.js';
 import { nativeApproval, nativePermissionOutput } from './native-approval.js';
 
@@ -66,11 +66,11 @@ export async function runHook([source, providerArgument, mode]: readonly string[
     const payload: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     const event = normalize(argument, payload);
     if (!event) return;
-
     if (argument === 'permission-request' && mode === 'web-approval') {
       const approval = nativeApproval(event, payload);
-      if (approval) {
-        const response = await post('/api/approvals', approval);
+      const zcodeTool = event.kind === 'zcode' ? zcodeToolIdentity(payload) : undefined;
+      if (approval && (event.kind !== 'zcode' || zcodeTool)) {
+        const response = await post('/api/approvals', zcodeTool ? { ...approval, zcodeTool } : approval);
         if (response?.status === 204) return;
         if (response?.status === 200) {
           const output = nativePermissionOutput(JSON.parse(response.body));
