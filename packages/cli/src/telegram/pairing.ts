@@ -26,12 +26,12 @@ export function installPairing(
     }
     const supplied = ctx.match.trim();
     if (!supplied) {
-      await ctx.reply('Send /start followed by the pairing code shown in your AgentDeck terminal.');
+      await ctx.reply('Send /start followed by the pairing code shown in your AgentMast terminal.');
     } else if (supplied === code) {
       completed = true;
       const saved = finish({ chatId: ctx.chat.id, userId: ctx.from.id });
-      await ctx.reply(saved ? 'AgentDeck paired. Approval requests will appear in this chat when AgentDeck is running.'
-        : 'AgentDeck could not save this pairing.');
+      await ctx.reply(saved ? 'AgentMast paired. Approval requests will appear in this chat when AgentMast is running.'
+        : 'AgentMast could not save this pairing.');
     } else {
       attempts++;
       completed = attempts >= MAX_ATTEMPTS;
@@ -105,7 +105,7 @@ export async function setupTelegram() {
     await pollTelegram(bot, ['message'], controller.signal, console.warn);
     if (storageError) throw new Error('Could not save the Telegram pairing.');
     if (!paired) throw new Error('Pairing ended. Run agentmast telegram setup for a new code.');
-    console.log('Telegram paired. Start AgentDeck with agentmast up.');
+    console.log('Telegram paired. Start AgentMast with agentmast up.');
   } finally {
     clearTimeout(expire);
     process.removeListener('SIGINT', interrupt);

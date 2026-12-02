@@ -39,7 +39,7 @@ export function nativePermissionOutput(value: unknown) {
   if (typeof approvalId !== 'string' || !approvalId || (by !== 'web' && by !== 'telegram')) return;
   const reply = typeof text === 'string' && text.length <= MAX_APPROVAL_REPLY_LENGTH ? text.trim() : '';
   const decision = action === 'approve' ? { behavior: 'allow' }
-    : action === 'reject' ? { behavior: 'deny', message: 'Rejected in AgentDeck.' }
+    : action === 'reject' ? { behavior: 'deny', message: 'Rejected in AgentMast.' }
     : action === 'reply' && reply ? { behavior: 'deny', message: reply }
     : undefined;
   if (decision) return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } };

@@ -82,11 +82,11 @@ export function installTelegramApprovals(
     if (request.risk === 'low' || pending.has(request.id) || request.expiresAt <= Date.now()) return;
     const session = bus.snapshot().sessions.find(item => item.id === request.sessionId);
     const title = session?.title ?? request.sessionId;
-    const fullHeader = `AgentDeck · ${title}${session?.cwd ? `\n${session.cwd}` : ''}`;
+    const fullHeader = `AgentMast · ${title}${session?.cwd ? `\n${session.cwd}` : ''}`;
     const fullText = approvalText(request);
     const actionable = fullText !== undefined && /^[\w-]+$/.test(request.id) && Buffer.byteLength(`a:${request.id}:approve`) <= 64
       && fullHeader.length + fullText.length + 100 <= MESSAGE_BUDGET;
-    const header = actionable ? fullHeader : `AgentDeck · ${title.slice(0, 120)}`;
+    const header = actionable ? fullHeader : `AgentMast · ${title.slice(0, 120)}`;
     const item: TelegramApproval = { request, fullText: fullText ?? '', actionable };
     let group = active.get(request.sessionId);
     if (!group || group.header !== header || request.createdAt - group.createdAt > 10_000 || group.items.every(entry => entry.decision)
@@ -118,7 +118,7 @@ export function installTelegramApprovals(
   });
 
   bot.command('start', async ctx => {
-    if (!ctx.match.trim()) await ctx.reply('AgentDeck is paired to this chat. New approval requests will appear here.');
+    if (!ctx.match.trim()) await ctx.reply('AgentMast is paired to this chat. New approval requests will appear here.');
   });
   bot.callbackQuery(/^a:([\w-]+):(approve|reject|reply)$/, async ctx => {
     const [, approvalId, action] = ctx.match;
@@ -132,7 +132,7 @@ export function installTelegramApprovals(
 
     if (action === 'reply') {
       const alreadyPrompted = [...replies.values()].includes(approvalId);
-      await ctx.answerCallbackQuery(alreadyPrompted ? 'Reply to the existing AgentDeck prompt.' : 'Send a reply to AgentDeck.');
+      await ctx.answerCallbackQuery(alreadyPrompted ? 'Reply to the existing AgentMast prompt.' : 'Send a reply to AgentMast.');
       if (!alreadyPrompted) {
         const prompt = await ctx.reply('Reply with feedback. This will decline the current request and send your reason to the agent.', {
           reply_markup: { force_reply: true, input_field_placeholder: 'Tell the agent what to change' },

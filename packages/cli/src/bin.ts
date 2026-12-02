@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const here = dirname(fileURLToPath(import.meta.url));
 
 function parseArgs(argv: string[]) {
@@ -43,7 +43,7 @@ function openBrowser(url: string) {
 }
 
 const banner = (url: string, extra = '') =>
-  console.log(`\n  ▣ AgentDeck v${VERSION}${extra}\n  ➜ ${url}\n`);
+  console.log(`\n  ▣ AgentMast v${VERSION}${extra}\n  ➜ ${url}\n`);
 
 async function cmdUp(flags: Record<string, string | boolean>) {
   const [{ Bus }, { startServer }, { DEFAULT_PORT, loadOrCreateToken, stateDir, writeAtomically }] = await Promise.all([
@@ -115,16 +115,16 @@ async function cmdHooks(flags: Record<string, string | boolean>, install: boolea
   const hookPath = install
     ? [join(here, 'hook.js'), resolve(here, '../dist/hook.js')].find(path => existsSync(path))
     : undefined;
-  if (install && !hookPath) throw new Error('AgentDeck hook executable is missing. Run npm run build first.');
+  if (install && !hookPath) throw new Error('AgentMast hook executable is missing. Run npm run build first.');
   const update = provider ? installers[provider] : updateClaudeHooks;
   console.log(update(Boolean(flags.project), hookPath));
-  if (install && provider === 'codex') console.log('Open /hooks in a new Codex session to review and trust the AgentDeck hooks.');
+  if (install && provider === 'codex') console.log('Open /hooks in a new Codex session to review and trust the AgentMast hooks.');
   if (install && provider === 'zcode') console.log('Check Settings → Hooks in ZCode and review workspace hooks before starting a new session.');
   if (install && provider === 'antigravity') console.log('Start a new Antigravity conversation. Use /hooks in the CLI to check the installed hooks.');
 }
 
 function help() {
-  console.log(`AgentDeck v${VERSION}
+  console.log(`AgentMast v${VERSION}
 
 Usage:
   agentmast demo [--scenario video] [--loop] [--speed 1] [--delay 1.5] [--port 7788] [--no-open]

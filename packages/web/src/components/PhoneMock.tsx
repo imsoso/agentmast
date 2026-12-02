@@ -100,7 +100,7 @@ export function PhoneMock({ messages, replayReply, connected, onDecide }: {
           <div className="phone-chat-header">
             <span className="grid size-9 shrink-0 place-items-center rounded-full bg-sky-500 text-white"><Icon name="send" className="size-4.5" /></span>
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-slate-50">AgentDeck Bot</p>
+              <p className="truncate text-sm font-semibold text-slate-50">AgentMast Bot</p>
               <p className="text-[11px] text-sky-200/80">{pending ? `${pending} pending ${pending === 1 ? 'approval' : 'approvals'}` : 'Telegram bot'}</p>
             </div>
           </div>

@@ -12,7 +12,7 @@
 
 ```
 ┌───────────────────────────────────────────────────────────────┐
-│ ▣ AgentDeck   ● 2 running  ● 2 waiting  ✓ 0 done    DEMO/LIVE │ ← Header 64px
+│ ▣ AgentMast   ● 2 running  ● 2 waiting  ✓ 0 done    DEMO/LIVE │ ← Header 64px
 ├──────────────────────────────────────┬────────────────────────┤
 │  ┌───────────┐  ┌───────────┐        │  Token race             │
 │  │ api-      │  │ billing-  │        │  Full context ████████▌ │
@@ -85,6 +85,6 @@
 > 🔗 github.com/<you>/agentdeck
 
 **即刻（中文）**
-> 做了个小工具 AgentDeck：同时开 4 个 Claude Code / Codex，谁卡住了一眼看到；遇到 `git push --force` 这种危险操作，Telegram 推给我，手机一点就放行，也能直接回一句「别这么改」。
+> 做了个小工具 AgentMast：同时开 4 个 Claude Code / Codex，谁卡住了一眼看到；遇到 `git push --force` 这种危险操作，Telegram 推给我，手机一点就放行，也能直接回一句「别这么改」。
 > 右边是同一个任务全量上下文和裁剪上下文的 token 赛跑，实测省了 XX%。
 > 开源、纯本地运行，`npx agentmast demo` 一条命令就能看效果。也接 AI 自动化定制，欢迎私信。

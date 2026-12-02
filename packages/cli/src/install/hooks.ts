@@ -214,7 +214,7 @@ function updateHooks(source: HookSource, settingsPath: string, hookPath?: string
   const { next, hadManaged } = editHooks(source, settings, hookPath, original);
 
   if ((!hookPath && !hadManaged) || isDeepStrictEqual(settings, next)) {
-    return hookPath ? `AgentDeck hooks are already installed in ${settingsPath}` : `No AgentDeck hooks found in ${settingsPath}`;
+    return hookPath ? `AgentMast hooks are already installed in ${settingsPath}` : `No AgentMast hooks found in ${settingsPath}`;
   }
   if (hookPath && !hadManaged) {
     mkdirSync(dirname(settingsPath), { recursive: true, mode: 0o700 });
@@ -230,5 +230,5 @@ function updateHooks(source: HookSource, settingsPath: string, hookPath?: string
     const contents = original && isDeepStrictEqual(original, next) ? backup! : `${JSON.stringify(next, null, 2)}\n`;
     writeAtomically(target, contents, before ? statSync(target).mode & 0o777 : 0o600);
   }
-  return hookPath ? `Installed AgentDeck hooks in ${settingsPath}` : `Removed AgentDeck hooks from ${settingsPath}`;
+  return hookPath ? `Installed AgentMast hooks in ${settingsPath}` : `Removed AgentMast hooks from ${settingsPath}`;
 }

@@ -75,7 +75,7 @@ describe('Telegram pairing', () => {
     await command('/start 012345');
     await command('/start 012345');
     expect(finish.mock.calls).toEqual([[{ chatId: 41, userId: 41 }]]);
-    expect(calls.at(-1)?.payload.text).toContain('AgentDeck paired');
+    expect(calls.at(-1)?.payload.text).toContain('AgentMast paired');
   });
 
   it('consumes at most five invalid attempts and expires after five minutes', async () => {
@@ -151,7 +151,7 @@ describe('Telegram approvals', () => {
     }
   });
 
-  it('leaves oversized requests for AgentDeck and edits the message on timeout', async () => {
+  it('leaves oversized requests for AgentMast and edits the message on timeout', async () => {
     vi.useFakeTimers();
     const { bot, calls } = fixture();
     const bus = new Bus({ mode: 'live' });

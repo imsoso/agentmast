@@ -21,7 +21,7 @@ export function Header({ mode, connected, sessions, showPhone, onTogglePhone, on
       <div className="deck-header-inner">
         <div className="flex items-center gap-2.5">
           <span aria-hidden="true" className="brand-mark"><i /><i /><i /><i /></span>
-          <h1 className="text-xl font-semibold tracking-tight">AgentDeck</h1>
+          <h1 className="text-xl font-semibold tracking-tight">AgentMast</h1>
         </div>
         <ul className="status-strip" aria-label="Session status counts">
           {stats.map(stat => (

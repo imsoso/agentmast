@@ -1,4 +1,4 @@
-# AgentDeck 架构与接口契约
+# AgentMast 架构与接口契约
 
 > 适用版本：v0.1。修订记录：v1.1（2026-12-01）根据审阅修正以下内容：WS 鉴权、并发审批、hook 冷启动、超时链路、Stop 等待移到 v0.2、Token 统计口径、状态机异常路径、Telegram 细节、CLI 总表。
 > Claude Code Hook 的字段名和事件名需在开发时对照官方文档核实，并在 README 中写明已测试的 Claude Code 版本。
@@ -95,7 +95,7 @@ agentdeck/
 type AgentKind = 'claude-code' | 'codex' | 'zcode' | 'antigravity' | 'generic';
 type SessionStatus =
   | 'idle' | 'running'
-  | 'waiting_approval'     // AgentDeck 拦下的审批：可在 Web / Telegram 远程处理
+  | 'waiting_approval'     // AgentMast 拦下的审批：可在 Web / Telegram 远程处理
   | 'waiting_terminal'     // Claude Code 原生权限确认：只能回终端操作，看板上可见
   | 'waiting_input'        // 一轮结束，等待用户输入
   | 'done';
@@ -218,7 +218,7 @@ stateDiagram-v2
 | Token（非浏览器） | hook 和 PTY 带 `X-AgentDeck-Token`，值来自 `~/.agentdeck/token`（权限 0600，首次启动时生成），用常量时间比较 |
 | WS 握手 | 在 upgrade 阶段**二选一**：带合法本地 Origin 的连接视为 Web 角色；带合法 Token 的视为 PTY 角色；**两者都没有就拒绝**。Web 角色可以发 `decide`，但不能发 `pty_event`；PTY 角色反过来 |
 | 审批 ID | UUID，一次性：第一个决定生效，后面重复的返回 404 或提示「已处理」 |
-| 策略的定位 | **规则匹配只是体验层的过滤，不是安全边界。** `bash -c`、变量拼接、别名、脚本文件都能绕过正则。README 的威胁模型要明说：AgentDeck 帮你**少漏看**危险操作，不替代沙箱或权限系统 |
+| 策略的定位 | **规则匹配只是体验层的过滤，不是安全边界。** `bash -c`、变量拼接、别名、脚本文件都能绕过正则。README 的威胁模型要明说：AgentMast 帮你**少漏看**危险操作，不替代沙箱或权限系统 |
 
 ### 5.4 超时链路（必须满足严格递增）
 
@@ -275,7 +275,7 @@ PreToolUse 的输出：
 | 超时 / daemon 不在线 / 策略是 pass | **不输出，exit 0**，交给 Claude Code 原生流程 |
 | 策略是 deny | `permissionDecision: "deny"`，reason 为规则说明（不推送给人） |
 
-**故障处理**：连接 daemon 的超时为 300ms，连不上就静默退出。所有异常都被吞掉，exit 0。**hook 绝不能因为 AgentDeck 自己的问题把 Agent 卡死，也不能替用户自动放行。**
+**故障处理**：连接 daemon 的超时为 300ms，连不上就静默退出。所有异常都被吞掉，exit 0。**hook 绝不能因为 AgentMast 自己的问题把 Agent 卡死，也不能替用户自动放行。**
 
 #### 6.1.3 冷启动预算
 - 实测：本机空跑 `node -e ''` 约 40ms，这是下限。
@@ -298,7 +298,7 @@ PreToolUse 的输出：
 - **ZCode** 用 `agentmast install-hooks --zcode` 安装到 `~/.zcode/cli/config.json`。加 `--project` 使用项目的 `.zcode/config.json`，或复用已有的 `zcode.json`。在 ZCode 的 Settings → Hooks 启用 Hook 并信任项目配置。会话状态进入看板。ZCode 的原生 `PermissionRequest` 支持从网页或已配对的 Telegram 接受决定。超时或选择回原应用时恢复原生权限确认。[ZCode Hooks](https://zcode.z.ai/en/docs/hooks)
 - **Antigravity** 用 `agentmast install-hooks --antigravity` 安装到 `~/.gemini/config/hooks.json`。加 `--project` 使用 `.agents/hooks.json`。看板追踪会话、模型调用和工具活动。工具权限由 Antigravity 处理。[Antigravity Hooks](https://antigravity.google/docs/hooks)
 
-ZCode 的项目级卸载会检查两个配置位置。只有 `PermissionRequest` 自带原生工具调用 ID 时，AgentDeck 才会受理该请求，并在重复 Hook 之间复用同一决定。缺少调用 ID 的请求交由 ZCode 原生确认。Telegram 只展示可安全预览的读取路径，其他请求提示到本地看板查看完整参数。Windows 上的 Antigravity Hook 从 `cmd.exe` 显式启动 PowerShell 并传递标准输入。
+ZCode 的项目级卸载会检查两个配置位置。只有 `PermissionRequest` 自带原生工具调用 ID 时，AgentMast 才会受理该请求，并在重复 Hook 之间复用同一决定。缺少调用 ID 的请求交由 ZCode 原生确认。Telegram 只展示可安全预览的读取路径，其他请求提示到本地看板查看完整参数。Windows 上的 Antigravity Hook 从 `cmd.exe` 显式启动 PowerShell 并传递标准输入。
 
 `Stop` 表示当前轮结束。Antigravity 仍有后台任务时，看板继续显示运行中。
 
@@ -352,7 +352,7 @@ interface PromptMatcher {
 
 - **Claude Code** 从主会话 transcript 的 `assistant` 记录读取 `message.usage`，跳过子会话与合成占位消息。按 `message.id` 和可用的 `requestId` 去重，同一条消息取最后一次记录，分别累计输入、输出、缓存读取和缓存写入。
 - **Codex** 读取 rollout 最后一条可用的 `token_count.info.total_token_usage`。总输入里已包含缓存读写，总输出里已包含推理 Token。看板从输入里扣除已单列的缓存部分，防止重复累加。没有提供的分项显示为 `—`。
-- daemon 根据受认证 Hook 提供的路径增量读取 JSONL。会话结束后保留短暂的读取窗口以接收晚到的用量。连续 30 分钟没有 Hook 或新用量时回收采集任务，下一次带路径的 Hook 会恢复采集。文件被替换或检测到截断时从头读取。看板收到累计值并替换旧值。transcript 路径和内容留在本机采集进程，事件流和 AgentDeck 事件日志只包含用量字段。
+- daemon 根据受认证 Hook 提供的路径增量读取 JSONL。会话结束后保留短暂的读取窗口以接收晚到的用量。连续 30 分钟没有 Hook 或新用量时回收采集任务，下一次带路径的 Hook 会恢复采集。文件被替换或检测到截断时从头读取。看板收到累计值并替换旧值。transcript 路径和内容留在本机采集进程，事件流和 AgentMast 事件日志只包含用量字段。
 - 会话从无用量记录开始时显示「Token usage unavailable」。服务报告的 `0` 显示为实际用量零。无持久 transcript 的会话显示不可用。
 
 **两种统计口径（同时展示，主次分明）**
