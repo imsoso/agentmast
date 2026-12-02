@@ -14,7 +14,7 @@
 
 | 目标 | 衡量方式 |
 |---|---|
-| G1 GitHub 代表作 | README 首屏放 GIF，`npx agentdeck demo` 10 秒内看到效果；30 天 ≥ 300 star（参考值） |
+| G1 GitHub 代表作 | README 首屏放 GIF，`npx agentmast demo` 10 秒内看到效果；30 天 ≥ 300 star（参考值） |
 | G2 30 秒演示视频 | X 和即刻各发一条；没看过项目的人看一遍，能复述出 3 个卖点 |
 | G3 证明工程交付能力 | 覆盖 Agent 编排、CLI/Hook、本地服务、实时看板、Telegram Bot 五个关键词，每个都有能跑的代码 |
 | G4 承接定制单 | README 和视频片尾有联系方式；仓库里的架构文档可以直接当方案样例给客户看 |
@@ -36,7 +36,7 @@
 | US-4 | 我不想简单通过或拒绝，想告诉它换个做法 | 点 Reply 并输入文字，Agent 收到这段文字作为反馈并改变做法 |
 | US-5 | AgentDeck 挂了，不能把我的 Agent 卡死 | daemon 不在线、审批超时（默认 5 分钟）或会话被 Ctrl+C 结束时，挂起的审批被清理，Agent 退回原生权限确认，**不会自动放行** |
 | US-6 | 我想知道裁剪上下文能省多少 | 同一任务的「全量 vs 裁剪」两组数据以进度条赛跑回放；主指标是费用（USD），副指标是上下文 token；标注 measured / simulated、省流百分比和复现命令 |
-| US-7 | 我想 10 秒内体验一下 | `npx agentdeck demo` 不需要任何配置就能播放完整剧本 |
+| US-7 | 我想 10 秒内体验一下 | `npx agentmast demo` 不需要任何配置就能播放完整剧本 |
 | US-8 | 我用 Codex 或别的 CLI | `agentdeck run -- codex` 能显示基本状态，并识别审批提示（beta） |
 
 ## 5. 功能范围

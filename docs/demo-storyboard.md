@@ -35,7 +35,7 @@
 | 3 | 7.0–12.0s | 右下手机放大占画面 40%：Telegram 卡片弹出 → 手指点 ✅ Approve → 卡片改写为「已通过 · 1.8s」；同一画面里桌面卡 #2 变回绿色 | 画中画放大，桌面保持可见 | **手机一键放行** / *One tap from your phone.* | 点击声 + 成功音 |
 | 4 | 12.0–16.0s | 卡 #3 点 💬 Reply → 输入「别动 .env，改 .env.example」→ 桌面卡 #3 动作变为 `Edit .env.example`，回到 Running | 手机和卡 #3 左右并排 | **或者直接告诉它怎么改** / *Or just tell it what to do instead.* | 打字声 |
 | 5 | 16.0–26.0s | 镜头移到右侧 Token race：两条进度条同时增长，数字滚动；Full context 超过 80% 后变红抖动，出现「near rate limit」；Trimmed 停在约 10%；26s 弹出 **−XX%** | 推近右侧面板（130%） | **同样的任务，少用 XX% 的 token** / *Same task. XX% fewer tokens.* | 节奏加快，数字跳动音效 |
-| 6 | 26.0–30.0s | 拉回全景：4 张卡依次 ✓ Done → 渐变出片尾：`npx agentdeck demo`、GitHub 地址、「承接 AI 自动化定制」+ 联系方式 | 全景 → 片尾卡 | **开源 · 本地运行 · 一条命令** / *Open source. Local. One command.* | 收尾音 |
+| 6 | 26.0–30.0s | 拉回全景：4 张卡依次 ✓ Done → 渐变出片尾：`npx agentmast demo`、GitHub 地址、「承接 AI 自动化定制」+ 联系方式 | 全景 → 片尾卡 | **开源 · 本地运行 · 一条命令** / *Open source. Local. One command.* | 收尾音 |
 
 > 字幕和文案里的 −XX% 是占位。正式版必须换成 `agentdeck bench` 实测的**费用口径**（`cost_usd`）数字，见 [architecture.md §6.5](./architecture.md#65-token-统计)。全量组会大量命中缓存，按费用算的比例可能明显低于按 token 算的；如果标题用 token 口径，字幕必须写明「上下文 token」，并在 README 同时公开费用口径的数字。
 >
@@ -60,7 +60,7 @@
 ### 准备
 - 浏览器：Chrome 无痕窗口，隐藏书签栏，窗口 1920×1080，页面缩放 110–125%，保证手机上看字也清楚。
 - 系统：开启勿扰模式，隐藏 Dock 和菜单栏，桌面背景用纯黑。
-- 启动：`npx agentdeck demo --delay 3`，按 R 可以随时从头重播。
+- 启动：`npx agentmast demo --delay 3`，按 R 可以随时从头重播。
 
 ### 两种手机画面方案
 | 方案 | 做法 | 适用 |
@@ -81,10 +81,10 @@
 **X（英文）**
 > I run 4 coding agents in parallel. When one gets stuck on a risky command, my phone buzzes — one tap and it continues.
 > Plus a side-by-side token race: same task, XX% fewer tokens with trimmed context.
-> Open source, runs locally: `npx agentdeck demo`
+> Open source, runs locally: `npx agentmast demo`
 > 🔗 github.com/<you>/agentdeck
 
 **即刻（中文）**
 > 做了个小工具 AgentDeck：同时开 4 个 Claude Code / Codex，谁卡住了一眼看到；遇到 `git push --force` 这种危险操作，Telegram 推给我，手机一点就放行，也能直接回一句「别这么改」。
 > 右边是同一个任务全量上下文和裁剪上下文的 token 赛跑，实测省了 XX%。
-> 开源、纯本地运行，`npx agentdeck demo` 一条命令就能看效果。也接 AI 自动化定制，欢迎私信。
+> 开源、纯本地运行，`npx agentmast demo` 一条命令就能看效果。也接 AI 自动化定制，欢迎私信。

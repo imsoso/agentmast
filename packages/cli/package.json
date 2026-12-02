@@ -1,5 +1,5 @@
 {
-  "name": "agentdeck",
+  "name": "agentmast",
   "version": "0.1.0",
   "description": "Local control room for parallel AI coding agents: live session board, Telegram remote approvals, and token-saving comparison.",
   "type": "module",
