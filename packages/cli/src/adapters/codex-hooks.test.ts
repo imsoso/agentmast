@@ -70,7 +70,7 @@ describe('Codex web approvals', () => {
 
   it.each([
     ['approve', undefined, { behavior: 'allow' }],
-    ['reject', undefined, { behavior: 'deny', message: 'Rejected in AgentDeck.' }],
+    ['reject', undefined, { behavior: 'deny', message: 'Rejected in AgentMast.' }],
     ['reply', ' Please use a read-only tool ', { behavior: 'deny', message: 'Please use a read-only tool' }],
   ])('translates %s to the native hook decision', (action, text, decision) => {
     for (const by of ['web', 'telegram']) {

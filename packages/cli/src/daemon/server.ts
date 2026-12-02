@@ -196,7 +196,7 @@ export function startServer(opts: ServerOptions) {
     const dir = opts.webDir;
     if (!dir || !existsSync(join(dir, 'index.html'))) {
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
-      return res.end('AgentDeck daemon is running. Web UI not built — run `npm run build`, or use the Vite dev server.');
+      return res.end('AgentMast daemon is running. Web UI not built — run `npm run build`, or use the Vite dev server.');
     }
     const safe = normalize(decodeURIComponent(path)).replace(/^(\.\.[/\\])+/, '');
     let file = join(dir, safe);

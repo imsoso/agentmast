@@ -66,7 +66,7 @@ export function App() {
             <div className="panel flex min-h-64 items-center justify-center rounded-2xl border-dashed p-6 text-center">
               <div className="max-w-xs">
                 <span className="mx-auto mb-4 grid size-11 place-items-center rounded-xl border border-zinc-700 bg-zinc-800/70 text-emerald-300"><Icon name="terminal" className="size-5" /></span>
-                <h3 className="text-base font-semibold">{state.connected ? demo ? 'Waiting for the demo' : 'No sessions yet' : 'Connecting to AgentDeck'}</h3>
+                <h3 className="text-base font-semibold">{state.connected ? demo ? 'Waiting for the demo' : 'No sessions yet' : 'Connecting to AgentMast'}</h3>
                 <p className="mt-1.5 text-sm leading-relaxed text-zinc-400">
                   {state.connected ? demo ? 'Sessions will appear when playback starts.' : <>Run <code className="font-mono text-zinc-200">agentmast install-hooks</code> for Claude Code. Add <code className="font-mono text-zinc-200">--codex</code>, <code className="font-mono text-zinc-200">--zcode</code> or <code className="font-mono text-zinc-200">--antigravity</code> for the corresponding agent.</>
                     : <>Start the local daemon with <code className="font-mono text-zinc-200">agentmast up</code> if it is offline.</>}

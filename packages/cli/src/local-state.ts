@@ -8,7 +8,7 @@ export const stateDir = () => resolve(process.env.AGENTDECK_STATE_DIR || join(ho
 
 export function readToken(): string {
   const token = readFileSync(join(stateDir(), 'token'), 'utf8').trim();
-  if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid AgentDeck token');
+  if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('Invalid AgentMast token');
   return token;
 }
 
@@ -56,6 +56,6 @@ export function readDaemonPort(): number {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return DEFAULT_PORT;
     throw error;
   }
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid AgentDeck port');
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid AgentMast port');
   return port;
 }

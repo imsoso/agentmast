@@ -37,7 +37,7 @@ function resultText(item: TelegramApproval): string {
 
 export function renderApprovals(header: string, items: TelegramApproval[]) {
   const text = items.map(item => {
-    const body = item.actionable ? item.fullText : 'Open AgentDeck to review the complete permission request.';
+    const body = item.actionable ? item.fullText : 'Open AgentMast to review the complete permission request.';
     return `${body}\n${resultText(item)}`;
   });
   return {
