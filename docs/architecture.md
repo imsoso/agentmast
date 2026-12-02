@@ -97,7 +97,8 @@ type SessionStatus =
   | 'idle' | 'running'
   | 'waiting_approval'     // AgentMast 拦下的审批：可在 Web / Telegram 远程处理
   | 'waiting_terminal'     // Claude Code 原生权限确认：只能回终端操作，看板上可见
-  | 'waiting_input'        // 一轮结束，等待用户输入
+  | 'waiting_input'        // 用户中断本轮，或客户端明确上报等待输入
+  | 'turn_done'            // 一轮已完成，下一次输入可让会话继续
   | 'done';
 
 interface TokenUsage { input: number; output: number; cacheRead: number; cacheCreation: number }
@@ -106,6 +107,7 @@ interface Session {
   id: string; kind: AgentKind; title: string; cwd: string;
   status: SessionStatus; startedAt: number; lastEventAt: number;
   lastAction?: string;
+  lastReply?: string;                 // 仅内存保留的最近助手回复摘录
   pendingApprovalIds: string[];        // 同一会话可能同时挂起多个审批
   tokens: Partial<TokenUsage>;
 }
@@ -114,8 +116,9 @@ interface Session {
 interface AgentEvent {
   sessionId: string; kind: AgentKind; ts: number;
   type: 'session_start' | 'prompt' | 'tool_pre' | 'tool_post' | 'notify' | 'stop'
-      | 'session_end' | 'usage' | 'approval_request' | 'approval_resolved';
+      | 'session_end' | 'usage' | 'reply_preview' | 'approval_request' | 'approval_resolved';
   title?: string; cwd?: string; text?: string; approvalId?: string;
+  replyPreview?: string;
   notifyKind?: 'permission_prompt' | 'idle_prompt' | 'other';
   tool?: { name: string; input: unknown };
   usage?: Partial<TokenUsage>;
@@ -147,6 +150,8 @@ interface TokenDataset {
   meta?: { runs: number; commit?: string; command?: string; recordedAt?: string; claudeCodeVersion?: string };
 }
 ```
+
+Live 看板从 Codex 和 Antigravity 的本地 transcript、ZCode 的本地会话数据库读取最近的助手回复，只保留最多 360 个字符的摘录。摘录不会刷新闲置计时，也不会写入事件日志或 Telegram 消息。
 
 ### 4.1 会话状态机
 
@@ -299,6 +304,8 @@ PreToolUse 的输出：
 - **Antigravity** 用 `agentmast install-hooks --antigravity` 安装到 `~/.gemini/config/hooks.json`。加 `--project` 使用 `.agents/hooks.json`。看板追踪会话、模型调用和工具活动。工具权限由 Antigravity 处理。[Antigravity Hooks](https://antigravity.google/docs/hooks)
 
 ZCode 的项目级卸载会检查两个配置位置。只有 `PermissionRequest` 自带原生工具调用 ID 时，AgentMast 才会受理该请求，并在重复 Hook 之间复用同一决定。缺少调用 ID 的请求交由 ZCode 原生确认。Telegram 只展示可安全预览的读取路径，其他请求提示到本地看板查看完整参数。Windows 上的 Antigravity Hook 从 `cmd.exe` 显式启动 PowerShell 并传递标准输入。
+
+ZCode 打开或恢复已有对话时可能发出 `SessionStart`。Live 看板在收到 Prompt、工具调用、权限请求等实际活动时才建卡。再次打开已跟踪的对话不会重置状态或用量。卡片仍按原生会话 ID 区分。
 
 `Stop` 表示当前轮结束。Antigravity 仍有后台任务时，看板继续显示运行中。
 

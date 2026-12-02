@@ -1,9 +1,11 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { MAX_APPROVAL_REPLY_LENGTH, type ApprovalRequest, type DecisionAction } from '@agentdeck/shared';
 import { KIND_LABEL, RISK_STYLE } from '../format';
 import { Icon } from './Icon';
 
 export type OnDecide = (id: string, action: DecisionAction, text?: string) => void;
+
+const approvalAnchor = (id: string) => `approval-${id}`;
 
 function ApprovalItem({ approval, connected, onDecide }: {
   approval: ApprovalRequest;
@@ -16,7 +18,7 @@ function ApprovalItem({ approval, connected, onDecide }: {
   const detail = approval.detail.command ?? approval.detail.filePath ?? approval.detail.tool;
 
   return (
-    <div className="rounded-xl border border-amber-500/25 bg-amber-400/[0.045] p-3.5">
+    <div id={approvalAnchor(approval.id)} tabIndex={-1} className="rounded-xl border border-amber-500/25 bg-amber-400/[0.045] p-3.5 focus-visible:outline-2 focus-visible:outline-amber-400">
       <div className="flex items-start gap-2.5">
         <span className={`mt-0.5 shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${RISK_STYLE[approval.risk]}`}>
           {native ? 'Native' : approval.risk}
@@ -55,14 +57,30 @@ function ApprovalItem({ approval, connected, onDecide }: {
   );
 }
 
-export function ApprovalList({ approvals, connected, onDecide }: {
+export function ApprovalList({ approvals, connected, onDecide, focusedApproval, onApprovalFocused }: {
   approvals: ApprovalRequest[];
   connected: boolean;
   onDecide: OnDecide;
+  focusedApproval?: string;
+  onApprovalFocused?: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const stackId = useId();
   const [first, ...later] = approvals;
+  const focusLater = !!focusedApproval && later.some(approval => approval.id === focusedApproval);
+  const focusMatch = !!focusedApproval && (first?.id === focusedApproval || focusLater);
+  const showLater = expanded || focusLater;
+
+  useEffect(() => {
+    if (!focusedApproval || !focusMatch) return;
+    const target = document.getElementById(approvalAnchor(focusedApproval));
+    if (!target) return;
+    if (focusLater) setExpanded(true);
+    target.scrollIntoView({ block: 'center' });
+    target.focus({ preventScroll: true });
+    onApprovalFocused?.();
+  }, [focusedApproval, focusMatch, focusLater, onApprovalFocused]);
+
   if (!first) return null;
 
   return (
@@ -70,13 +88,13 @@ export function ApprovalList({ approvals, connected, onDecide }: {
       <ApprovalItem key={first.id} approval={first} connected={connected} onDecide={onDecide} />
       {later.length > 0 && (
         <>
-          <button type="button" aria-expanded={expanded} aria-controls={stackId} className="approval-stack" onClick={() => setExpanded(value => !value)}>
+          <button type="button" aria-expanded={showLater} aria-controls={stackId} className="approval-stack" onClick={() => setExpanded(value => !value)}>
             <Icon name="layers" className="size-4" />
-            <span>{expanded ? 'Show only the first approval' : `+${later.length} more ${later.length === 1 ? 'approval' : 'approvals'}`}</span>
-            <Icon name="chevron" className={`ml-auto size-4 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+            <span>{showLater ? 'Show only the first approval' : `+${later.length} more ${later.length === 1 ? 'approval' : 'approvals'}`}</span>
+            <Icon name="chevron" className={`ml-auto size-4 transition-transform ${showLater ? 'rotate-180' : ''}`} />
           </button>
-          <div id={stackId} hidden={!expanded} className="mt-2.5 space-y-2.5">
-            {expanded && later.map(approval => <ApprovalItem key={approval.id} approval={approval} connected={connected} onDecide={onDecide} />)}
+          <div id={stackId} hidden={!showLater} className="mt-2.5 space-y-2.5">
+            {showLater && later.map(approval => <ApprovalItem key={approval.id} approval={approval} connected={connected} onDecide={onDecide} />)}
           </div>
         </>
       )}

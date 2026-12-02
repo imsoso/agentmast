@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Bus } from './bus.js';
 
 function createApproval(bus: Bus, id: string, turnId?: string, timeoutSec?: number) {
@@ -9,6 +12,26 @@ function createApproval(bus: Bus, id: string, turnId?: string, timeoutSec?: numb
 }
 
 afterEach(() => vi.useRealTimers());
+
+it('publishes a bounded reply preview without logging it or changing session activity', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'agentmast-reply-'));
+  vi.stubEnv('AGENTDECK_STATE_DIR', directory);
+  try {
+    const bus = new Bus({ mode: 'live', persist: true });
+    const trace = { sessionId: 'preview-test', kind: 'codex' } as const;
+    bus.ingest({ ...trace, type: 'stop', ts: 2, replyPreview: 'First private reply' });
+    bus.ingest({ ...trace, type: 'reply_preview', ts: 3, replyPreview: 'Second private reply '.repeat(100) });
+    const [session] = bus.snapshot().sessions;
+    expect(session).toMatchObject({ lastEventAt: 2, status: 'turn_done' });
+    expect(session.lastReply).toHaveLength(360);
+    expect(session.lastReply).toMatch(/^Second private reply.+…$/);
+    const log = readFileSync(join(directory, 'events.jsonl'), 'utf8');
+    expect(log).not.toMatch(/private reply|replyPreview|reply_preview/);
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 describe('live approval lifecycle', () => {
   it('uses the first response for each independent approval', async () => {

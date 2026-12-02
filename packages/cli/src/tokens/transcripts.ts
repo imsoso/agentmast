@@ -1,9 +1,10 @@
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { extname, isAbsolute } from 'node:path';
+import { homedir } from 'node:os';
+import { extname, isAbsolute, join } from 'node:path';
 import { TOKEN_FIELDS, type AgentEvent, type TokenUsage } from '@agentdeck/shared';
 import { createUsageReader, type TranscriptKind } from './usage.js';
-import { readZCodeUsage } from './zcode-usage.js';
+import { readZCodeReply, readZCodeUsage } from './zcode-usage.js';
 
 const READ_SIZE = 256 * 1024;
 const CHECKPOINT_SIZE = 128;
@@ -12,6 +13,18 @@ const POLL_INTERVAL_MS = 1000;
 const ZCODE_POLL_INTERVAL_MS = 5000;
 const END_GRACE_MS = 10_000;
 export const TRANSCRIPT_IDLE_MS = 30 * 60_000;
+
+function antigravityTranscript(sessionId: string): string | undefined {
+  if (!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(sessionId)) return;
+  return ['antigravity', 'antigravity-cli']
+    .map(directory => join(homedir(), '.gemini', directory, 'brain', sessionId, '.system_generated', 'logs', 'transcript.jsonl'))
+    .find(existsSync);
+}
+
+interface TranscriptSample {
+  usage?: Partial<TokenUsage>;
+  replyPreview?: string;
+}
 
 class TranscriptCursor {
   private offset = 0;
@@ -26,7 +39,7 @@ class TranscriptCursor {
     this.reader = createUsageReader(kind);
   }
 
-  async read(): Promise<Partial<TokenUsage> | undefined> {
+  async read(): Promise<TranscriptSample | undefined> {
     const file = await open(this.path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0));
     try {
       const stat = await file.stat();
@@ -50,18 +63,19 @@ class TranscriptCursor {
         this.fragments = [];
         this.reader = createUsageReader(this.kind);
       }
-      if (this.offset === stat.size) return this.reader.totals();
-      const bytes = Buffer.allocUnsafe(READ_SIZE);
-      while (this.offset < stat.size) {
-        const length = Math.min(bytes.length, stat.size - this.offset);
-        const { bytesRead } = await file.read(bytes, 0, length, this.offset);
-        if (!bytesRead) break;
-        this.offset += bytesRead;
-        const chunk = bytes.subarray(0, bytesRead);
-        this.consume(chunk);
-        this.checkpoint = Buffer.from(chunk.subarray(-CHECKPOINT_SIZE));
+      if (this.offset < stat.size) {
+        const bytes = Buffer.allocUnsafe(READ_SIZE);
+        while (this.offset < stat.size) {
+          const length = Math.min(bytes.length, stat.size - this.offset);
+          const { bytesRead } = await file.read(bytes, 0, length, this.offset);
+          if (!bytesRead) break;
+          this.offset += bytesRead;
+          const chunk = bytes.subarray(0, bytesRead);
+          this.consume(chunk);
+          this.checkpoint = Buffer.from(chunk.subarray(-CHECKPOINT_SIZE));
+        }
       }
-      return this.reader.totals();
+      return { usage: this.reader.totals(), replyPreview: this.reader.lastReply() };
     } finally {
       await file.close();
     }
@@ -90,37 +104,42 @@ class TranscriptCursor {
 interface Source {
   path?: string;
   kind: TranscriptKind | 'zcode';
-  read: () => Promise<Partial<TokenUsage> | undefined>;
+  read: () => Promise<TranscriptSample | undefined>;
   published?: Partial<TokenUsage>;
+  publishedReply?: string;
+  zcodeReplyUntil?: number;
   lastActivityAt: number;
   lastSampleAt?: number;
   endedAt?: number;
   reading?: boolean;
 }
 
-/** Track usage sources for authenticated live hooks. Only numeric usage leaves the collector. */
+/** Track usage and bounded reply excerpts for authenticated live hooks. */
 export class TranscriptUsage {
   private sources = new Map<string, Source>();
   private timer?: NodeJS.Timeout;
 
   constructor(private publish: (event: AgentEvent) => void) {}
 
-  track(event: AgentEvent, path: unknown) {
+  track(event: AgentEvent, transcriptPath: unknown) {
     const { kind, type, sessionId } = event;
-    if (kind !== 'claude-code' && kind !== 'codex' && kind !== 'zcode') return;
+    if (kind !== 'claude-code' && kind !== 'codex' && kind !== 'zcode' && kind !== 'antigravity') return;
     const now = Date.now();
     let source = this.sources.get(sessionId);
     if (source?.kind !== kind) source = undefined;
+    const path = typeof transcriptPath === 'string' && isAbsolute(transcriptPath) && extname(transcriptPath).toLowerCase() === '.jsonl'
+      ? transcriptPath : kind === 'antigravity' ? source?.path ?? antigravityTranscript(sessionId) : undefined;
     if (kind === 'zcode' && !source) {
-      source = { kind, read: () => readZCodeUsage(sessionId), lastActivityAt: now };
+      source = { kind, read: async () => ({ usage: await readZCodeUsage(sessionId) }), lastActivityAt: now, zcodeReplyUntil: now + END_GRACE_MS };
       this.sources.set(sessionId, source);
-    } else if (kind !== 'zcode' && typeof path === 'string' && isAbsolute(path) && extname(path).toLowerCase() === '.jsonl' && source?.path !== path) {
+    } else if (kind !== 'zcode' && path && source?.path !== path) {
       const cursor = new TranscriptCursor(kind, path);
-      source = { path, kind, read: () => cursor.read(), published: source?.published, lastActivityAt: now };
+      source = { path, kind, read: () => cursor.read(), published: source?.published, publishedReply: source?.publishedReply, lastActivityAt: now };
       this.sources.set(sessionId, source);
     }
     if (!source) return;
     source.lastActivityAt = now;
+    if (kind === 'zcode' && type === 'stop') source.zcodeReplyUntil = now + END_GRACE_MS;
     if (type === 'session_end') source.endedAt = now;
     else if (type === 'session_start' || type === 'prompt') delete source.endedAt;
 
@@ -151,12 +170,23 @@ export class TranscriptUsage {
     source.lastSampleAt = now;
     source.reading = true;
     try {
-      const usage = await source.read();
-      if (!usage || this.sources.get(sessionId) !== source) return;
-      if (source.published && !TOKEN_FIELDS.some(field => usage[field] !== source.published?.[field])) return;
-      source.published = usage;
-      source.lastActivityAt = Date.now();
-      this.publish({ sessionId, kind: source.kind, type: 'usage', usageMode: 'total', usage, ts: Date.now() });
+      const [sample, zcodeReply] = await Promise.all([
+        source.read(),
+        source.zcodeReplyUntil && now <= source.zcodeReplyUntil ? readZCodeReply(sessionId).catch(() => undefined) : undefined,
+      ]);
+      if (this.sources.get(sessionId) !== source) return;
+      const ts = Date.now();
+      const usage = sample?.usage;
+      if (usage && (!source.published || TOKEN_FIELDS.some(field => usage[field] !== source.published?.[field]))) {
+        source.published = usage;
+        source.lastActivityAt = ts;
+        this.publish({ sessionId, kind: source.kind, type: 'usage', usageMode: 'total', usage, ts });
+      }
+      const replyPreview = zcodeReply ?? sample?.replyPreview;
+      if (replyPreview && source.publishedReply !== replyPreview) {
+        source.publishedReply = replyPreview;
+        this.publish({ sessionId, kind: source.kind, type: 'reply_preview', replyPreview, ts });
+      }
     } catch {
       // The provider may create, rotate, or retire a transcript between hooks.
     } finally {

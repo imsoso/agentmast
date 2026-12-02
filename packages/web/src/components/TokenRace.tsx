@@ -1,8 +1,8 @@
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useId, useState } from 'react';
-import type { TokenDataset, TokenSample, TokenUsage } from '@agentdeck/shared';
-import { fmtTokens } from '../format';
-import { Icon } from './Icon';
+import type { Session, TokenDataset, TokenSample, TokenUsage } from '@agentdeck/shared';
+import { fmtTokens, KIND_LABEL, reportedTokenTotal, tokenUsageByAgent } from '../format';
+import { AgentIcon, Icon } from './Icon';
 
 function valueAt(samples: TokenSample[], t: number): number {
   if (samples.length === 0) return 0;
@@ -30,7 +30,74 @@ const TOKEN_FIELDS = [
 
 const usd = (value: number) => `$${value.toFixed(value > 0 && value < 0.01 ? 4 : 2)}`;
 
-export function TokenRace({ dataset, t }: { dataset?: TokenDataset; t?: number }) {
+function TokenBreakdown({ tokens }: { tokens?: Partial<TokenUsage> }) {
+  return (
+    <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 min-[480px]:grid-cols-4">
+      {TOKEN_FIELDS.map(([field, label]) => (
+        <div key={field}>
+          <dt className="text-[11px] text-zinc-400">{label}</dt>
+          <dd className="tabular mt-0.5 font-mono text-xs text-zinc-200">{tokens?.[field]?.toLocaleString('en-US') ?? '—'}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function LiveTokenUsage({ sessions }: { sessions: readonly Session[] }) {
+  const [view, setView] = useState<'By session' | 'By agent'>('By session');
+  const byAgent = view === 'By agent';
+  const rows = byAgent ? tokenUsageByAgent(sessions).map(group => ({
+    ...group, id: group.kind, title: KIND_LABEL[group.kind],
+    description: group.sessionCount === 1 ? '1 session' : `${group.sessionCount} sessions`,
+  })) : sessions.flatMap(session => {
+    const total = reportedTokenTotal(session.tokens);
+    return total === undefined ? [] : [{ ...session, total, description: session.title, title: KIND_LABEL[session.kind] }];
+  }).sort((a, b) => b.lastEventAt - a.lastEventAt);
+
+  if (!rows.length) {
+    return <div className="mt-4 rounded-xl border border-dashed border-zinc-700 bg-zinc-950/35 p-5 text-sm font-medium text-zinc-200">Waiting for session usage</div>;
+  }
+
+  const maximum = rows.reduce((max, row) => Math.max(max, row.total), 1);
+  return (
+    <div className="mt-4">
+      <div role="group" aria-label="Group token totals" className="inline-flex gap-1 rounded-lg border border-zinc-800 bg-zinc-950/60 p-1">
+        {(['By session', 'By agent'] as const).map(option => (
+          <button key={option} type="button" aria-pressed={view === option} onClick={() => setView(option)}
+            className="cursor-pointer rounded-md px-2.5 py-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-200 focus-visible:outline-2 focus-visible:outline-emerald-400 aria-pressed:bg-zinc-800 aria-pressed:text-zinc-100">
+            {option}
+          </button>
+        ))}
+      </div>
+      <ul aria-label={byAgent ? 'Agent token totals' : 'Session token totals'} className="mt-2 max-h-80 divide-y divide-zinc-800/80 overflow-y-auto">
+        {rows.map(({ id, kind, title, description, tokens, total }) => (
+          <li key={`${view}:${id}`}>
+            <details className="group px-0.5 py-3">
+              <summary className="cursor-pointer list-none rounded-sm focus-visible:outline-2 focus-visible:outline-emerald-400 [&::-webkit-details-marker]:hidden">
+                <span className="flex items-center justify-between gap-3">
+                  <span className="inline-flex min-w-0 items-center gap-2 text-sm font-medium text-zinc-200">
+                    <AgentIcon kind={kind} />
+                    <span className="shrink-0 leading-none">{title}</span>
+                    <span className="min-w-0 truncate text-xs text-zinc-400" title={description}>{description}</span>
+                  </span>
+                  <span className="tabular inline-flex shrink-0 items-center gap-2 font-mono text-sm text-zinc-200">
+                    {fmtTokens(total)} <Icon name="chevron" className="size-3.5 text-zinc-400 group-open:rotate-180" />
+                  </span>
+                </span>
+                <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-zinc-800" aria-hidden="true">
+                  <span className="block h-full rounded-full bg-emerald-400/75 motion-safe:transition-[width]" style={{ width: `${total / maximum * 100}%` }} />
+                </span>
+              </summary>
+              <TokenBreakdown tokens={tokens} />
+            </details>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function TokenRace({ dataset, t, liveSessions }: { dataset?: TokenDataset; t?: number; liveSessions?: readonly Session[] }) {
   const [expanded, setExpanded] = useState(false);
   const detailsId = useId();
   const reduceMotion = useReducedMotion();
@@ -48,14 +115,16 @@ export function TokenRace({ dataset, t }: { dataset?: TokenDataset; t?: number }
     <section aria-labelledby="race-title" className="panel rounded-2xl p-4 sm:p-5 xl:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <h2 id="race-title" className="section-title">Token Race</h2>
-        {dataset && (
+        {dataset ? (
           <span className={`rounded-md border px-2 py-1 font-mono text-[11px] font-medium ${dataset.measured ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300' : 'border-zinc-700 bg-zinc-800/70 text-zinc-300'}`}
             title={dataset.measured ? 'Recorded from benchmark runs' : 'Illustrative replay data'}>
             {dataset.measured ? 'measured' : 'simulated'} · {cost ? 'cost' : 'tokens'}
           </span>
+        ) : liveSessions && (
+          <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-1 font-mono text-[11px] font-medium text-emerald-300">live · tokens</span>
         )}
       </div>
-      {!dataset?.variants.length ? (
+      {!dataset?.variants.length ? liveSessions ? <LiveTokenUsage sessions={liveSessions} /> : (
         <div className="mt-4 rounded-xl border border-dashed border-zinc-700 bg-zinc-950/35 p-5">
           <p className="text-sm font-medium text-zinc-200">No benchmark data</p>
         </div>
@@ -122,14 +191,7 @@ export function TokenRace({ dataset, t }: { dataset?: TokenDataset; t?: number }
             {dataset.variants.map(variant => (
               <div key={variant.id} className="rounded-xl border border-zinc-800 bg-zinc-950/35 p-3">
                 <h4 className="text-xs font-semibold text-zinc-200">{variant.label}</h4>
-                <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2 min-[480px]:grid-cols-4">
-                  {TOKEN_FIELDS.map(([field, label]) => (
-                    <div key={field}>
-                      <dt className="text-[11px] text-zinc-400">{label}</dt>
-                      <dd className="tabular mt-0.5 font-mono text-xs text-zinc-200">{variant.totals?.[field]?.toLocaleString('en-US') ?? '—'}</dd>
-                    </div>
-                  ))}
-                </dl>
+                <TokenBreakdown tokens={variant.totals} />
               </div>
             ))}
           </div>

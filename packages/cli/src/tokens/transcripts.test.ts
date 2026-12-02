@@ -34,6 +34,32 @@ describe('transcript token usage', () => {
     expect(reader.totals()).toEqual({ input: 20, output: 12, cacheRead: 18, cacheCreation: 7 });
   });
 
+  it('counts completed Antigravity model steps once and keeps unreported cache writes unknown', () => {
+    const reader = createUsageReader('antigravity');
+    const step = { type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', input_tokens: 12, output_tokens: 4, cache_read_tokens: 30 };
+    for (const row of [{ ...step, step_index: 1 }, { ...step, step_index: 1 }, { ...step, step_index: 2, output_tokens: 6 },
+      { ...step, step_index: 3, status: 'ERROR' }, { ...step, step_index: 4, source: 'USER' }]) reader.consume(JSON.stringify(row));
+    expect(reader.totals()).toEqual({ input: 24, output: 10, cacheRead: 60 });
+  });
+
+  it('reads final Codex and Antigravity replies without using commentary, tool output, or user text', () => {
+    const codex = createUsageReader('codex');
+    const message = { type: 'message', role: 'assistant', status: 'completed', phase: 'final_answer' };
+    const response = (fields: object, text: string) => JSON.stringify({ type: 'response_item', payload: {
+      ...message, ...fields, content: [{ type: 'output_text', text }],
+    } });
+    codex.consume(response({}, 'Completed the change.\nTests passed.'));
+    codex.consume(response({ phase: 'commentary' }, 'Commentary'));
+    codex.consume(response({ role: 'user' }, 'User text'));
+    expect(codex.lastReply()).toBe('Completed the change. Tests passed.');
+
+    const agv = createUsageReader('antigravity');
+    const step = { type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', step_index: 1 };
+    agv.consume(JSON.stringify({ ...step, content: 'Finished the change.' }));
+    agv.consume(JSON.stringify({ ...step, step_index: 2, content: 'Tool preamble', tool_calls: [{}] }));
+    expect(agv.lastReply()).toBe('Finished the change.');
+  });
+
   it('reads late appends and replaces totals after file rotation', async () => {
     const temp = await mkdtemp(join(tmpdir(), 'agentdeck-usage-'));
     const path = join(temp, 'transcript.jsonl');

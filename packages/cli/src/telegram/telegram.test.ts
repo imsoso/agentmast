@@ -173,7 +173,8 @@ describe('Telegram approvals', () => {
   it('keeps ZCode file contents and arbitrary tool arguments in the web approval', async () => {
     const { bot, calls, tap } = fixture();
     const bus = new Bus({ mode: 'live' });
-    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus);
+    const delivery = vi.fn();
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, undefined, delivery);
     const event = { kind: 'zcode', sessionId: 'session', type: 'notify', ts: 1 } as const;
     try {
       const write = nativeApproval(event, { tool_name: 'Write', tool_input: { file_path: 'sample.txt', content: 'fixture private body' } })!;
@@ -188,6 +189,7 @@ describe('Telegram approvals', () => {
       expect(readNotice.payload.text).toContain('sample.txt');
       expect(writeNotice.payload.reply_markup).toEqual({ inline_keyboard: [] });
       expect(readNotice.payload.reply_markup).toMatchObject({ inline_keyboard: [[{ callback_data: 'a:read:approve' }, {}, {}]] });
+      expect(delivery.mock.calls).toEqual([['write', false], ['read', true]]);
       expect(JSON.stringify(calls)).not.toContain('fixture private');
       expect(bus.getApproval('write')?.detail.context).toContain('fixture private body');
       await tap(writeNotice.messageId!, 'a:write:approve');
@@ -202,24 +204,44 @@ describe('Telegram approvals', () => {
     }
   });
 
+  it('reports an actionable Telegram request as undelivered when sending fails', async () => {
+    const { bot } = fixture();
+    const bus = new Bus({ mode: 'live' });
+    const delivery = vi.fn();
+    vi.spyOn(bot.api, 'sendMessage').mockRejectedValueOnce(new Error('offline'));
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, vi.fn(), delivery);
+    try {
+      void approval(bus, 'offline');
+      await settled();
+      expect(delivery.mock.calls).toEqual([['offline', false]]);
+    } finally {
+      bus.reset();
+      dispose();
+    }
+  });
+
   it('retries polling after a transient outage', async () => {
     vi.useFakeTimers();
     const { bot } = fixture();
     const controller = new AbortController();
     const report = vi.fn();
-    vi.spyOn(bot.api, 'getUpdates')
+    const availability = vi.fn();
+    const updates = vi.spyOn(bot.api, 'getUpdates')
+      .mockResolvedValueOnce([])
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce([])
       .mockImplementation(async () => {
         controller.abort();
         return [];
       });
-    const polling = pollTelegram(bot, ['message'], controller.signal, report);
+    const polling = pollTelegram(bot, ['message'], controller.signal, report, availability);
     await vi.advanceTimersByTimeAsync(1000);
     await polling;
     expect(report.mock.calls.flat()).toEqual([
       'Telegram polling paused while the connection recovers.',
       'Telegram polling reconnected.',
     ]);
+    expect(availability.mock.calls.flat()).toEqual([true, false, true]);
+    expect(updates.mock.calls.map(([options]) => options?.timeout)).toEqual([0, 20, 0, 20]);
   });
 });

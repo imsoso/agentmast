@@ -4,8 +4,11 @@ import { Readable } from 'node:stream';
 import { expect, it, vi } from 'vitest';
 import { Bus } from './bus.js';
 import { startServer } from './server.js';
+import type { ApprovalRouting } from './approval-routing.js';
 
-it('keeps a no-ID ZCode request native after an identical prior call was approved and tool events were lost', async () => {
+type Post = (url: string, body: unknown) => Promise<{ status: number; body?: string }>;
+
+async function withLiveServer(test: (bus: Bus, post: Post, routing: ApprovalRouting) => Promise<void>) {
   const host = '127.0.0.1:17788';
   const token = 'test-token';
   const bus = new Bus({ mode: 'live' });
@@ -34,7 +37,20 @@ it('keeps a no-ID ZCode request native after an identical prior call was approve
 
   let stop: (() => void) | undefined;
   try {
-    stop = (await startServer({ bus, port: 17788, token, approvalTimeoutSec: 1 })).close;
+    const server = await startServer({ bus, port: 17788, token, approvalTimeoutSec: 30 });
+    stop = server.close;
+    await test(bus, post, server.routing);
+  } finally {
+    bus.reset();
+    stop?.();
+    address.mockRestore();
+    listen.mockRestore();
+  }
+}
+
+it('keeps a no-ID ZCode request native after an identical prior call was approved and tool events were lost', async () => {
+  await withLiveServer(async (bus, post, routing) => {
+    routing.setWebAvailable(true);
     const fingerprint = 'a'.repeat(64);
     const tool = { id: 'call-a', fingerprint };
     const approval = { sessionId: 'session', origin: 'zcode', summary: 'Permission request', detail: { tool: 'Bash', command: 'printf test' } };
@@ -42,18 +58,114 @@ it('keeps a no-ID ZCode request native after an identical prior call was approve
     const pending = post('/api/approvals', { ...approval, zcodeTool: tool });
     await expect.poll(() => bus.snapshot().approvals).toHaveLength(1);
     const [first] = bus.snapshot().approvals;
+    await post('/api/events', { sessionId: 'session', kind: 'zcode', type: 'session_start' });
+    expect(bus.snapshot().sessions[0]).toMatchObject({ status: 'waiting_approval', pendingApprovalIds: [first.id] });
     bus.decide({ approvalId: first.id, action: 'approve', by: 'web' });
     const response = await pending;
     expect(response.status).toBe(200);
     expect(JSON.parse(response.body!)).toMatchObject({ approvalId: first.id, action: 'approve' });
+    routing.setWebAvailable(false);
+    expect(await post('/api/approvals', { ...approval, zcodeTool: tool })).toEqual(response);
 
     // A's PostToolUse and B's PreToolUse never arrive. B has the same arguments and no ID.
     await expect(post('/api/approvals', { ...approval, zcodeTool: { fingerprint } })).resolves.toEqual({ status: 204, body: undefined });
     expect(bus.snapshot()).toMatchObject({ approvals: [], sessions: [{ status: 'waiting_terminal' }] });
+  });
+});
+
+const codexRequest = { sessionId: 'test-codex', origin: 'codex', summary: 'Permission request', detail: { tool: 'Bash' } };
+
+it('returns to the native prompt without creating a remote approval when no receiver is available', async () => {
+  await withLiveServer(async (bus, post) => {
+    await expect(post('/api/approvals', codexRequest)).resolves.toEqual({ status: 204, body: undefined });
+    expect(bus.snapshot()).toMatchObject({ approvals: [], sessions: [{ status: 'waiting_terminal' }] });
+  });
+});
+
+it('accepts a delivered Telegram-only approval and releases a failed delivery', async () => {
+  await withLiveServer(async (bus, post, routing) => {
+    routing.setTelegramAvailable(true);
+    const delivered = post('/api/approvals', codexRequest);
+    await expect.poll(() => bus.snapshot().approvals).toHaveLength(1);
+    const [first] = bus.snapshot().approvals;
+    routing.telegramDelivery(first.id, true);
+    bus.decide({ approvalId: first.id, action: 'approve', by: 'telegram' });
+    expect(JSON.parse((await delivered).body!)).toMatchObject({ action: 'approve', by: 'telegram' });
+
+    const failed = post('/api/approvals', codexRequest);
+    await expect.poll(() => bus.snapshot().approvals).toHaveLength(1);
+    routing.telegramDelivery(bus.snapshot().approvals[0].id, false);
+    await expect(failed).resolves.toEqual({ status: 204, body: undefined });
+    expect(bus.snapshot()).toMatchObject({ approvals: [], sessions: [{ status: 'waiting_terminal' }] });
+  });
+});
+
+it('keeps a pending web approval during a refresh and returns it to Codex after the last tab disconnects', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  try {
+    await withLiveServer(async (bus, post, routing) => {
+      routing.setWebAvailable(true);
+      const answer = post('/api/approvals', codexRequest);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(bus.snapshot().approvals).toHaveLength(1);
+      routing.setWebAvailable(false);
+      await vi.advanceTimersByTimeAsync(2000);
+      routing.setWebAvailable(true);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(bus.snapshot().approvals).toHaveLength(1);
+      routing.setWebAvailable(false);
+      await vi.advanceTimersByTimeAsync(3000);
+      await expect(answer).resolves.toEqual({ status: 204, body: undefined });
+      expect(bus.snapshot().sessions[0].status).toBe('waiting_terminal');
+    });
   } finally {
-    bus.reset();
-    stop?.();
-    address.mockRestore();
-    listen.mockRestore();
+    vi.useRealTimers();
   }
+});
+
+it('bounds Telegram-only delivery and falls back if an already delivered card loses its callback channel', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  try {
+    await withLiveServer(async (bus, post, routing) => {
+      routing.setTelegramAvailable(true);
+      const slow = post('/api/approvals', codexRequest);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(5000);
+      await expect(slow).resolves.toMatchObject({ status: 204 });
+
+      const delivered = post('/api/approvals', codexRequest);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(bus.snapshot().approvals).toHaveLength(1);
+      routing.telegramDelivery(bus.snapshot().approvals[0].id, true);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(bus.snapshot().approvals).toHaveLength(1);
+      routing.setTelegramAvailable(false);
+      await expect(delivered).resolves.toMatchObject({ status: 204 });
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('creates ZCode cards for work and keeps their state when switching between conversations', async () => {
+  await withLiveServer(async (bus, post) => {
+    const event = (sessionId: string, type: string, ts: number) => post('/api/events', { sessionId, type, ts, cwd: '/same-project', kind: 'zcode' });
+    await expect(event('a', 'session_start', 1)).resolves.toMatchObject({ status: 202 });
+    await event('b', 'session_start', 2);
+    expect(bus.snapshot().sessions).toEqual([]);
+
+    await event('a', 'prompt', 3);
+    await event('a', 'stop', 4);
+    bus.ingest({ sessionId: 'a', kind: 'zcode', type: 'usage', ts: 5, usageMode: 'total', usage: { output: 12 } });
+    await event('b', 'session_start', 6);
+    await event('a', 'session_start', 7);
+    expect(bus.snapshot().sessions).toMatchObject([{ id: 'a', status: 'turn_done', lastEventAt: 4, tokens: { output: 12 } }]);
+
+    await event('b', 'tool_pre', 8);
+    await event('a', 'prompt', 9);
+    expect(bus.snapshot().sessions).toMatchObject([{ id: 'a', status: 'running', tokens: { output: 12 } }, { id: 'b', status: 'running' }]);
+
+    await post('/api/events', { kind: 'antigravity', type: 'session_start', sessionId: 'agy', ts: 10 });
+    expect(bus.snapshot().sessions.at(-1)).toMatchObject({ id: 'agy', status: 'idle' });
+  });
 });

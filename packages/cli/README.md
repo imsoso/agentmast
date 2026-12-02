@@ -20,7 +20,9 @@ agentmast install-hooks --codex
 agentmast up
 ```
 
-Open `/hooks` in a new Codex session to review and trust the hooks. Use `agentmast install-hooks` for Claude Code, `agentmast install-hooks --zcode` for ZCode, or `agentmast install-hooks --antigravity` for Antigravity CLI. The dashboard opens on `127.0.0.1:7788` by default.
+Review and trust the AgentMast hooks in Codex before expecting a session card. In Codex Desktop, open **Settings → Hooks** directly if no review prompt appears. In the Codex CLI, enter `/hooks` in an interactive local session. Then send a message in Codex. The dashboard opens on `127.0.0.1:7788` by default.
+
+Use `agentmast install-hooks` for Claude Code, `agentmast install-hooks --zcode` for ZCode, or `agentmast install-hooks --antigravity` for Antigravity CLI.
 
 Run `agentmast telegram setup` to pair a private bot chat for supported approvals, then restart `agentmast up`. Approval messages may contain command or path previews. When remote approval is unavailable, use the agent's own permission prompt.
 

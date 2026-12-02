@@ -85,9 +85,10 @@ export class Bus {
     }
     const next = reduceSession(this.sessions.get(ev.sessionId), ev);
     this.sessions.set(ev.sessionId, next);
-    if (this.logFile) {
+    if (this.logFile && ev.type !== 'reply_preview') {
       try {
-        appendFileSync(this.logFile, JSON.stringify(ev) + '\n', { mode: 0o600 });
+        const { replyPreview: _replyPreview, ...loggedEvent } = ev;
+        appendFileSync(this.logFile, JSON.stringify(loggedEvent) + '\n', { mode: 0o600 });
       } catch {
         /* logging must never break the pipeline */
       }
@@ -144,7 +145,7 @@ export class Bus {
   /** Returns false if the approval does not exist (already handled / expired). */
   decide(d: Decision): boolean {
     const p = this.approvals.get(d.approvalId);
-    if (!p || (d.action === 'defer' && (d.by !== 'web' || !p.req.origin))) return false;
+    if (!p || (d.action === 'defer' && (!p.req.origin || (d.by !== 'web' && d.by !== 'unavailable')))) return false;
     const resolvedAt = Date.now();
     if ((d.by === 'web' || d.by === 'telegram' || d.by === 'replay') && resolvedAt >= p.req.expiresAt) {
       this.decide({ approvalId: d.approvalId, action: 'reject', by: 'timeout' });

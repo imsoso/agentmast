@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import { readZCodeUsage } from './zcode-usage.js';
+import { readZCodeReply, readZCodeUsage } from './zcode-usage.js';
 
 const sqlite = process.platform === 'darwin' ? '/usr/bin/sqlite3' : 'sqlite3';
 
@@ -25,6 +25,20 @@ it.skipIf(spawnSync(sqlite, ['-version']).status !== 0)('reads only the matching
     await expect(readZCodeUsage('target', file)).resolves.toEqual({ input: 45, output: 14, cacheRead: 30, cacheCreation: 5 });
     await expect(readZCodeUsage('zero', file)).resolves.toEqual({ input: 0, output: 0, cacheRead: 0, cacheCreation: 0 });
     await expect(readZCodeUsage('missing', file)).resolves.toBeUndefined();
+
+    const messages = spawnSync(sqlite, ['-batch', file, `
+      CREATE TABLE message (id TEXT, session_id TEXT, sequence INTEGER, time_created INTEGER, data TEXT);
+      CREATE TABLE part (message_id TEXT, session_id TEXT, sequence INTEGER, time_created INTEGER, data TEXT);
+      INSERT INTO message VALUES ('m1','target',1,1,'{"role":"assistant","finish":"stop"}'),
+        ('m2','target',2,2,'{"role":"assistant","finish":"tool-calls"}'),
+        ('m3','other',3,3,'{"role":"assistant","finish":"stop"}');
+      INSERT INTO part VALUES ('m1','target',1,1,'{"type":"reasoning","text":"Hidden reasoning"}'),
+        ('m1','target',2,1,'{"type":"text","text":"Public assistant reply"}'),
+        ('m2','target',1,2,'{"type":"text","text":"Tool preamble"}'),
+        ('m3','other',1,3,'{"type":"text","text":"Other session"}');`]);
+    expect(messages.status).toBe(0);
+    await expect(readZCodeReply('target', file)).resolves.toBe('Public assistant reply');
+    await expect(readZCodeReply('missing', file)).resolves.toBeUndefined();
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

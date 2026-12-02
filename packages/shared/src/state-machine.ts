@@ -31,17 +31,23 @@ export function describeTool(tool: AgentEvent['tool']): string | undefined {
  */
 export function reduceSession(prev: Session | undefined, ev: AgentEvent): Session {
   const base = prev ?? createSession(ev);
+  const backgroundUpdate = ev.type === 'reply_preview' || ev.type === 'usage' && ev.usageMode === 'total';
   const s: Session = {
     ...base,
     tokens: { ...base.tokens },
     pendingApprovalIds: [...base.pendingApprovalIds],
-    lastEventAt: ev.type === 'usage' && ev.usageMode === 'total' ? base.lastEventAt : Math.max(base.lastEventAt, ev.ts),
+    lastEventAt: backgroundUpdate ? base.lastEventAt : Math.max(base.lastEventAt, ev.ts),
   };
   if (ev.title) s.title = ev.title;
   if (ev.cwd) s.cwd = ev.cwd;
 
   // A finished session only revives on a new session_start.
-  if (TERMINAL.includes(s.status) && ev.type !== 'session_start' && ev.type !== 'usage') return s;
+  if (TERMINAL.includes(s.status) && ev.type !== 'session_start' && ev.type !== 'usage' && ev.type !== 'reply_preview') return s;
+
+  if (ev.type === 'stop' || ev.type === 'reply_preview') {
+    const preview = replyExcerpt(ev.replyPreview);
+    if (preview) s.lastReply = preview;
+  }
 
   switch (ev.type) {
     case 'session_start':
@@ -94,6 +100,12 @@ export function reduceSession(prev: Session | undefined, ev: AgentEvent): Sessio
       else if (ev.notifyKind === 'idle_prompt' && s.status === 'idle') s.status = 'waiting_input';
       break;
     case 'stop':
+      if (!s.pendingApprovalIds.length) {
+        s.status = 'turn_done';
+        delete s.nativeApprovalPending;
+        if (ev.text) s.lastAction = ev.text;
+      }
+      break;
     case 'interrupt':
       if (s.status === 'running' || s.status === 'waiting_terminal') {
         s.status = 'waiting_input';
@@ -123,4 +135,10 @@ export function reduceSession(prev: Session | undefined, ev: AgentEvent): Sessio
 
 function truncate(t: string, n: number) {
   return t.length > n ? t.slice(0, n - 1) + '…' : t;
+}
+
+export function replyExcerpt(value: unknown): string | undefined {
+  if (typeof value !== 'string') return;
+  const text = value.replace(/\s+/g, ' ').trim();
+  if (text) return truncate(text, 360);
 }

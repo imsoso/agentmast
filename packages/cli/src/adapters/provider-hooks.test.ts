@@ -7,7 +7,7 @@ import { normalizeZCodeHook, zcodeToolIdentity } from './zcode-hooks.js';
 describe('ZCode hooks', () => {
   const envelope = { session_id: 'zc-1', cwd: '/work/zc' };
 
-  it('identifies the session, records tool progress, and waits for the next prompt on Stop', () => {
+  it('identifies the session, records tool progress, and completes the turn on Stop', () => {
     const events = [
       normalizeZCodeHook('session-start', { ...envelope, hook_event_name: 'SessionStart' }, 1),
       normalizeZCodeHook('prompt', { ...envelope, hook_event_name: 'UserPromptSubmit', prompt: 'private prompt' }, 2),
@@ -18,7 +18,7 @@ describe('ZCode hooks', () => {
       normalizeZCodeHook('stop', { ...envelope, hook_event_name: 'Stop', last_assistant_message: 'private response' }, 5),
     ] as AgentEvent[];
     const history = events.reduce<Session[]>((sessions, event) => [...sessions, reduceSession(sessions.at(-1), event)], []);
-    expect(history.map(session => session.status)).toEqual(['idle', 'running', 'running', 'running', 'waiting_input']);
+    expect(history.map(session => session.status)).toEqual(['idle', 'running', 'running', 'running', 'turn_done']);
     expect(history.at(-1)).toMatchObject({ kind: 'zcode', title: 'zc', lastAction: 'Write sample.ts' });
     expect(JSON.stringify(events)).not.toContain('private ');
   });
@@ -57,7 +57,7 @@ describe('Antigravity hooks', () => {
       normalizeAntigravityHook('stop', { ...envelope, hookEventName: 'Stop', transcriptPath: '/private/transcript' }, 5),
     ] as AgentEvent[];
     const history = events.reduce<Session[]>((sessions, event) => [...sessions, reduceSession(sessions.at(-1), event)], []);
-    expect(history.map(session => session.status)).toEqual(['idle', 'running', 'running', 'running', 'waiting_input']);
+    expect(history.map(session => session.status)).toEqual(['idle', 'running', 'running', 'running', 'turn_done']);
     expect(history.at(-1)).toMatchObject({ id: 'agy-1', kind: 'antigravity', title: 'agy', lastAction: 'run_command: printf hello' });
     expect(JSON.stringify(events)).not.toContain('private');
   });

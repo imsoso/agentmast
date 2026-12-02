@@ -22,14 +22,19 @@ agentmast install-hooks --codex
 agentmast up
 ```
 
-For Codex, open `/hooks` in a new session and review and trust the AgentMast hooks. Start an agent task and watch for its card at `http://127.0.0.1:7788`. For another agent, install the corresponding hooks:
+Codex starts reporting sessions after you review and trust the AgentMast hooks.
+
+- **Codex Desktop** — Open **Settings → Hooks** directly if no review prompt appears. Review and trust the AgentMast hooks.
+- **Codex CLI** — Open an interactive local session, enter `/hooks`, and review and trust the AgentMast hooks.
+
+Send a message in a local Codex session and watch for its card at `http://127.0.0.1:7788`. For another agent, install the corresponding hooks:
 
 | Agent | Hook install | Permissions | Session tokens |
 | --- | --- | --- | --- |
 | Claude Code | `agentmast install-hooks` | Confirm in Claude Code | Automatic |
 | Codex | `agentmast install-hooks --codex` | Web and Telegram for supported requests | Automatic |
 | ZCode | `agentmast install-hooks --zcode` | Web when the request includes a native tool call ID. Telegram buttons are available for eligible read requests. | Available in a source build with `sqlite3` |
-| Antigravity CLI | `agentmast install-hooks --antigravity` | Confirm in Antigravity | Pending |
+| Antigravity CLI | `agentmast install-hooks --antigravity` | Confirm in Antigravity | Available in a source build when a transcript is present |
 
 Review workspace hooks where your agent requires trust. The `--project` flag scopes installation to the current project. Use `agentmast uninstall-hooks` with the same provider flag and scope to remove AgentMast's hooks.
 
@@ -37,9 +42,13 @@ Review workspace hooks where your agent requires trust. The `--project` flag sco
 
 Create a bot with BotFather, then run `agentmast telegram setup` and follow the pairing instructions for a private chat. Start or restart `agentmast up` after pairing. Normal tool activity stays on the board. Telegram receives approval messages for requests that enter AgentMast's approval flow. If AgentMast is unavailable or times out, continue in the agent's native permission flow.
 
+For a desktop reminder, turn on **Notifications** in the Live dashboard and allow the browser to show system notifications. Keep the dashboard tab open in the background. Clicking a reminder brings the matching pending approval into view.
+
+With the dashboard closed, a working Telegram approval card can still handle the request. If no approval channel can handle it, AgentMast returns control to the agent's native prompt. Pending web approvals have a three-second reconnection window when the last dashboard tab closes.
+
 ### Read your usage
 
-Session cards show tokens reported by supported agents. Token Race compares repeat runs of the same task using a benchmark dataset. The demo's comparison is simulated. A source build can load a recorded dataset with `agentmast up --benchmark dataset.json`.
+Session cards show tokens reported by supported agents. In a source build, Token Race groups live totals by session or by agent. Load a recorded benchmark with `agentmast up --benchmark dataset.json` to compare repeat runs of the same task. The demo's comparison is simulated.
 
 ### Where data goes
 

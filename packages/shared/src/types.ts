@@ -6,6 +6,7 @@ export type SessionStatus =
   | 'waiting_approval'
   | 'waiting_terminal'
   | 'waiting_input'
+  | 'turn_done'
   | 'done';
 
 export interface TokenUsage {
@@ -27,6 +28,8 @@ export interface Session {
   lastEventAt: number;
   /** e.g. "Edit src/api.ts" / "Bash: pnpm test" */
   lastAction?: string;
+  /** Bounded excerpt held in memory for the local dashboard. */
+  lastReply?: string;
   pendingApprovalIds: string[];
   nativeApprovalPending?: boolean;
   tokens: Partial<TokenUsage>;
@@ -42,6 +45,7 @@ export type AgentEventType =
   | 'interrupt'
   | 'session_end'
   | 'usage'
+  | 'reply_preview'
   | 'approval_request'
   | 'approval_resolved';
 
@@ -58,6 +62,7 @@ export interface AgentEvent {
   /** Transcript collectors send cumulative totals. Replay can still emit individual increments. */
   usageMode?: 'total';
   text?: string;
+  replyPreview?: string;
   approvalId?: string;
   approvalFallback?: boolean;
   turnId?: string;
@@ -86,7 +91,7 @@ export interface Decision {
   approvalId: string;
   action: DecisionAction;
   text?: string;
-  by: 'web' | 'telegram' | 'timeout' | 'session_end' | 'cancelled' | 'replay';
+  by: 'web' | 'telegram' | 'timeout' | 'session_end' | 'cancelled' | 'unavailable' | 'replay';
   resolvedAt?: number;
 }
 

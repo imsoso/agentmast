@@ -74,7 +74,7 @@ async function cmdUp(flags: Record<string, string | boolean>) {
   if (!flags['no-open']) openBrowser(srv.url);
   void import('./telegram/config.js').then(async ({ loadTelegramConfig }) => {
     const telegram = loadTelegramConfig();
-    if (telegram) await (await import('./telegram/bot.js')).runTelegram(telegram, bus);
+    if (telegram) await (await import('./telegram/bot.js')).runTelegram(telegram, bus, srv.routing);
   }).catch(error => console.warn(error instanceof Error ? error.message : 'Telegram integration stopped.'));
 }
 
@@ -124,7 +124,11 @@ async function cmdHooks(flags: Record<string, string | boolean>, install: boolea
   if (install && !hookPath) throw new Error('AgentMast hook executable is missing. Run npm run build first.');
   const update = provider ? installers[provider] : updateClaudeHooks;
   console.log(update(Boolean(flags.project), hookPath));
-  if (install && provider === 'codex') console.log('Open /hooks in a new Codex session to review and trust the AgentMast hooks.');
+  if (install && provider === 'codex') {
+    console.log('Codex starts reporting sessions after you review and trust the AgentMast hooks.');
+    console.log('In Codex Desktop, open Settings → Hooks directly if no review prompt appears.');
+    console.log('In the Codex CLI, open a local session and enter /hooks.');
+  }
   if (install && provider === 'zcode') console.log('Check Settings → Hooks in ZCode and review workspace hooks before starting a new session.');
   if (install && provider === 'antigravity') console.log('Start a new Antigravity conversation. Use /hooks in the CLI to check the installed hooks.');
 }

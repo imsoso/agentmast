@@ -26,7 +26,7 @@ describe('Codex native hook payloads', () => {
     ];
     const sessions = sequence.reduce<Session[]>((history, input) => [...history, reduceSession(history.at(-1), input!)], []);
     expect(sessions.map(session => session.status)).toEqual([
-      'idle', 'running', 'running', 'waiting_terminal', 'running', 'waiting_input', 'done',
+      'idle', 'running', 'running', 'waiting_terminal', 'running', 'turn_done', 'done',
     ]);
     expect(sessions[3].lastAction).toBe('Bash: printf hello');
     expect(sessions.at(-1)).toMatchObject({ kind: 'codex', title: 'project', cwd: '/workspace/project' });

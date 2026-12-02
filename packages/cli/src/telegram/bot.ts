@@ -1,6 +1,7 @@
 import { GrammyError, type Bot } from 'grammy';
 import { MAX_APPROVAL_REPLY_LENGTH, type ApprovalRequest, type Decision } from '@agentdeck/shared';
 import type { Bus } from '../daemon/bus.js';
+import type { ApprovalRouting } from '../daemon/approval-routing.js';
 import type { TelegramConfig } from './config.js';
 import { botApiSignal, createTelegramBot, pollTelegram, retryableTelegramError, telegramFailure } from './poll.js';
 import { approvalText, MESSAGE_BUDGET, renderApprovals, type TelegramApproval } from './render.js';
@@ -23,6 +24,7 @@ export function installTelegramApprovals(
   config: TelegramConfig,
   bus: Bus,
   report: (message: string) => void = console.warn,
+  onDelivery?: (id: string, delivered: boolean) => void,
 ) {
   const { chatId, userId } = config;
   const active = new Map<string, Group>();
@@ -40,6 +42,7 @@ export function installTelegramApprovals(
     if (delivery.signal.aborted || group.busy || group.retry) return;
     group.busy = true;
     const version = group.revision;
+    const actionable = group.items.filter(item => item.actionable && !item.decision);
     const { text, ...options } = renderApprovals(group.header, group.items);
     try {
       if (group.messageId === undefined) {
@@ -55,6 +58,7 @@ export function installTelegramApprovals(
       if (error instanceof GrammyError && error.error_code === 400 && error.description.includes('message is not modified')) {
         // The previous delivery already reached Telegram.
       } else {
+        for (const { request } of actionable) onDelivery?.(request.id, false);
         if (!group.warned) report(telegramFailure(error));
         group.warned = true;
         if (retryableTelegramError(error) && Date.now() < group.items.at(-1)!.request.expiresAt + 120_000) {
@@ -74,12 +78,17 @@ export function installTelegramApprovals(
     } finally {
       group.busy = false;
     }
+    for (const { request } of actionable) onDelivery?.(request.id, true);
     if (group.revision !== version) void publish(group);
     else if (group.items.every(item => item.decision)) forget(group);
   }
 
   function created(request: ApprovalRequest) {
-    if (request.risk === 'low' || pending.has(request.id) || request.expiresAt <= Date.now()) return;
+    if (pending.has(request.id) || request.expiresAt <= Date.now()) return;
+    if (request.risk === 'low') {
+      onDelivery?.(request.id, false);
+      return;
+    }
     const session = bus.snapshot().sessions.find(item => item.id === request.sessionId);
     const title = session?.title ?? request.sessionId;
     const fullHeader = `AgentMast · ${title}${session?.cwd ? `\n${session.cwd}` : ''}`;
@@ -97,6 +106,7 @@ export function installTelegramApprovals(
     }
     group.items.push(item);
     pending.set(request.id, { item, group });
+    if (!actionable) onDelivery?.(request.id, false);
     group.revision++;
     void publish(group);
   }
@@ -172,13 +182,14 @@ export function installTelegramApprovals(
   };
 }
 
-export async function runTelegram(config: TelegramConfig, bus: Bus) {
+export async function runTelegram(config: TelegramConfig, bus: Bus, routing: ApprovalRouting) {
   const bot = createTelegramBot(config.token);
   const controller = new AbortController();
-  const dispose = installTelegramApprovals(bot, config, bus);
+  const dispose = installTelegramApprovals(bot, config, bus, console.warn, (id, delivered) => routing.telegramDelivery(id, delivered));
   try {
-    await pollTelegram(bot, ['message', 'callback_query'], controller.signal, console.warn);
+    await pollTelegram(bot, ['message', 'callback_query'], controller.signal, console.warn, available => routing.setTelegramAvailable(available));
   } finally {
+    routing.setTelegramAvailable(false);
     controller.abort();
     dispose();
   }

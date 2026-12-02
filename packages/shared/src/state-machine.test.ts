@@ -50,7 +50,8 @@ describe('session state machine', () => {
   });
 
   it('waits for input on stop or an idle prompt', () => {
-    expect(run(ev('session_start'), ev('prompt'), ev('stop')).status).toBe('waiting_input');
+    expect(run(ev('session_start'), ev('prompt'), ev('stop')).status).toBe('turn_done');
+    expect(run(ev('session_start'), ev('prompt'), ev('stop'), ev('prompt')).status).toBe('running');
     expect(run(ev('session_start'), ev('notify', { notifyKind: 'idle_prompt' })).status).toBe('waiting_input');
   });
 

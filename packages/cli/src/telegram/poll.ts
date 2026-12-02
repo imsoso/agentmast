@@ -28,15 +28,19 @@ export async function pollTelegram(
   allowedUpdates: Array<'message' | 'callback_query'>,
   signal: AbortSignal,
   report: (message: string) => void,
+  onAvailability?: (available: boolean) => void,
 ) {
   let offset: number | undefined;
   let backoff = 1000;
   let recovering = false;
+  let available = false;
   while (!signal.aborted) {
     try {
       // Keep the bot's existing webhook settings intact. A competing receiver returns 409.
       if (!bot.isInited()) bot.botInfo = await bot.api.getMe(botApiSignal(signal));
-      const updates = await bot.api.getUpdates({ offset, timeout: 20, allowed_updates: allowedUpdates }, botApiSignal(signal));
+      const updates = await bot.api.getUpdates({ offset, timeout: onAvailability && !available ? 0 : 20, allowed_updates: allowedUpdates }, botApiSignal(signal));
+      if (!available) onAvailability?.(true);
+      available = true;
       if (recovering) report('Telegram polling reconnected.');
       backoff = 1000;
       recovering = false;
@@ -51,6 +55,8 @@ export async function pollTelegram(
       }
     } catch (error) {
       if (signal.aborted) return;
+      if (available) onAvailability?.(false);
+      available = false;
       if (!retryableTelegramError(error)) throw new Error(telegramFailure(error));
       if (!recovering) report('Telegram polling paused while the connection recovers.');
       recovering = true;

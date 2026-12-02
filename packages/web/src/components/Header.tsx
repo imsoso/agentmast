@@ -1,19 +1,22 @@
 import type { Session } from '@agentdeck/shared';
+import type { useApprovalNotifications } from '../approval-notifications';
+import { isSessionDone } from '../format';
 import type { DeckState } from '../ws';
 import { Icon } from './Icon';
 
-export function Header({ mode, connected, sessions, showPhone, onTogglePhone, onRestart }: {
+export function Header({ mode, connected, sessions, showPhone, onTogglePhone, onRestart, notifications }: {
   mode: DeckState['mode'];
   connected: boolean;
   sessions: Session[];
   showPhone: boolean;
   onTogglePhone: () => void;
   onRestart: () => void;
+  notifications: ReturnType<typeof useApprovalNotifications>;
 }) {
   const stats = [
     { label: 'Running', count: sessions.filter(session => session.status === 'running').length, dot: 'bg-emerald-400', text: 'text-emerald-300' },
     { label: 'Waiting', count: sessions.filter(session => session.status.startsWith('waiting_')).length, dot: 'bg-amber-400', text: 'text-amber-300' },
-    { label: 'Done', count: sessions.filter(session => session.status === 'done').length, dot: 'bg-violet-400', text: 'text-violet-300' },
+    { label: 'Done', count: sessions.filter(session => isSessionDone(session.status)).length, dot: 'bg-violet-400', text: 'text-violet-300' },
   ];
 
   return (
@@ -37,6 +40,16 @@ export function Header({ mode, connected, sessions, showPhone, onTogglePhone, on
             <span className={`size-1.5 rounded-full ${connected ? 'bg-emerald-400' : 'bg-zinc-500'}`} aria-hidden="true" />
             {connected ? 'Connected' : 'Offline'}
           </span>
+          {mode === 'live' && notifications.supported && (
+            <button type="button" className="deck-button" aria-pressed={notifications.active} aria-label="Approval notifications"
+              disabled={notifications.blocked || notifications.requesting} onClick={() => void notifications.toggle()}
+              title={notifications.blocked ? 'Allow notifications in your browser’s site settings.'
+                : notifications.active ? 'Turn off approval notifications' : 'Turn on approval notifications'}>
+              <Icon name="bell" className={`size-3.5 ${notifications.active ? 'text-emerald-300' : ''}`} />
+              {notifications.blocked ? 'Notifications blocked' : notifications.requesting ? 'Checking permission…'
+                : notifications.failed ? 'Retry notifications' : notifications.active ? 'Notifications on' : 'Notifications off'}
+            </button>
+          )}
           {mode === 'demo' && (
             <div className="flex items-center gap-1.5">
               <button type="button" className="deck-button" aria-label="Toggle phone preview" aria-pressed={showPhone} aria-keyshortcuts="P" onClick={onTogglePhone}>

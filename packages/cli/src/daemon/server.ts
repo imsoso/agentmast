@@ -6,6 +6,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { MAX_APPROVAL_REPLY_LENGTH, type AgentEvent, type ApprovalRequest, type ClientMessage, type Decision } from '@agentdeck/shared';
 import { DEFAULT_APPROVAL_TIMEOUT_SEC, MAX_APPROVAL_TIMEOUT_SEC } from '../approval-limits.js';
 import { TranscriptUsage } from '../tokens/transcripts.js';
+import { ApprovalRouting } from './approval-routing.js';
 import type { Bus } from './bus.js';
 import { ZCodeApprovals, type HookApproval } from './zcode-approvals.js';
 
@@ -85,6 +86,7 @@ function readDecision(approvalId: unknown, value: unknown): Pick<Decision, 'appr
 
 export function startServer(opts: ServerOptions) {
   const { bus } = opts;
+  const routing = new ApprovalRouting(bus);
   const transcripts = bus.mode === 'live' ? new TranscriptUsage(event => bus.ingest(event)) : undefined;
   const zcodeApprovals = bus.mode === 'live' ? new ZCodeApprovals() : undefined;
   const approvalTimeoutSec = opts.approvalTimeoutSec ?? DEFAULT_APPROVAL_TIMEOUT_SEC;
@@ -92,7 +94,7 @@ export function startServer(opts: ServerOptions) {
     throw new Error(`Approval timeout must be greater than 0 and at most ${MAX_APPROVAL_TIMEOUT_SEC} seconds`);
   }
   const host = opts.host ?? '127.0.0.1';
-  let webClients = 0;
+  const webClients = new Map<WebSocket, boolean>();
   let sawFirstClient = false;
 
   const server = createServer(async (req, res) => {
@@ -127,6 +129,8 @@ export function startServer(opts: ServerOptions) {
       const { transcriptPath, ...ev } = await readJson<AgentEvent & { transcriptPath?: unknown }>(req);
       if (!ev.sessionId || !ev.type) return send(res, 400, { error: 'sessionId and type are required' });
       const event = { ...ev, kind: ev.kind ?? 'generic', ts: ev.ts ?? Date.now() };
+      // ZCode can emit SessionStart when a user opens an existing conversation without running a turn.
+      if (bus.mode === 'live' && event.kind === 'zcode' && event.type === 'session_start') return send(res, 202, { ok: true });
       bus.ingest(event);
       transcripts?.track(event, transcriptPath);
       return send(res, 202, { ok: true });
@@ -150,20 +154,29 @@ export function startServer(opts: ServerOptions) {
       const origin = body.origin === 'codex' || body.origin === 'zcode' ? body.origin : undefined;
       if (origin && bus.mode !== 'live') return send(res, 204);
       if (res.destroyed) return;
+      const showNativePrompt = (kind: NonNullable<ApprovalRequest['origin']>) => {
+        bus.ingest({ sessionId, kind, ts: Date.now(), type: 'notify', notifyKind: 'permission_prompt', title, cwd, tool });
+      };
       const key = origin === 'zcode' ? zcodeApprovals?.key(sessionId, body.zcodeTool) : undefined;
       if (origin === 'zcode' && !key) {
-        bus.ingest({ sessionId, kind: 'zcode', ts: Date.now(), type: 'notify', notifyKind: 'permission_prompt', title, cwd, tool });
+        showNativePrompt(origin);
         return send(res, 204);
       }
       const timeoutSec = typeof body.timeoutSec === 'number' && Number.isFinite(body.timeoutSec) && body.timeoutSec > 0
         ? Math.min(approvalTimeoutSec, body.timeoutSec) : approvalTimeoutSec;
       const create = (): HookApproval => {
         const id = randomUUID();
+        if (origin && !routing.available) {
+          showNativePrompt(origin);
+          return { id, decision: Promise.resolve({ approvalId: id, action: 'defer', by: 'unavailable' }), waiters: 0 };
+        }
+        if (origin) routing.track(id);
         const decision = bus.requestApproval({
           id, sessionId, summary, detail, origin, timeoutSec, title, cwd,
           risk: origin ? 'unrated' : body.risk === 'low' || body.risk === 'high' ? body.risk : 'medium',
           turnId: typeof body.turnId === 'string' ? body.turnId : undefined,
         }, tool);
+        if (origin) void decision.then(() => routing.forget(id));
         return { id, decision, waiters: 0 };
       };
       const approval = key && zcodeApprovals ? zcodeApprovals.getOrCreate(key, create) : create();
@@ -219,7 +232,11 @@ export function startServer(opts: ServerOptions) {
   });
 
   wss.on('connection', (ws: WebSocket, _req: IncomingMessage, role: 'web' | 'pty') => {
-    webClients++;
+    if (role === 'web') {
+      webClients.set(ws, true);
+      routing.setWebAvailable(true);
+      ws.on('pong', () => { if (webClients.has(ws)) webClients.set(ws, true); });
+    }
     ws.send(JSON.stringify(bus.snapshot()));
     for (const ds of bus.listDatasets()) ws.send(JSON.stringify({ type: 'token_dataset', dataset: ds }));
     const unsub = bus.subscribe((msg) => {
@@ -242,28 +259,45 @@ export function startServer(opts: ServerOptions) {
       if (msg.type === 'demo_restart' && bus.mode === 'demo') opts.onClientMessage?.(msg, ws);
     });
     ws.on('close', () => {
-      webClients--;
+      if (webClients.delete(ws) && !webClients.size) routing.setWebAvailable(false);
       unsub();
     });
-    if (!sawFirstClient) {
+    if (role === 'web' && !sawFirstClient) {
       sawFirstClient = true;
       opts.onFirstWebClient?.();
     }
   });
 
-  return new Promise<{ url: string; close: () => void; clients: () => number }>((resolve, reject) => {
-    server.once('error', reject);
+  const heartbeat = setInterval(() => {
+    for (const [ws, alive] of webClients) {
+      if (!alive) ws.terminate();
+      else if (ws.readyState === ws.OPEN) {
+        webClients.set(ws, false);
+        ws.ping();
+      }
+    }
+  }, 10_000).unref();
+
+  return new Promise<{ url: string; close: () => void; clients: () => number; routing: ApprovalRouting }>((resolve, reject) => {
+    server.once('error', error => {
+      clearInterval(heartbeat);
+      routing.close();
+      reject(error);
+    });
     server.listen(opts.port, host, () => {
       const port = (server.address() as import('node:net').AddressInfo).port;
       resolve({
         url: `http://${host}:${port}`,
         close: () => {
+          clearInterval(heartbeat);
+          routing.close();
           zcodeApprovals?.close();
           transcripts?.close();
           wss.close();
           server.close();
         },
-        clients: () => webClients,
+        clients: () => webClients.size,
+        routing,
       });
     });
   });

@@ -135,7 +135,8 @@ button:not(:disabled) {
 
 .panel { border: 1px solid #2a2a30; }
 .panel.border-dashed { border-style: dashed; }
-.session-card { min-height: 190px; }
+.deck-grid[data-mode="demo"] .session-card { min-height: 190px; }
+.deck-grid[data-mode="live"] .session-grid { align-items: start; }
 
 .deck-button {
   display: inline-flex;
@@ -347,7 +348,7 @@ button:not(:disabled) {
 
 @media (min-width: 680px) {
   .session-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .session-card { min-height: 274px; }
+  .deck-grid[data-mode="demo"] .session-card { min-height: 274px; }
 }
 
 @media (min-width: 1080px) {
@@ -355,7 +356,7 @@ button:not(:disabled) {
 }
 
 @media (min-width: 1440px) {
-  .session-card { min-height: 362px; }
+  .deck-grid[data-mode="demo"] .session-card { min-height: 362px; }
 }
 
 @media (max-width: 799px) {

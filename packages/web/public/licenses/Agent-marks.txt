@@ -1,0 +1,16 @@
+The third-party artwork below identifies supported integrations. The marks
+belong to their respective owners and are separate from the AgentMast code.
+
+agents/claude-code.png — Claude mark from Anthropic's Claude Desktop resources
+(ion-dist/images/claude_app_icon.png), resized proportionally.
+
+agents/codex.png — Codex mark from OpenAI's Codex desktop resources
+(icon-codex-dark-color.png), resized proportionally.
+https://openai.com/brand/
+
+agents/zcode.png — ZCode's official site icon.
+https://zcode.z.ai/favicon-192x192.png
+
+agents/antigravity.svg — Full-color icon from Google Antigravity Press Assets.
+https://antigravity.google/press
+https://antigravity.google/assets/image/brand/antigravity-icon__full-color.svg
