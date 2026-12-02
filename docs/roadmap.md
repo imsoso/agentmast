@@ -35,14 +35,10 @@
 
 ## GitHub 公开与推广待办
 
-建议先完成 README、公开前检查和 Demo 素材，再确认仓库公开，最后更新对外链接并分发内容。
-
-2026-12-02 已完成本地中英文 README、MIT 许可、npm 说明和关键词。npm 打包预检包含 CLI、看板、README 和许可文件。当前仍待确认 GitHub 历史提交邮箱的公开范围，并补 Demo 截图和社交预览图。
-
-- [ ] **准备公开 GitHub 仓库 `imsoso/agentdeck`**。检查当前文件和 Git 历史是否含密钥、真实会话日志、私有配置或内部链接，确认公开素材的授权。核实 npm 声明的 MIT 许可并补根目录 `LICENSE`。经用户确认后切换可见性，用未登录访问验证仓库、README 和相关素材。
+- [x] **公开 GitHub 仓库 `imsoso/agentdeck`**（2026-12-02）。完成 Git 历史和已有 PR 检查，补 MIT 许可。合入准备分支后切换可见性，用未登录请求验证仓库、中英文 README 和许可文件可访问。
 - [ ] **编写仓库根 README**。提供中英文入口、产品用途、Demo GIF 或截图、一键体验 `npx agentmast demo`、Node.js 20+ 要求、Live 模式的启动和 Hook 安装方式、Telegram 配对说明。用功能表列明各客户端支持的会话监控、远程审批和用量统计，并注明回原生界面处理的场景与 Demo 数据口径。链接架构、FAQ 和本地数据边界说明。
 - [ ] **优化 GitHub 搜索关键词和仓库展示**。在仓库描述、Topics 和 README 首屏自然使用与实际功能相符的词，从 `coding-agents`、`claude-code`、`codex`、`remote-approval`、`telegram-bot`、`token-usage` 和 `dashboard` 中选择。补社交预览图，检查未登录时看到的仓库首页。
-- [ ] **优化 npm 搜索关键词和包页面**。更新 `packages/cli/package.json` 的 `description` 和 `keywords`，评估 `coding-agents`、`agent-dashboard`、`remote-approval`、`telegram-bot`、`token-usage`、`zcode` 和 `antigravity`。准备 npm 包 README，用 `npm pack --dry-run --workspace packages/cli` 检查包内内容。GitHub 可公开访问后再填写指向它的 `repository`、`homepage` 和 `bugs`，随下一次发布验证包页面。
+- [ ] **优化 npm 搜索关键词和包页面**。源码已更新包描述、关键词、README 和公开的 `repository`、`homepage`、`bugs` 链接。打包预检已验证 CLI、看板、README 和许可文件，待下一次发布后验收 npm 包页面。
 - [ ] **准备产品文章和演示素材**。围绕「并行跑多个编码 Agent 时，如何发现和处理被卡住的权限请求」写一篇实操稿，准备中文版和英文短稿，配 30 秒视频或 GIF。素材参考 [Demo 分镜](./demo-storyboard.md)，标明模拟数据，清理画面里的账号、私有路径和会话内容。
 - [ ] **准备引流与反馈入口**。为即刻、X 和 Show HN 准备各自的标题、短文案和演示素材。统一体验入口为 `npx agentmast demo`，仓库公开后再加 GitHub 链接与 Issues 反馈入口。记录首周 GitHub 访问、npm 下载以及用户反馈，分发时间和渠道由用户确认。
 
