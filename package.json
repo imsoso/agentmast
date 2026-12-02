@@ -8,9 +8,9 @@
     "packages/web"
   ],
   "scripts": {
-    "dev:daemon": "npm run dev -w agentdeck",
+    "dev:daemon": "npm run dev -w packages/cli",
     "dev:web": "npm run dev -w @agentdeck/web",
-    "build": "npm run build -w @agentdeck/web && npm run build -w agentdeck",
+    "build": "npm run build -w @agentdeck/web && npm run build -w packages/cli",
     "demo": "npm run build && node packages/cli/dist/bin.js demo",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present"
