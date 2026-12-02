@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import type { ApprovalRequest, Session } from '@agentdeck/shared';
+import { TOKEN_FIELDS, type ApprovalRequest, type Session } from '@agentdeck/shared';
 import { fmtElapsed, fmtTokens, KIND_LABEL, STATUS } from '../format';
 import { ApprovalList, type OnDecide } from './ApprovalList';
 import { Icon } from './Icon';
@@ -12,13 +12,16 @@ interface Props {
   onDecide: OnDecide;
 }
 
+const TOKEN_LABELS = { input: 'Input', output: 'Output', cacheRead: 'Cache read', cacheCreation: 'Cache write' };
+
 export function SessionCard({ session, approvals, connected, now, onDecide }: Props) {
   const st = STATUS[session.status];
   const reduceMotion = useReducedMotion();
   const waiting = session.status === 'waiting_approval';
   const terminal = session.status === 'waiting_terminal';
   const stale = (session.status === 'running' || session.status.startsWith('waiting_')) && now - session.lastEventAt > 10 * 60_000;
-  const total = session.tokens.input + session.tokens.output + session.tokens.cacheRead + session.tokens.cacheCreation;
+  const hasUsage = TOKEN_FIELDS.some(field => session.tokens[field] !== undefined);
+  const total = TOKEN_FIELDS.reduce((sum, field) => sum + (session.tokens[field] ?? 0), 0);
   const elapsed = (session.status === 'done' ? session.lastEventAt : now) - session.startedAt;
 
   return (
@@ -79,12 +82,12 @@ export function SessionCard({ session, approvals, connected, now, onDecide }: Pr
       {terminal && (
         <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-orange-500/25 bg-orange-400/5 px-3.5 py-3 text-sm text-orange-200">
           <Icon name="terminal" className="mt-0.5 size-4 shrink-0 text-orange-300" />
-          <p>Respond to the permission prompt {session.kind === 'codex' ? 'in Codex' : 'in your terminal'}.</p>
+          <p>Respond to the permission prompt {session.kind === 'codex' || session.kind === 'zcode' ? `in ${KIND_LABEL[session.kind]}` : 'in your terminal'}.</p>
         </div>
       )}
 
       <div className="mt-auto pt-4">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-zinc-800/80 pt-3 text-xs text-zinc-400">
+        <div className="flex flex-wrap items-start gap-x-3 gap-y-2 border-t border-zinc-800/80 pt-3 text-xs text-zinc-400">
           <span className="tabular inline-flex items-center gap-1.5 font-mono" title="Session duration"><Icon name="clock" className="size-3.5" /> {fmtElapsed(elapsed)}</span>
           {stale && (
             <span className="inline-flex items-center gap-1 rounded-md border border-orange-500/25 bg-orange-400/10 px-1.5 py-0.5 text-orange-200"
@@ -92,7 +95,21 @@ export function SessionCard({ session, approvals, connected, now, onDecide }: Pr
               <Icon name="warning" className="size-3.5" /> Stale <span className="sr-only">No events for more than 10 minutes</span>
             </span>
           )}
-          <span className="tabular ml-auto font-mono"><span className="text-zinc-200">{fmtTokens(total)}</span> tokens</span>
+          {hasUsage ? (
+            <details className="ml-auto font-mono">
+              <summary className="tabular ml-auto w-fit cursor-pointer rounded px-1 focus-visible:outline-2 focus-visible:outline-emerald-400">
+                <span className="text-zinc-200">{fmtTokens(total)}</span> tokens
+              </summary>
+              <dl className="tabular mt-2 grid min-w-40 grid-cols-[1fr_auto] gap-x-3 gap-y-1 rounded-lg border border-zinc-700 bg-zinc-900 p-3">
+                {TOKEN_FIELDS.map(field => (
+                  <div key={field} className="contents">
+                    <dt>{TOKEN_LABELS[field]}</dt>
+                    <dd className="text-right text-zinc-200">{session.tokens[field]?.toLocaleString('en-US') ?? '—'}</dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
+          ) : <span className="ml-auto font-mono">Token usage unavailable</span>}
         </div>
       </div>
     </motion.article>

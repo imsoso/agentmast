@@ -52,8 +52,8 @@ flowchart LR
 |---|---|---|
 | `agentdeck demo [--scenario video] [--loop] [--speed] [--delay] [--port] [--no-open]` | v0.1 | 播放内置剧本，不需要任何配置 |
 | `agentdeck up [--port] [--no-open]` | v0.1 | 启动实时模式的 daemon |
-| `agentdeck install-hooks [--project]` / `uninstall-hooks [--project]` | v0.1 | 合并写入 / 还原 Claude Code 的 hooks 配置，写入前先备份 |
-| `agentdeck hook <event>` | v0.1 | 由 Claude Code 调用，用户不直接使用 |
+| `agentdeck install-hooks` / `agentdeck uninstall-hooks` | v0.1 | 默认配置 Claude Code。加 `--codex`、`--zcode` 或 `--antigravity` 选择对应客户端，加 `--project` 限定项目。写入前先备份 |
+| `agentdeck hook` | v0.1 | 由各客户端的 Hook 进程调用 |
 | `agentdeck policy test <tool> <command-or-path>` | v0.1 | 离线验证一条命令会命中哪条规则 |
 | `agentdeck telegram setup` | v0.1 | 配置 bot token，并完成配对 |
 | `agentdeck bench <task> [--runs 3] [--variants baseline,trimmed,fewer]` | v0.1 | 跑 A/B 基准，产出 measured 数据集 |
@@ -92,7 +92,7 @@ agentdeck/
 > 以本节为契约来源。`packages/shared/src/types.ts` 开工时同步到本节的定义。
 
 ```ts
-type AgentKind = 'claude-code' | 'codex' | 'generic';
+type AgentKind = 'claude-code' | 'codex' | 'zcode' | 'antigravity' | 'generic';
 type SessionStatus =
   | 'idle' | 'running'
   | 'waiting_approval'     // AgentDeck 拦下的审批：可在 Web / Telegram 远程处理
@@ -107,7 +107,7 @@ interface Session {
   status: SessionStatus; startedAt: number; lastEventAt: number;
   lastAction?: string;
   pendingApprovalIds: string[];        // 同一会话可能同时挂起多个审批
-  tokens: TokenUsage;
+  tokens: Partial<TokenUsage>;
 }
 // 「失联」由前端计算，不是状态：status 为 running 或 waiting_*，且 now - lastEventAt > 10min 时显示 stale 标记
 
@@ -119,12 +119,14 @@ interface AgentEvent {
   notifyKind?: 'permission_prompt' | 'idle_prompt' | 'other';
   tool?: { name: string; input: unknown };
   usage?: Partial<TokenUsage>;
+  usageMode?: 'total'; // 省略时为增量，total 表示替换已知分项
 }
 
 interface ApprovalRequest {
   id: string; sessionId: string; createdAt: number; expiresAt: number;
-  risk: 'low' | 'medium' | 'high'; summary: string; ruleId?: string;
-  detail: { tool: string; command?: string; filePath?: string; diffPreview?: string };
+  risk: 'low' | 'medium' | 'high' | 'unrated'; summary: string; ruleId?: string;
+  origin?: 'codex' | 'zcode';
+  detail: { tool: string; command?: string; filePath?: string; diffPreview?: string; context?: string; description?: string };
 }
 
 interface Decision {
@@ -185,7 +187,7 @@ stateDiagram-v2
 |---|---|---|---|---|---|
 | GET | `/api/health` | 任意 | Host | — | `{ ok, mode, version }` |
 | GET | `/api/state` | Web | Host（有 Origin 时校验） | — | `snapshot` |
-| POST | `/api/events` | hook / pty | Host + Token | `AgentEvent`（`ts` 可省略） | `202` |
+| POST | `/api/events` | hook / pty | Host + Token | `AgentEvent`（`ts` 可省略），支持 Hook 附带 `transcriptPath` | `202` |
 | POST | `/api/approvals` | hook | Host + Token | `{ sessionId, summary, risk, ruleId, detail, tool }` | **长轮询**：拿到决定返回 `200 Decision`；超时或被取消返回 `204` |
 | POST | `/api/approvals/:id/decide` | Web | Host + Origin | `{ action, text? }` | `200` / `404`（已处理或已过期） |
 | GET | `/api/tokens/datasets` | Web | Host（有 Origin 时校验） | — | `TokenDataset[]` |
@@ -289,6 +291,17 @@ PreToolUse 的输出：
 
 > 备选：`PermissionRequest` hook 只在原生权限系统要弹确认时触发，可以复用用户已有的权限设置。v0.1 用 PreToolUse + 自有策略，行为可控；v0.2 增加 `--mode permission-request`。
 
+#### ZCode 与 Antigravity Hooks
+
+先启动 `agentdeck up`，再为需要的客户端安装 Hook，并开启新会话。
+
+- **ZCode** 用 `agentdeck install-hooks --zcode` 安装到 `~/.zcode/cli/config.json`。加 `--project` 使用项目的 `.zcode/config.json`，或复用已有的 `zcode.json`。在 ZCode 的 Settings → Hooks 启用 Hook 并信任项目配置。会话状态进入看板。ZCode 的原生 `PermissionRequest` 支持从网页或已配对的 Telegram 接受决定。超时或选择回原应用时恢复原生权限确认。[ZCode Hooks](https://zcode.z.ai/en/docs/hooks)
+- **Antigravity** 用 `agentdeck install-hooks --antigravity` 安装到 `~/.gemini/config/hooks.json`。加 `--project` 使用 `.agents/hooks.json`。看板追踪会话、模型调用和工具活动。工具权限由 Antigravity 处理。[Antigravity Hooks](https://antigravity.google/docs/hooks)
+
+ZCode 的项目级卸载会检查两个配置位置。只有 `PermissionRequest` 自带原生工具调用 ID 时，AgentDeck 才会受理该请求，并在重复 Hook 之间复用同一决定。缺少调用 ID 的请求交由 ZCode 原生确认。Telegram 只展示可安全预览的读取路径，其他请求提示到本地看板查看完整参数。Windows 上的 Antigravity Hook 从 `cmd.exe` 显式启动 PowerShell 并传递标准输入。
+
+`Stop` 表示当前轮结束。Antigravity 仍有后台任务时，看板继续显示运行中。
+
 ### 6.2 审批策略（`~/.agentdeck/config.json` 的 `policy` 字段）
 
 ```json
@@ -335,11 +348,12 @@ interface PromptMatcher {
 
 ### 6.5 Token 统计
 
-**解析 transcript**
-- 只读 `type: "assistant"` 且带 `message.usage` 的行。
-- **去重**：流式输出时，同一条 assistant message 会写成多行，每行带着相同的 usage。按 `message.id`（有 `requestId` 时用 `message.id + requestId`）去重，每个 ID 只计一次，取最后出现的那一行。
-- 四个分项分别累加：`input_tokens`、`output_tokens`、`cache_read_input_tokens`、`cache_creation_input_tokens`。
-- 增量读取：记住每个 transcript 文件读到的字节位置，只处理新追加的内容；文件被截断时从头重读。
+**实时用量**
+
+- **Claude Code** 从主会话 transcript 的 `assistant` 记录读取 `message.usage`，跳过子会话与合成占位消息。按 `message.id` 和可用的 `requestId` 去重，同一条消息取最后一次记录，分别累计输入、输出、缓存读取和缓存写入。
+- **Codex** 读取 rollout 最后一条可用的 `token_count.info.total_token_usage`。总输入里已包含缓存读写，总输出里已包含推理 Token。看板从输入里扣除已单列的缓存部分，防止重复累加。没有提供的分项显示为 `—`。
+- daemon 根据受认证 Hook 提供的路径增量读取 JSONL。会话结束后保留短暂的读取窗口以接收晚到的用量。连续 30 分钟没有 Hook 或新用量时回收采集任务，下一次带路径的 Hook 会恢复采集。文件被替换或检测到截断时从头读取。看板收到累计值并替换旧值。transcript 路径和内容留在本机采集进程，事件流和 AgentDeck 事件日志只包含用量字段。
+- 会话从无用量记录开始时显示「Token usage unavailable」。服务报告的 `0` 显示为实际用量零。无持久 transcript 的会话显示不可用。
 
 **两种统计口径（同时展示，主次分明）**
 

@@ -70,4 +70,14 @@ describe('session state machine', () => {
     const s = run(ev('session_start'), ev('usage', { usage: { input: 100, output: 20 } }), ev('usage', { usage: { input: 50, cacheRead: 7, cacheCreation: 3 } }));
     expect(s.tokens).toEqual({ input: 150, output: 20, cacheRead: 7, cacheCreation: 3 });
   });
+
+  it('replaces live totals without reviving the session or refreshing its activity timestamp', () => {
+    const done = run(ev('session_start'), ev('session_end'));
+    expect(done.tokens).toEqual({});
+    const update = ev('usage', { usageMode: 'total', usage: { input: 2, cacheRead: 0 } });
+    const updated = reduceSession(reduceSession(done, update), update);
+    expect(updated).toMatchObject({ status: 'done', lastEventAt: done.lastEventAt, tokens: { input: 2, cacheRead: 0 } });
+    expect(updated.tokens).toEqual({ input: 2, cacheRead: 0 });
+    expect(reduceSession(updated, ev('usage', { usageMode: 'total', usage: {} })).tokens).toEqual({});
+  });
 });

@@ -2,6 +2,7 @@ import { Bot } from 'grammy';
 import type { ApprovalRequest } from '@agentdeck/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Bus } from '../daemon/bus.js';
+import { nativeApproval } from '../adapters/native-approval.js';
 import { installTelegramApprovals } from './bot.js';
 import { installPairing } from './pairing.js';
 import { pollTelegram } from './poll.js';
@@ -163,6 +164,38 @@ describe('Telegram approvals', () => {
       await vi.advanceTimersByTimeAsync(300_000);
       await expect(request).resolves.toMatchObject({ by: 'timeout' });
       expect(calls.at(-1)?.payload.text).toContain('Timed out · Continue in Codex');
+    } finally {
+      bus.reset();
+      dispose();
+    }
+  });
+
+  it('keeps ZCode file contents and arbitrary tool arguments in the web approval', async () => {
+    const { bot, calls, tap } = fixture();
+    const bus = new Bus({ mode: 'live' });
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus);
+    const event = { kind: 'zcode', sessionId: 'session', type: 'notify', ts: 1 } as const;
+    try {
+      const write = nativeApproval(event, { tool_name: 'Write', tool_input: { file_path: 'sample.txt', content: 'fixture private body' } })!;
+      const read = nativeApproval(event, { tool_name: 'Read', tool_input: { file_path: 'sample.txt', private_key: 'fixture private parameter' } })!;
+      const writing = bus.requestApproval({ id: 'write', ...write });
+      const reading = bus.requestApproval({ id: 'read', ...read });
+      await settled();
+
+      const writeNotice = calls[0];
+      const readNotice = calls.at(-1)!;
+      expect(writeNotice.payload.text).toContain('review the complete permission request');
+      expect(readNotice.payload.text).toContain('sample.txt');
+      expect(writeNotice.payload.reply_markup).toEqual({ inline_keyboard: [] });
+      expect(readNotice.payload.reply_markup).toMatchObject({ inline_keyboard: [[{ callback_data: 'a:read:approve' }, {}, {}]] });
+      expect(JSON.stringify(calls)).not.toContain('fixture private');
+      expect(bus.getApproval('write')?.detail.context).toContain('fixture private body');
+      await tap(writeNotice.messageId!, 'a:write:approve');
+      expect(bus.getApproval('write')).toBeDefined();
+      await tap(readNotice.messageId!, 'a:read:approve');
+      await expect(reading).resolves.toMatchObject({ by: 'telegram', action: 'approve' });
+      bus.decide({ approvalId: 'write', action: 'reject', by: 'web' });
+      await expect(writing).resolves.toMatchObject({ action: 'reject', by: 'web' });
     } finally {
       bus.reset();
       dispose();

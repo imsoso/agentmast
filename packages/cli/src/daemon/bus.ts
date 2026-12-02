@@ -104,7 +104,7 @@ export class Bus {
     const now = Date.now();
     const timeoutMs = (req.timeoutSec ?? DEFAULT_APPROVAL_TIMEOUT_SEC) * 1000;
     const session = this.sessions.get(req.sessionId);
-    if (req.origin === 'codex') {
+    if (req.origin) {
       const interrupted = req.turnId && this.interruptedTurns.get(req.sessionId) === req.turnId;
       if (session?.status === 'done' || interrupted) {
         return Promise.resolve({ approvalId: req.id, action: 'reject', by: interrupted ? 'cancelled' : 'session_end' });
@@ -144,7 +144,7 @@ export class Bus {
   /** Returns false if the approval does not exist (already handled / expired). */
   decide(d: Decision): boolean {
     const p = this.approvals.get(d.approvalId);
-    if (!p || (d.action === 'defer' && (d.by !== 'web' || p.req.origin !== 'codex'))) return false;
+    if (!p || (d.action === 'defer' && (d.by !== 'web' || !p.req.origin))) return false;
     const resolvedAt = Date.now();
     if ((d.by === 'web' || d.by === 'telegram' || d.by === 'replay') && resolvedAt >= p.req.expiresAt) {
       this.decide({ approvalId: d.approvalId, action: 'reject', by: 'timeout' });
@@ -159,8 +159,8 @@ export class Bus {
       ts: resolvedAt,
       type: 'approval_resolved',
       approvalId: d.approvalId,
-      approvalFallback: p.req.origin === 'codex' && (d.by === 'timeout' || d.action === 'defer'),
-      text: describeDecision(d),
+      approvalFallback: !!p.req.origin && (d.by === 'timeout' || d.action === 'defer'),
+      text: describeDecision(d, p.req.origin),
     });
     this.broadcast({ type: 'approval_resolved', decision: { ...d, resolvedAt } });
     p.resolve(d);
@@ -180,7 +180,7 @@ export class Bus {
   }
 }
 
-export function describeDecision(d: Decision): string {
+export function describeDecision(d: Decision, origin?: ApprovalRequest['origin']): string {
   if (d.by === 'cancelled') return 'Approval cancelled';
   const via = d.by === 'telegram' ? ' via Telegram' : d.by === 'web' ? ' via Web' : '';
   switch (d.action) {
@@ -191,6 +191,6 @@ export function describeDecision(d: Decision): string {
     case 'reply':
       return `💬 ${d.text ?? ''}`.trim();
     case 'defer':
-      return 'Continue in Codex';
+      return origin === 'zcode' ? 'Continue in ZCode' : 'Continue in Codex';
   }
 }

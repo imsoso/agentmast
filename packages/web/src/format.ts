@@ -25,4 +25,4 @@ export const RISK_STYLE = {
   high: 'bg-red-500/20 text-red-300 ring-1 ring-red-500/50',
 } as const;
 
-export const KIND_LABEL = { 'claude-code': 'Claude Code', codex: 'Codex', generic: 'CLI' } as const;
+export const KIND_LABEL = { 'claude-code': 'Claude Code', codex: 'Codex', zcode: 'ZCode', antigravity: 'Antigravity', generic: 'CLI' } as const;

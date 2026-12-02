@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { reduceSession, type AgentEvent, type Session } from '@agentdeck/shared';
-import { CODEX_HOOKS, codexApproval, codexPermissionOutput, normalizeCodexHook } from './codex-hooks.js';
+import { CODEX_HOOKS, normalizeCodexHook } from './codex-hooks.js';
+import { nativeApproval, nativePermissionOutput } from './native-approval.js';
 
 function event(name: keyof typeof CODEX_HOOKS, options = {}, ts = 42) {
   return normalizeCodexHook(CODEX_HOOKS[name].argument, {
@@ -58,13 +59,13 @@ describe('Codex web approvals', () => {
     const command = 'printf ' + 'x'.repeat(700);
     const tool_input = { command, description: 'Read-only check', cwd: '/workspace/project' };
     const incoming = event('PermissionRequest', { tool_name: 'Bash', tool_input })!;
-    const approval = codexApproval(incoming, { tool_name: 'Bash', tool_input });
+    const approval = nativeApproval(incoming, { tool_name: 'Bash', tool_input });
     expect(approval).toMatchObject({
       origin: 'codex', risk: 'unrated',
       detail: { tool: 'Bash', command, description: 'Read-only check', context: JSON.stringify({ cwd: '/workspace/project' }, null, 2) },
     });
-    expect(codexApproval(incoming, { tool_name: 'Bash', tool_input: { command: 'a'.repeat(40_000) } })).toBeUndefined();
-    expect(codexApproval(incoming, { tool_name: 'Bash', tool_input: {} })).toBeUndefined();
+    expect(nativeApproval(incoming, { tool_name: 'Bash', tool_input: { command: 'a'.repeat(40_000) } })).toBeUndefined();
+    expect(nativeApproval(incoming, { tool_name: 'Bash', tool_input: {} })).toBeUndefined();
   });
 
   it.each([
@@ -73,15 +74,15 @@ describe('Codex web approvals', () => {
     ['reply', ' Please use a read-only tool ', { behavior: 'deny', message: 'Please use a read-only tool' }],
   ])('translates %s to the native hook decision', (action, text, decision) => {
     for (const by of ['web', 'telegram']) {
-      expect(codexPermissionOutput({ approvalId: 'approval', by, action, text }))
+      expect(nativePermissionOutput({ approvalId: 'approval', by, action, text }))
         .toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } });
     }
   });
 
   it('declines to decide on fallback, cancellation, malformed or non-Web results', () => {
     for (const [by, action] of [['web', 'defer'], ['timeout', 'approve'], ['session_end', 'reject'], ['cancelled', 'reject'], ['web', 'reply']]) {
-      expect(codexPermissionOutput({ approvalId: 'approval', by, action })).toBeUndefined();
+      expect(nativePermissionOutput({ approvalId: 'approval', by, action })).toBeUndefined();
     }
-    expect(codexPermissionOutput({ by: 'web', action: 'approve' })).toBeUndefined();
+    expect(nativePermissionOutput({ by: 'web', action: 'approve' })).toBeUndefined();
   });
 });

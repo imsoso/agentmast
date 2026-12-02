@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { MAX_APPROVAL_REPLY_LENGTH, type ApprovalRequest, type DecisionAction } from '@agentdeck/shared';
-import { RISK_STYLE } from '../format';
+import { KIND_LABEL, RISK_STYLE } from '../format';
 import { Icon } from './Icon';
 
 export type OnDecide = (id: string, action: DecisionAction, text?: string) => void;
@@ -12,7 +12,7 @@ function ApprovalItem({ approval, connected, onDecide }: {
 }) {
   const [replying, setReplying] = useState(false);
   const [draft, setDraft] = useState('');
-  const native = approval.origin === 'codex';
+  const native = approval.origin ? KIND_LABEL[approval.origin] : undefined;
   const detail = approval.detail.command ?? approval.detail.filePath ?? approval.detail.tool;
 
   return (
@@ -37,7 +37,7 @@ function ApprovalItem({ approval, connected, onDecide }: {
         <button type="button" disabled={!connected} className="deck-button" aria-expanded={replying} onClick={() => setReplying(value => !value)}>
           <Icon name="reply" className="size-3.5" /> Reply
         </button>
-        {native && <button type="button" disabled={!connected} className="deck-button" onClick={() => onDecide(approval.id, 'defer')}>Use Codex</button>}
+        {native && <button type="button" disabled={!connected} className="deck-button" onClick={() => onDecide(approval.id, 'defer')}>Use {native}</button>}
       </div>
       {replying && (
         <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={event => {
@@ -46,7 +46,7 @@ function ApprovalItem({ approval, connected, onDecide }: {
           if (text && connected) onDecide(approval.id, 'reply', text);
         }}>
           <textarea autoFocus rows={2} maxLength={MAX_APPROVAL_REPLY_LENGTH} aria-label="Reply to agent"
-            placeholder={native ? 'Decline and tell Codex what to change' : 'Tell the agent what to change'} value={draft} onChange={event => setDraft(event.target.value)}
+            placeholder={native ? `Decline and tell ${native} what to change` : 'Tell the agent what to change'} value={draft} onChange={event => setDraft(event.target.value)}
             className="min-w-36 grow rounded-lg border border-zinc-700 bg-zinc-950 p-2 text-sm text-zinc-100 placeholder:text-zinc-400" />
           <button disabled={!connected || !draft.trim()} className="deck-button deck-button-approve">Send reply</button>
         </form>

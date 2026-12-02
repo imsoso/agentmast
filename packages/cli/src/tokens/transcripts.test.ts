@@ -1,0 +1,90 @@
+import { appendFile, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import type { AgentEvent } from '@agentdeck/shared';
+import { TRANSCRIPT_IDLE_MS, TranscriptUsage } from './transcripts.js';
+import { createUsageReader } from './usage.js';
+
+const assistant = (id: string, output: number, requestId = 'request-a') => JSON.stringify({
+  type: 'assistant', requestId, message: { id, usage: {
+    input_tokens: 12, output_tokens: output, cache_read_input_tokens: 3, cache_creation_input_tokens: 2,
+  } },
+});
+
+describe('transcript token usage', () => {
+  it('keeps the last Claude usage for each message and request pair', () => {
+    const reader = createUsageReader('claude-code');
+    reader.consume(JSON.stringify({ type: 'assistant', message: { id: 'placeholder', model: '<synthetic>', usage: { input_tokens: 0 } } }));
+    expect(reader.totals()).toEqual({});
+    for (const line of ['not JSON', assistant('a', 1), assistant('a', 6), assistant('a', 4, 'request-b')]) reader.consume(line);
+    reader.consume(JSON.stringify({ ...JSON.parse(assistant('b', 30)), isSidechain: true }));
+    expect(reader.totals()).toEqual({ input: 24, output: 10, cacheRead: 6, cacheCreation: 4 });
+  });
+
+  it('uses the latest Codex cumulative snapshot without double-counting cache or reasoning', () => {
+    const reader = createUsageReader('codex');
+    const event = (usage: object) => JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: usage } } });
+    reader.consume(event({ input_tokens: 15, output_tokens: 2, cached_input_tokens: 0 }));
+    expect(reader.totals()).toEqual({ input: 15, output: 2, cacheRead: 0 });
+    const latest = event({ input_tokens: 45, cached_input_tokens: 18, cache_write_input_tokens: 7, output_tokens: 12, reasoning_output_tokens: 5 });
+    reader.consume(latest);
+    reader.consume(latest);
+    reader.consume(JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: null } }));
+    expect(reader.totals()).toEqual({ input: 20, output: 12, cacheRead: 18, cacheCreation: 7 });
+  });
+
+  it('reads late appends and replaces totals after file rotation', async () => {
+    const temp = await mkdtemp(join(tmpdir(), 'agentdeck-usage-'));
+    const path = join(temp, 'transcript.jsonl');
+    const updates: AgentEvent[] = [];
+    const collector = new TranscriptUsage(event => updates.push(event));
+    const hook = (type: AgentEvent['type']) => collector.track({ sessionId: 'session', kind: 'claude-code', ts: 1, type }, path);
+    try {
+      const row = assistant('a', 1);
+      await writeFile(path, row.slice(0, -1));
+      hook('session_start');
+      await appendFile(path, row.slice(-1) + '\n');
+      await expect.poll(() => updates.at(-1)?.usage?.output, { timeout: 2000 }).toBe(1);
+      hook('session_end');
+      await appendFile(path, assistant('a', 7) + '\n');
+      await expect.poll(() => updates.at(-1)?.usage?.output, { timeout: 2000 }).toBe(7);
+      await rename(path, join(temp, 'previous.jsonl'));
+      await writeFile(path, assistant('b', 4) + '\n');
+      hook('session_start');
+      await expect.poll(() => updates.at(-1)?.usage, { timeout: 2000 }).toEqual({ input: 12, output: 4, cacheRead: 3, cacheCreation: 2 });
+      // The same inode can be truncated and grow past the last offset before a poll.
+      await writeFile(path, assistant('c', 11) + '\n' + assistant('d', 16) + '\n');
+      hook('stop');
+      await expect.poll(() => updates.at(-1)?.usage, { timeout: 2000 }).toEqual({ input: 24, output: 27, cacheRead: 6, cacheCreation: 4 });
+      expect(updates.every(update => update.usageMode === 'total')).toBe(true);
+    } finally {
+      collector.close();
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
+
+  it('stops polling idle sessions and rebuilds totals on the next hook', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const temp = await mkdtemp(join(tmpdir(), 'agentdeck-usage-idle-'));
+    const path = join(temp, 'transcript.jsonl');
+    const updates: AgentEvent[] = [];
+    const collector = new TranscriptUsage(event => updates.push(event));
+    const track = () => collector.track({ sessionId: 'session', kind: 'claude-code', type: 'prompt', ts: Date.now() }, path);
+    try {
+      await writeFile(path, assistant('a', 1) + '\n');
+      track();
+      await expect.poll(() => updates.at(-1)?.usage?.output).toBe(1);
+      vi.setSystemTime(Date.now() + TRANSCRIPT_IDLE_MS);
+      vi.advanceTimersByTime(1000);
+      expect(vi.getTimerCount()).toBe(0);
+      await appendFile(path, assistant('b', 4) + '\n');
+      track();
+      await expect.poll(() => updates.at(-1)?.usage?.output).toBe(5);
+    } finally {
+      collector.close();
+      vi.useRealTimers();
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
+});

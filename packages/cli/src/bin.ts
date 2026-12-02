@@ -107,14 +107,20 @@ async function cmdDemo(flags: Record<string, string | boolean>) {
 }
 
 async function cmdHooks(flags: Record<string, string | boolean>, install: boolean) {
-  const { updateClaudeHooks, updateCodexHooks } = await import('./install/hooks.js');
+  const { updateClaudeHooks, updateCodexHooks, updateZCodeHooks, updateAntigravityHooks } = await import('./install/hooks.js');
+  const installers = { codex: updateCodexHooks, zcode: updateZCodeHooks, antigravity: updateAntigravityHooks };
+  const selected = (Object.keys(installers) as (keyof typeof installers)[]).filter(provider => flags[provider]);
+  if (selected.length > 1) throw new Error('Choose one hook provider per command.');
+  const provider = selected[0];
   const hookPath = install
     ? [join(here, 'hook.js'), resolve(here, '../dist/hook.js')].find(path => existsSync(path))
     : undefined;
   if (install && !hookPath) throw new Error('AgentDeck hook executable is missing. Run npm run build first.');
-  const update = flags.codex ? updateCodexHooks : updateClaudeHooks;
+  const update = provider ? installers[provider] : updateClaudeHooks;
   console.log(update(Boolean(flags.project), hookPath));
-  if (install && flags.codex) console.log('Open /hooks in a new Codex session to review and trust the AgentDeck hooks.');
+  if (install && provider === 'codex') console.log('Open /hooks in a new Codex session to review and trust the AgentDeck hooks.');
+  if (install && provider === 'zcode') console.log('Check Settings → Hooks in ZCode and review workspace hooks before starting a new session.');
+  if (install && provider === 'antigravity') console.log('Start a new Antigravity conversation. Use /hooks in the CLI to check the installed hooks.');
 }
 
 function help() {
@@ -123,8 +129,8 @@ function help() {
 Usage:
   agentdeck demo [--scenario video] [--loop] [--speed 1] [--delay 1.5] [--port 7788] [--no-open]
   agentdeck up   [--port 7788] [--approval-timeout 300] [--no-open]
-  agentdeck install-hooks [--codex] [--project]   install agent hooks (Claude Code by default)
-  agentdeck uninstall-hooks [--codex] [--project] remove AgentDeck's hooks for that agent
+  agentdeck install-hooks [--codex|--zcode|--antigravity] [--project]
+  agentdeck uninstall-hooks [--codex|--zcode|--antigravity] [--project]
   agentdeck telegram setup                       pair a private Telegram chat
 
 Coming next: policy test, run -- <cmd>, bench

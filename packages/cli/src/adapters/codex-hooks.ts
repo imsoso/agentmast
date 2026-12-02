@@ -1,6 +1,5 @@
 import { basename } from 'node:path';
-import { MAX_APPROVAL_REPLY_LENGTH, type AgentEvent, type ApprovalRequest } from '@agentdeck/shared';
-import { MAX_CODEX_APPROVAL_INPUT_BYTES } from '../approval-limits.js';
+import type { AgentEvent } from '@agentdeck/shared';
 
 export const CODEX_HOOKS = {
   SessionStart: { argument: 'session-start', type: 'session_start' },
@@ -60,40 +59,4 @@ export function normalizeCodexHook(argument: string, payload: unknown, ts = Date
       break;
   }
   return event;
-}
-
-export function codexApproval(event: AgentEvent, payload: unknown) {
-  const { tool_name: tool, tool_input: input } = payload as Record<string, unknown>;
-  if (typeof tool !== 'string' || (tool !== 'Bash' && tool !== 'apply_patch' && !tool.startsWith('mcp__'))) return;
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return;
-  if (Buffer.byteLength(JSON.stringify(input)) > MAX_CODEX_APPROVAL_INPUT_BYTES) return;
-
-  const { command, description, ...context } = input as Record<string, unknown>;
-  const detail: ApprovalRequest['detail'] = { tool };
-  if (typeof description === 'string') detail.description = description;
-  else if (description !== undefined) context.description = description;
-  if (tool === 'Bash' || tool === 'apply_patch') {
-    if (typeof command !== 'string' || !command.trim()) return;
-    if (tool === 'Bash') detail.command = command;
-    else detail.diffPreview = command;
-  } else if (command !== undefined) {
-    context.command = command;
-  }
-  if (Object.keys(context).length) detail.context = JSON.stringify(context, null, 2);
-  return {
-    sessionId: event.sessionId, turnId: event.turnId, cwd: event.cwd, title: event.title,
-    origin: 'codex' as const, risk: 'unrated' as const, summary: 'Codex permission request', detail, tool: event.tool,
-  };
-}
-
-export function codexPermissionOutput(value: unknown) {
-  if (!value || typeof value !== 'object') return;
-  const { approvalId, action, by, text } = value as Record<string, unknown>;
-  if (typeof approvalId !== 'string' || !approvalId || (by !== 'web' && by !== 'telegram')) return;
-  const reply = typeof text === 'string' && text.length <= MAX_APPROVAL_REPLY_LENGTH ? text.trim() : '';
-  const decision = action === 'approve' ? { behavior: 'allow' }
-    : action === 'reject' ? { behavior: 'deny', message: 'Rejected in AgentDeck.' }
-    : action === 'reply' && reply ? { behavior: 'deny', message: reply }
-    : undefined;
-  if (decision) return { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } };
 }

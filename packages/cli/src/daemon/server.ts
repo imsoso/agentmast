@@ -5,7 +5,9 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { MAX_APPROVAL_REPLY_LENGTH, type AgentEvent, type ApprovalRequest, type ClientMessage, type Decision } from '@agentdeck/shared';
 import { DEFAULT_APPROVAL_TIMEOUT_SEC, MAX_APPROVAL_TIMEOUT_SEC } from '../approval-limits.js';
+import { TranscriptUsage } from '../tokens/transcripts.js';
 import type { Bus } from './bus.js';
+import { ZCodeApprovals, type HookApproval } from './zcode-approvals.js';
 
 export interface ServerOptions {
   bus: Bus;
@@ -83,6 +85,8 @@ function readDecision(approvalId: unknown, value: unknown): Pick<Decision, 'appr
 
 export function startServer(opts: ServerOptions) {
   const { bus } = opts;
+  const transcripts = bus.mode === 'live' ? new TranscriptUsage(event => bus.ingest(event)) : undefined;
+  const zcodeApprovals = bus.mode === 'live' ? new ZCodeApprovals() : undefined;
   const approvalTimeoutSec = opts.approvalTimeoutSec ?? DEFAULT_APPROVAL_TIMEOUT_SEC;
   if (!Number.isFinite(approvalTimeoutSec) || approvalTimeoutSec <= 0 || approvalTimeoutSec > MAX_APPROVAL_TIMEOUT_SEC) {
     throw new Error(`Approval timeout must be greater than 0 and at most ${MAX_APPROVAL_TIMEOUT_SEC} seconds`);
@@ -120,9 +124,11 @@ export function startServer(opts: ServerOptions) {
     if (req.method === 'GET' && path === '/api/tokens/datasets') return send(res, 200, bus.listDatasets());
 
     if (req.method === 'POST' && path === '/api/events') {
-      const ev = await readJson<AgentEvent>(req);
+      const { transcriptPath, ...ev } = await readJson<AgentEvent & { transcriptPath?: unknown }>(req);
       if (!ev.sessionId || !ev.type) return send(res, 400, { error: 'sessionId and type are required' });
-      bus.ingest({ ...ev, kind: ev.kind ?? 'generic', ts: ev.ts ?? Date.now() });
+      const event = { ...ev, kind: ev.kind ?? 'generic', ts: ev.ts ?? Date.now() };
+      bus.ingest(event);
+      transcripts?.track(event, transcriptPath);
       return send(res, 202, { ok: true });
     }
 
@@ -134,28 +140,41 @@ export function startServer(opts: ServerOptions) {
         turnId?: string;
         tool?: AgentEvent['tool'];
         timeoutSec?: number;
+        zcodeTool?: unknown;
       }>(req);
       if (!body || typeof body.sessionId !== 'string' || !body.sessionId || typeof body.summary !== 'string' || !body.summary
         || typeof body.detail?.tool !== 'string' || !body.detail.tool) return send(res, 400, { error: 'invalid approval request' });
-      const origin = body.origin === 'codex' ? 'codex' : undefined;
+      const { sessionId, summary, detail, tool } = body;
+      const title = typeof body.title === 'string' ? body.title : undefined;
+      const cwd = typeof body.cwd === 'string' ? body.cwd : undefined;
+      const origin = body.origin === 'codex' || body.origin === 'zcode' ? body.origin : undefined;
       if (origin && bus.mode !== 'live') return send(res, 204);
       if (res.destroyed) return;
-      const id = randomUUID();
-      res.once('close', () => {
-        if (!res.writableEnded) bus.decide({ approvalId: id, action: 'reject', by: 'cancelled' });
-      });
+      const key = origin === 'zcode' ? zcodeApprovals?.key(sessionId, body.zcodeTool) : undefined;
+      if (origin === 'zcode' && !key) {
+        bus.ingest({ sessionId, kind: 'zcode', ts: Date.now(), type: 'notify', notifyKind: 'permission_prompt', title, cwd, tool });
+        return send(res, 204);
+      }
       const timeoutSec = typeof body.timeoutSec === 'number' && Number.isFinite(body.timeoutSec) && body.timeoutSec > 0
         ? Math.min(approvalTimeoutSec, body.timeoutSec) : approvalTimeoutSec;
-      const decision = await bus.requestApproval(
-        {
-          id, sessionId: body.sessionId, summary: body.summary, detail: body.detail, origin, timeoutSec,
+      const create = (): HookApproval => {
+        const id = randomUUID();
+        const decision = bus.requestApproval({
+          id, sessionId, summary, detail, origin, timeoutSec, title, cwd,
           risk: origin ? 'unrated' : body.risk === 'low' || body.risk === 'high' ? body.risk : 'medium',
-          title: typeof body.title === 'string' ? body.title : undefined,
-          cwd: typeof body.cwd === 'string' ? body.cwd : undefined,
           turnId: typeof body.turnId === 'string' ? body.turnId : undefined,
-        },
-        body.tool,
-      );
+        }, tool);
+        return { id, decision, waiters: 0 };
+      };
+      const approval = key && zcodeApprovals ? zcodeApprovals.getOrCreate(key, create) : create();
+      approval.waiters++;
+      res.once('close', () => {
+        approval.waiters--;
+        if (!res.writableEnded && approval.waiters === 0) {
+          bus.decide({ approvalId: approval.id, action: 'reject', by: 'cancelled' });
+        }
+      });
+      const decision = await approval.decision;
       if (decision.action === 'defer' || decision.by === 'timeout' || decision.by === 'session_end' || decision.by === 'cancelled') {
         return send(res, 204);
       }
@@ -239,6 +258,8 @@ export function startServer(opts: ServerOptions) {
       resolve({
         url: `http://${host}:${port}`,
         close: () => {
+          zcodeApprovals?.close();
+          transcripts?.close();
           wss.close();
           server.close();
         },

@@ -2,7 +2,10 @@ import { request } from 'node:http';
 import { HOOK_APPROVAL_WAIT_MS } from '../approval-limits.js';
 import { readDaemonPort, readToken } from '../local-state.js';
 import { normalizeClaudeHook } from './claude-hooks.js';
-import { codexApproval, codexPermissionOutput, normalizeCodexHook } from './codex-hooks.js';
+import { normalizeCodexHook } from './codex-hooks.js';
+import { normalizeZCodeHook, zcodeToolIdentity } from './zcode-hooks.js';
+import { antigravityHookOutput, normalizeAntigravityHook } from './antigravity-hooks.js';
+import { nativeApproval, nativePermissionOutput } from './native-approval.js';
 
 function post(path: '/api/events' | '/api/approvals', payload: object) {
   const body = JSON.stringify(payload);
@@ -40,11 +43,17 @@ function post(path: '/api/events' | '/api/approvals', payload: object) {
   });
 }
 
-export async function runHook([source, codexArgument, mode]: readonly string[]): Promise<void> {
-  const codex = source === 'codex';
-  const argument = codex ? codexArgument : source;
+const adapters = {
+  codex: normalizeCodexHook,
+  zcode: normalizeZCodeHook,
+  antigravity: normalizeAntigravityHook,
+};
+
+export async function runHook([source, providerArgument, mode]: readonly string[]): Promise<void> {
+  const adapter = Object.hasOwn(adapters, source) ? adapters[source as keyof typeof adapters] : undefined;
+  const argument = adapter ? providerArgument : source;
   if (!argument) return;
-  const normalize = codex ? normalizeCodexHook : normalizeClaudeHook;
+  const normalize = adapter ?? normalizeClaudeHook;
 
   try {
     const chunks: Buffer[] = [];
@@ -57,14 +66,14 @@ export async function runHook([source, codexArgument, mode]: readonly string[]):
     const payload: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     const event = normalize(argument, payload);
     if (!event) return;
-
-    if (codex && argument === 'permission-request' && mode === 'web-approval') {
-      const approval = codexApproval(event, payload);
-      if (approval) {
-        const response = await post('/api/approvals', approval);
+    if (argument === 'permission-request' && mode === 'web-approval') {
+      const approval = nativeApproval(event, payload);
+      const zcodeTool = event.kind === 'zcode' ? zcodeToolIdentity(payload) : undefined;
+      if (approval && (event.kind !== 'zcode' || zcodeTool)) {
+        const response = await post('/api/approvals', zcodeTool ? { ...approval, zcodeTool } : approval);
         if (response?.status === 204) return;
         if (response?.status === 200) {
-          const output = codexPermissionOutput(JSON.parse(response.body));
+          const output = nativePermissionOutput(JSON.parse(response.body));
           if (output) {
             process.stdout.write(JSON.stringify(output) + '\n');
             return;
@@ -72,8 +81,12 @@ export async function runHook([source, codexArgument, mode]: readonly string[]):
         }
       }
     }
-    await post('/api/events', event);
+    const transcriptPath = (event.kind === 'claude-code' || event.kind === 'codex')
+      ? (payload as Record<string, unknown>).transcript_path : undefined;
+    await post('/api/events', typeof transcriptPath === 'string' ? { ...event, transcriptPath } : event);
   } catch {
     // An empty response leaves permission decisions with the agent's native flow.
+  } finally {
+    if (source === 'antigravity') process.stdout.write(JSON.stringify(antigravityHookOutput(argument)) + '\n');
   }
 }

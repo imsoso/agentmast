@@ -9,10 +9,16 @@ export interface TelegramApproval {
   decision?: Decision;
 }
 
-export function approvalText(approval: ApprovalRequest): string {
+export function approvalText(approval: ApprovalRequest): string | undefined {
   const { detail } = approval;
+  if (approval.origin === 'zcode') {
+    // Only a read with a bounded, explicit path can be reviewed from Telegram.
+    if (detail.tool !== 'Read' || typeof detail.filePath !== 'string' || !detail.filePath.trim()
+      || detail.filePath.length > 512 || /[\p{Cc}\p{Cf}]/u.test(detail.filePath)) return;
+    return `NATIVE · ZCode permission request\nRead\n${detail.filePath}`;
+  }
   return [
-    `${approval.origin === 'codex' ? 'NATIVE' : approval.risk.toUpperCase()} · ${approval.summary}`,
+    `${approval.origin ? 'NATIVE' : approval.risk.toUpperCase()} · ${approval.summary}`,
     detail.tool, detail.description, detail.command, detail.filePath, detail.diffPreview, detail.context,
   ].filter(Boolean).join('\n');
 }
@@ -20,10 +26,11 @@ export function approvalText(approval: ApprovalRequest): string {
 function resultText(item: TelegramApproval): string {
   const d = item.decision;
   if (!d) return 'Awaiting decision';
-  if (d.by === 'timeout') return item.request.origin === 'codex' ? 'Timed out · Continue in Codex' : 'Timed out · Continue in the terminal';
+  const destination = item.request.origin === 'zcode' ? 'ZCode' : item.request.origin === 'codex' ? 'Codex' : 'the terminal';
+  if (d.by === 'timeout') return `Timed out · Continue in ${destination}`;
   if (d.by === 'session_end') return 'Session ended';
   if (d.by === 'cancelled') return 'Approval cancelled';
-  if (d.action === 'defer') return 'Continue in Codex';
+  if (d.action === 'defer') return `Continue in ${destination}`;
   const via = d.by === 'telegram' ? ' · via Telegram' : d.by === 'web' ? ' · via Web' : '';
   return { approve: 'Approved', reject: 'Rejected', reply: 'Reply sent' }[d.action] + via;
 }
