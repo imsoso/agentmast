@@ -35,7 +35,7 @@
 
 ## GitHub 公开与推广待办
 
-- [x] **公开 GitHub 仓库 `imsoso/agentdeck`**（2026-12-02）。完成 Git 历史和已有 PR 检查，补 MIT 许可。合入准备分支后切换可见性，用未登录请求验证仓库、中英文 README 和许可文件可访问。
+- [x] **公开 GitHub 仓库 `imsoso/agentmast`**（2026-12-02）。完成 Git 历史和已有 PR 检查，补 MIT 许可。合入准备分支后切换可见性，用未登录请求验证仓库、中英文 README 和许可文件可访问。
 - [ ] **编写仓库根 README**。提供中英文入口、产品用途、Demo GIF 或截图、一键体验 `npx agentmast demo`、Node.js 20+ 要求、Live 模式的启动和 Hook 安装方式、Telegram 配对说明。用功能表列明各客户端支持的会话监控、远程审批和用量统计，并注明回原生界面处理的场景与 Demo 数据口径。链接架构、FAQ 和本地数据边界说明。
 - [ ] **优化 GitHub 搜索关键词和仓库展示**。在仓库描述、Topics 和 README 首屏自然使用与实际功能相符的词，从 `coding-agents`、`claude-code`、`codex`、`remote-approval`、`telegram-bot`、`token-usage` 和 `dashboard` 中选择。补社交预览图，检查未登录时看到的仓库首页。
 - [ ] **优化 npm 搜索关键词和包页面**。源码已更新包描述、关键词、README 和公开的 `repository`、`homepage`、`bugs` 链接。打包预检已验证 CLI、看板、README 和许可文件，待下一次发布后验收 npm 包页面。

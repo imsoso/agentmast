@@ -1,5 +1,5 @@
 {
-  "name": "agentdeck-monorepo",
+  "name": "agentmast-monorepo",
   "private": true,
   "type": "module",
   "workspaces": [

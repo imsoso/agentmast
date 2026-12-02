@@ -4,12 +4,12 @@
   "description": "Local AI coding agent dashboard for Claude Code, Codex, ZCode, and Antigravity with Telegram approvals and session token usage.",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/imsoso/agentdeck.git",
+    "url": "git+https://github.com/imsoso/agentmast.git",
     "directory": "packages/cli"
   },
-  "homepage": "https://github.com/imsoso/agentdeck#readme",
+  "homepage": "https://github.com/imsoso/agentmast#readme",
   "bugs": {
-    "url": "https://github.com/imsoso/agentdeck/issues"
+    "url": "https://github.com/imsoso/agentmast/issues"
   },
   "type": "module",
   "bin": {

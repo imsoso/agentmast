@@ -82,7 +82,7 @@
 > I run 4 coding agents in parallel. When one gets stuck on a risky command, my phone buzzes — one tap and it continues.
 > Plus a side-by-side token race: same task, XX% fewer tokens with trimmed context.
 > Open source, runs locally: `npx agentmast demo`
-> 🔗 github.com/<you>/agentdeck
+> 🔗 github.com/imsoso/agentmast
 
 **即刻（中文）**
 > 做了个小工具 AgentMast：同时开 4 个 Claude Code / Codex，谁卡住了一眼看到；遇到 `git push --force` 这种危险操作，Telegram 推给我，手机一点就放行，也能直接回一句「别这么改」。

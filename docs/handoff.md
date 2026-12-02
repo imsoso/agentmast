@@ -1,6 +1,6 @@
 # AgentMast 编码交接
 
-从 [文档索引](./README.md) 找设计与架构，从 [路线图](./roadmap.md) 找技术验收和公开发布待办。GitHub 仓库为 `imsoso/agentdeck`，产品名是 AgentMast，npm 包名和 CLI 命令均为 `agentmast`。
+从 [文档索引](./README.md) 找设计与架构，从 [路线图](./roadmap.md) 找技术验收和公开发布待办。GitHub 仓库为 `imsoso/agentmast`，产品名是 AgentMast，npm 包名和 CLI 命令均为 `agentmast`。
 
 ## 接手时的状态
 
@@ -13,7 +13,7 @@
 ## 复制到新编码对话的 Prompt
 
 ```text
-接手 AgentMast 的后续编码。当前工作区应为 AgentMast 仓库根目录，GitHub 仓库为 imsoso/agentdeck，npm 包和 CLI 都叫 agentmast。
+接手 AgentMast 的后续编码。当前工作区应为 AgentMast 仓库根目录，GitHub 仓库为 imsoso/agentmast，npm 包和 CLI 都叫 agentmast。
 
 先读项目 AGENTS.md（若存在）、docs/README.md、docs/handoff.md、docs/roadmap.md 和 docs/architecture.md，检查 Git 状态与 origin/main，保留已有改动。辨认已实现、已验收和待确认的部分。
 
