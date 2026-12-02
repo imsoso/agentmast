@@ -14,7 +14,7 @@
 | Codex / 通用 CLI 接入 | `node-pty` + `@xterm/headless`（作为可选依赖） |
 | Telegram | grammY，长轮询 |
 | Web | React 18 + Vite + Tailwind v4 + Motion |
-| 打包 | npm 包名为 `agentdeck-local`，CLI 命令为 `agentdeck`。tsup 打包 CLI，Web 构建产物放进 `dist/web` |
+| 打包 | npm 包名为 `agentmast`，CLI 命令为 `agentdeck`。tsup 打包 CLI，Web 构建产物放进 `dist/web` |
 | 测试 | Vitest：状态机、策略、hook 契约快照（用真实样本）、超时链路集成测试 |
 
 ## 2. 总体架构

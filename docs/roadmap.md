@@ -14,7 +14,7 @@
 | **D4** Telegram | 配对流程（5 分钟有效、最多错 5 次、只在 setup 期间接受）；审批卡片；Approve / Reject / Reply；首条立即发、之后编辑原消息合并；处理后改写消息；`/status` | ① 手机点击后 ≤ 2s 会话恢复 ② 非白名单账号点按钮无效 ③ 网页端先处理后，Telegram 卡片显示「已在 Web 处理」；超时和会话结束也会改写卡片 ④ 同一会话 10 秒内产生 2 个审批，合并在同一条消息里 ⑤ 断网 30 秒后恢复，bot 自动重连 |
 | **D5** Token | transcript 增量解析（按 message id 去重，四个分项）；`agentdeck bench`；卡片显示实时 token；赛跑面板读 measured 数据集 | ① 2 个基准任务 × 2 组（裁剪组只用精简 `CLAUDE.md` + 禁止读取大目录；本机装了 Fewer 就加一组）× 3 次，产出 `bench/results/*.json` ② 面板主指标显示 `cost_usd` 省流百分比，可以展开四个分项 ③ 实时 token 合计和 `ccusage` 等独立工具对同一 transcript 的统计误差 < 1% |
 | **D6** PTY + 打磨 | `agentdeck run -- codex`（beta，PTY 连接要带 Token）；UI 细节：Header 计数、Toast、失联标记、空状态、快捷键 | ① Codex 弹出审批提示时卡片变为 Waiting Approval，远程 Approve 后继续执行 ② 1920×1080 下 30 秒剧本一镜到底，没有布局跳动 |
-| **D7** 发布 | README 中英双语（GIF、架构图、**威胁模型**、FAQ、CLI 总表）；npm 发布；录制视频 | ① 在干净的 Mac 和 Linux 上 `npx agentdeck-local demo` 一次成功 ② 视频发布 ③ GitHub 仓库设好 topics 和社交预览图 |
+| **D7** 发布 | README 中英双语（GIF、架构图、**威胁模型**、FAQ、CLI 总表）；npm 发布；录制视频 | ① 在干净的 Mac 和 Linux 上 `npx agentmast demo` 一次成功 ② 视频发布 ③ GitHub 仓库设好 topics 和社交预览图 |
 
 **缓冲**：D6 的 PTY 包装器是 P1，进度落后时砍掉，不影响视频和核心卖点。
 
