@@ -15,7 +15,7 @@
 ## ADR-002 Token 数据：实测 A/B 数据集 + 回放
 
 - **状态**：已采纳
-- **决定**：`agentdeck bench` 在固定任务上分别跑「全量」「裁剪」两组（本机装了 Fewer 时加一组），记录真实 usage 后供面板回放。v0.1 的裁剪组**只用精简 `CLAUDE.md` + `permissions.deny` 禁止读取大目录**，prompt 和全量组完全一致；预取摘要放到 v0.2。实时会话的 token 从 transcript 读取。统计口径见 ADR-004。
+- **决定**：`agentmast bench` 在固定任务上分别跑「全量」「裁剪」两组（本机装了 Fewer 时加一组），记录真实 usage 后供面板回放。v0.1 的裁剪组**只用精简 `CLAUDE.md` + `permissions.deny` 禁止读取大目录**，prompt 和全量组完全一致；预取摘要放到 v0.2。实时会话的 token 从 transcript 读取。统计口径见 ADR-004。
 - **被否方案**：
   - 本地 Proxy 实时计量：订阅登录模式下可能用不了，有合规顾虑，放到 v0.2 作为可选项。
   - 纯模拟数据：会被质疑，只用作 demo 兜底，必须标 simulated。
@@ -57,5 +57,5 @@
 |---|---|
 | 是否把 PermissionRequest 作为默认模式 | 先作为可选项，收集用户反馈后再决定 |
 | 非阻塞 hook 是否改用 `curl` 上报 | 用 v0.1 的延迟数据评估；只有 p95 明显超标时才做 |
-| 项目最终命名（npm 和 GitHub 是否可用） | 发布前确认；备选 AgentDeck / agentdeck-cli / deckhand |
+| npm 发布名与 CLI 命令 | `agentmast` |
 | License | MIT |

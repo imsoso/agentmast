@@ -127,11 +127,11 @@ function help() {
   console.log(`AgentDeck v${VERSION}
 
 Usage:
-  agentdeck demo [--scenario video] [--loop] [--speed 1] [--delay 1.5] [--port 7788] [--no-open]
-  agentdeck up   [--port 7788] [--approval-timeout 300] [--no-open]
-  agentdeck install-hooks [--codex|--zcode|--antigravity] [--project]
-  agentdeck uninstall-hooks [--codex|--zcode|--antigravity] [--project]
-  agentdeck telegram setup                       pair a private Telegram chat
+  agentmast demo [--scenario video] [--loop] [--speed 1] [--delay 1.5] [--port 7788] [--no-open]
+  agentmast up   [--port 7788] [--approval-timeout 300] [--no-open]
+  agentmast install-hooks [--codex|--zcode|--antigravity] [--project]
+  agentmast uninstall-hooks [--codex|--zcode|--antigravity] [--project]
+  agentmast telegram setup                       pair a private Telegram chat
 
 Coming next: policy test, run -- <cmd>, bench
 `);

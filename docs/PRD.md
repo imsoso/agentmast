@@ -37,7 +37,7 @@
 | US-5 | AgentDeck 挂了，不能把我的 Agent 卡死 | daemon 不在线、审批超时（默认 5 分钟）或会话被 Ctrl+C 结束时，挂起的审批被清理，Agent 退回原生权限确认，**不会自动放行** |
 | US-6 | 我想知道裁剪上下文能省多少 | 同一任务的「全量 vs 裁剪」两组数据以进度条赛跑回放；主指标是费用（USD），副指标是上下文 token；标注 measured / simulated、省流百分比和复现命令 |
 | US-7 | 我想 10 秒内体验一下 | `npx agentmast demo` 不需要任何配置就能播放完整剧本 |
-| US-8 | 我用 Codex 或别的 CLI | `agentdeck run -- codex` 能显示基本状态，并识别审批提示（beta） |
+| US-8 | 我用 Codex 或别的 CLI | `agentmast run -- codex` 能显示基本状态，并识别审批提示（beta） |
 
 ## 5. 功能范围
 
@@ -48,7 +48,7 @@
 - 审批通道：网页端 + Telegram（Approve / Reject / Reply）
 - Token 面板：实时累计（四个分项）+ A/B 数据集赛跑回放，主指标为费用
 - Demo 模式：内置 30 秒剧本，按 R 重播，网页内带一个模拟手机（Telegram 卡片样式）
-- `agentdeck bench`：对固定任务跑 A/B（裁剪组用极简策略），产出 measured 数据集
+- `agentmast bench`：对固定任务跑 A/B（裁剪组用极简策略），产出 measured 数据集
 
 ### v0.1 可选（P1）
 - PTY 包装器支持 Codex / 通用 CLI（beta）
@@ -62,7 +62,7 @@
 
 ### 推迟到 v0.2
 - 会话结束后通过 Telegram 回复让 Agent 继续（Stop hook 等待）
-- `agentdeck pause` / `resume`
+- `agentmast pause` / `resume`
 - 预取相关文件摘要（裁剪策略增强）
 - `PermissionRequest` 模式
 

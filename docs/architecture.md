@@ -14,7 +14,7 @@
 | Codex / 通用 CLI 接入 | `node-pty` + `@xterm/headless`（作为可选依赖） |
 | Telegram | grammY，长轮询 |
 | Web | React 18 + Vite + Tailwind v4 + Motion |
-| 打包 | npm 包名为 `agentmast`，CLI 命令为 `agentdeck`。tsup 打包 CLI，Web 构建产物放进 `dist/web` |
+| 打包 | npm 包名为 `agentmast`，CLI 命令为 `agentmast`。tsup 打包 CLI，Web 构建产物放进 `dist/web` |
 | 测试 | Vitest：状态机、策略、hook 契约快照（用真实样本）、超时链路集成测试 |
 
 ## 2. 总体架构
@@ -26,9 +26,9 @@ flowchart LR
     CC2["Claude Code #2"]
     CX["Codex / 通用 CLI"]
   end
-  CC1 -- "hook stdin JSON" --> HK["agentdeck hook（轻量入口）"]
+  CC1 -- "hook stdin JSON" --> HK["agentmast hook（轻量入口）"]
   CC2 -- "hook stdin JSON" --> HK
-  CX -- "PTY 输出" --> PW["agentdeck run"]
+  CX -- "PTY 输出" --> PW["agentmast run"]
   RP["Replay 剧本"] --> BUS
   HK -- "POST /api/events 或 /api/approvals（阻塞）" --> BUS["Daemon: Bus + 状态机"]
   PW -- "WS（token 鉴权）上报 / 接收按键指令" --> BUS
@@ -37,28 +37,28 @@ flowchart LR
   BUS <--> WEB["Web 看板（Origin 鉴权）"]
   BUS --> LOG["events.jsonl"]
   TR["transcript JSONL"] --> TOK["Token 统计（按 message id 去重）"] --> BUS
-  BENCH["agentdeck bench"] --> DS["数据集 JSON"] --> BUS
+  BENCH["agentmast bench"] --> DS["数据集 JSON"] --> BUS
 ```
 
 ### 2.1 进程模型
-- `agentdeck up`：常驻 daemon，同时运行 HTTP/WS、Telegram 长轮询和 transcript 监听。
-- `agentdeck hook <event>`：Claude Code 每次触发 hook 时启动一个短命进程。**这个入口不能加载重依赖**（见 §6.1.3）：从 stdin 读入 JSON，转发给 daemon，按需阻塞等待决定，然后把结果写到 stdout 并退出。
-- `agentdeck run -- <cmd>`：PTY 包装器，在前台运行目标 CLI，带 token 通过 WS 连到 daemon。
-- `agentdeck demo`：不加载 hooks 和 Telegram 的 daemon，只播放剧本。
+- `agentmast up`：常驻 daemon，同时运行 HTTP/WS、Telegram 长轮询和 transcript 监听。
+- `agentmast hook <event>`：Claude Code 每次触发 hook 时启动一个短命进程。**这个入口不能加载重依赖**（见 §6.1.3）：从 stdin 读入 JSON，转发给 daemon，按需阻塞等待决定，然后把结果写到 stdout 并退出。
+- `agentmast run -- <cmd>`：PTY 包装器，在前台运行目标 CLI，带 token 通过 WS 连到 daemon。
+- `agentmast demo`：不加载 hooks 和 Telegram 的 daemon，只播放剧本。
 
 ### 2.2 CLI 子命令总表
 
 | 命令 | 版本 | 说明 |
 |---|---|---|
-| `agentdeck demo [--scenario video] [--loop] [--speed] [--delay] [--port] [--no-open]` | v0.1 | 播放内置剧本，不需要任何配置 |
-| `agentdeck up [--port] [--no-open]` | v0.1 | 启动实时模式的 daemon |
-| `agentdeck install-hooks` / `agentdeck uninstall-hooks` | v0.1 | 默认配置 Claude Code。加 `--codex`、`--zcode` 或 `--antigravity` 选择对应客户端，加 `--project` 限定项目。写入前先备份 |
-| `agentdeck hook` | v0.1 | 由各客户端的 Hook 进程调用 |
-| `agentdeck policy test <tool> <command-or-path>` | v0.1 | 离线验证一条命令会命中哪条规则 |
-| `agentdeck telegram setup` | v0.1 | 配置 bot token，并完成配对 |
-| `agentdeck bench <task> [--runs 3] [--variants baseline,trimmed,fewer]` | v0.1 | 跑 A/B 基准，产出 measured 数据集 |
-| `agentdeck run -- <cmd...>` | v0.1 P1（beta） | PTY 包装器 |
-| `agentdeck pause [--for 30m]` / `resume` | v0.2 | 临时停用远程审批，所有规则按 `pass` 处理 |
+| `agentmast demo [--scenario video] [--loop] [--speed] [--delay] [--port] [--no-open]` | v0.1 | 播放内置剧本，不需要任何配置 |
+| `agentmast up [--port] [--no-open]` | v0.1 | 启动实时模式的 daemon |
+| `agentmast install-hooks` / `agentmast uninstall-hooks` | v0.1 | 默认配置 Claude Code。加 `--codex`、`--zcode` 或 `--antigravity` 选择对应客户端，加 `--project` 限定项目。写入前先备份 |
+| `agentmast hook` | v0.1 | 由各客户端的 Hook 进程调用 |
+| `agentmast policy test <tool> <command-or-path>` | v0.1 | 离线验证一条命令会命中哪条规则 |
+| `agentmast telegram setup` | v0.1 | 配置 bot token，并完成配对 |
+| `agentmast bench <task> [--runs 3] [--variants baseline,trimmed,fewer]` | v0.1 | 跑 A/B 基准，产出 measured 数据集 |
+| `agentmast run -- <cmd...>` | v0.1 P1（beta） | PTY 包装器 |
+| `agentmast pause [--for 30m]` / `resume` | v0.2 | 临时停用远程审批，所有规则按 `pass` 处理 |
 
 ## 3. 目录结构
 
@@ -67,7 +67,7 @@ agentdeck/
 ├─ packages/
 │  ├─ shared/                 # 类型 + 纯函数状态机（前后端共用，不单独发布）
 │  │  └─ src/{types.ts, state-machine.ts, policy.ts}
-│  ├─ cli/                    # 发布包 `agentdeck`
+│  ├─ cli/                    # 发布包 `agentmast`
 │  │  └─ src/
 │  │     ├─ bin.ts            # 命令分发：只做 argv 解析，其余模块一律动态 import()
 │  │     ├─ hook-entry.ts     # hook 子命令：只依赖 node:http / node:fs，不 import shared 以外的模块
@@ -235,22 +235,22 @@ stateDiagram-v2
 ### 6.1 Claude Code Hooks
 
 #### 6.1.1 安装
-`agentdeck install-hooks [--project]` 把下面的配置合并进 `~/.claude/settings.json`（加 `--project` 则写入 `.claude/settings.json`）。写入前备份为 `settings.json.agentdeck-bak`。每条配置带 `agentdeck` 标识，`uninstall-hooks` 只删除自己加的条目。
+`agentmast install-hooks [--project]` 把下面的配置合并进 `~/.claude/settings.json`（加 `--project` 则写入 `.claude/settings.json`）。写入前备份为 `settings.json.agentdeck-bak`。每条配置带 `agentdeck` 标识，`uninstall-hooks` 只删除自己加的条目。
 
 ```json
 {
   "hooks": {
-    "SessionStart":     [{ "hooks": [{ "type": "command", "command": "agentdeck hook session-start" }] }],
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "agentdeck hook prompt" }] }],
-    "PreToolUse":       [{ "matcher": "*", "hooks": [{ "type": "command", "command": "agentdeck hook pre-tool", "timeout": 600 }] }],
-    "PostToolUse":      [{ "matcher": "*", "hooks": [{ "type": "command", "command": "agentdeck hook post-tool" }] }],
-    "Notification":     [{ "hooks": [{ "type": "command", "command": "agentdeck hook notify" }] }],
-    "Stop":             [{ "hooks": [{ "type": "command", "command": "agentdeck hook stop" }] }],
-    "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "agentdeck hook session-end" }] }]
+    "SessionStart":     [{ "hooks": [{ "type": "command", "command": "agentmast hook session-start" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "agentmast hook prompt" }] }],
+    "PreToolUse":       [{ "matcher": "*", "hooks": [{ "type": "command", "command": "agentmast hook pre-tool", "timeout": 600 }] }],
+    "PostToolUse":      [{ "matcher": "*", "hooks": [{ "type": "command", "command": "agentmast hook post-tool" }] }],
+    "Notification":     [{ "hooks": [{ "type": "command", "command": "agentmast hook notify" }] }],
+    "Stop":             [{ "hooks": [{ "type": "command", "command": "agentmast hook stop" }] }],
+    "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "agentmast hook session-end" }] }]
   }
 }
 ```
-`command` 直接写入当前 `process.execPath` 和同目录 `dist/hook.js` 的绝对路径（形如 `"/abs/path/to/node" "/abs/path/to/dist/hook.js" pre-tool`），不要写 `npx` 或依赖 `PATH` 查找 `agentdeck`——既避免非交互 shell 下找不到 nvm/fnm、兼容 Windows，也省去经过 `bin.ts` 分发的一跳。
+`command` 直接写入当前 `process.execPath` 和同目录 `dist/hook.js` 的绝对路径（形如 `"/abs/path/to/node" "/abs/path/to/dist/hook.js" pre-tool`），不要写 `npx` 或依赖 `PATH` 查找 `agentmast`——既避免非交互 shell 下找不到 nvm/fnm、兼容 Windows，也省去经过 `bin.ts` 分发的一跳。
 
 #### 6.1.2 事件映射
 hook 输入里的公共字段：`session_id`、`transcript_path`、`cwd`、`hook_event_name`。
@@ -293,10 +293,10 @@ PreToolUse 的输出：
 
 #### ZCode 与 Antigravity Hooks
 
-先启动 `agentdeck up`，再为需要的客户端安装 Hook，并开启新会话。
+先启动 `agentmast up`，再为需要的客户端安装 Hook，并开启新会话。
 
-- **ZCode** 用 `agentdeck install-hooks --zcode` 安装到 `~/.zcode/cli/config.json`。加 `--project` 使用项目的 `.zcode/config.json`，或复用已有的 `zcode.json`。在 ZCode 的 Settings → Hooks 启用 Hook 并信任项目配置。会话状态进入看板。ZCode 的原生 `PermissionRequest` 支持从网页或已配对的 Telegram 接受决定。超时或选择回原应用时恢复原生权限确认。[ZCode Hooks](https://zcode.z.ai/en/docs/hooks)
-- **Antigravity** 用 `agentdeck install-hooks --antigravity` 安装到 `~/.gemini/config/hooks.json`。加 `--project` 使用 `.agents/hooks.json`。看板追踪会话、模型调用和工具活动。工具权限由 Antigravity 处理。[Antigravity Hooks](https://antigravity.google/docs/hooks)
+- **ZCode** 用 `agentmast install-hooks --zcode` 安装到 `~/.zcode/cli/config.json`。加 `--project` 使用项目的 `.zcode/config.json`，或复用已有的 `zcode.json`。在 ZCode 的 Settings → Hooks 启用 Hook 并信任项目配置。会话状态进入看板。ZCode 的原生 `PermissionRequest` 支持从网页或已配对的 Telegram 接受决定。超时或选择回原应用时恢复原生权限确认。[ZCode Hooks](https://zcode.z.ai/en/docs/hooks)
+- **Antigravity** 用 `agentmast install-hooks --antigravity` 安装到 `~/.gemini/config/hooks.json`。加 `--project` 使用 `.agents/hooks.json`。看板追踪会话、模型调用和工具活动。工具权限由 Antigravity 处理。[Antigravity Hooks](https://antigravity.google/docs/hooks)
 
 ZCode 的项目级卸载会检查两个配置位置。只有 `PermissionRequest` 自带原生工具调用 ID 时，AgentDeck 才会受理该请求，并在重复 Hook 之间复用同一决定。缺少调用 ID 的请求交由 ZCode 原生确认。Telegram 只展示可安全预览的读取路径，其他请求提示到本地看板查看完整参数。Windows 上的 Antigravity Hook 从 `cmd.exe` 显式启动 PowerShell 并传递标准输入。
 
@@ -367,7 +367,7 @@ interface PromptMatcher {
 ## 7. Telegram Bot
 
 ### 7.1 配对流程
-1. 执行 `agentdeck telegram setup`，粘贴 BotFather 给的 token，终端显示一个 6 位配对码。
+1. 执行 `agentmast telegram setup`，粘贴 BotFather 给的 token，终端显示一个 6 位配对码。
 2. 在手机上给 bot 发 `/start 123456`，bot 把这个 chat_id 加进白名单，回复「已配对」。
 3. 防爆破：配对码 **5 分钟有效**，最多错 **5 次**，错满就作废；**只在 `setup` 命令运行期间**接受配对，平时 bot 收到 `/start` 只回复提示。
 4. 白名单以外的 chat 发来的消息和按钮点击一律忽略，并在本地日志里记录。
@@ -397,7 +397,7 @@ Edit secrets file .env
 |---|---|---|
 | Claude Code hook 字段或事件变化 | 接入失效 | 锁定已测试版本；用真实样本做契约快照测试；解析时只依赖少数字段 |
 | hook 冷启动拖慢每次工具调用 | 体验变差 | 独立的轻量入口 + 绝对路径 + CI 延迟统计（§6.1.3） |
-| PreToolUse 阻塞期间终端不能直接回答 | 本地体验变差 | 网页端可以直接审批；v0.2 提供 `agentdeck pause` |
+| PreToolUse 阻塞期间终端不能直接回答 | 本地体验变差 | 网页端可以直接审批；v0.2 提供 `agentmast pause` |
 | 超时链路配错 | hook 被杀或报错 | 默认值严格递增 + 启动时校验 + 6 分钟集成测试（§5.4） |
 | PTY 识别不准 | Codex 状态错乱 | 标 beta；识别器配置化；识别不了统一显示 Running |
 | 远程放行危险命令的安全争议 | 口碑风险 | Host + Origin + Token 三层校验、配对码防爆破、一次性 ID、超时不放行；威胁模型写明规则不是安全边界 |
