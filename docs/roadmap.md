@@ -9,11 +9,11 @@
 | 天 | 交付 | 验收标准 |
 |---|---|---|
 | **D1** 骨架 + Demo | npm workspaces 三个包；`types.ts` 对齐 [architecture.md §4](./architecture.md#4-领域模型)；状态机 + 单测；daemon（HTTP + WS，含 Host / Origin 校验）；Replay 引擎；看板首版（会话卡 + Token 赛跑 + 模拟手机） | ① `npm test` 覆盖状态机全部迁移，包括并发审批、session_end 清理、notify 分类 ② `npm run demo` 自动打开浏览器，30 秒剧本完整播完，按 R 能重播 ③ 网页上抢先点 Approve，剧本里对应的决定被正确跳过 |
-| **D2** Claude Code 接入 | `install-hooks` / `uninstall-hooks`（绝对路径、先备份、可还原）；轻量的 `dist/hook.js`；`agentdeck up` 实时模式；录 `fixtures/hooks` 真实样本 | ① 同时开 2 个真实 `claude` 会话，看板 ≤ 1s 反映状态，包括原生权限确认时显示 Waiting Terminal ② 卸载后 `settings.json` 和备份 diff 为空 ③ 非阻塞 hook 跑 50 次，额外延迟 p50 < 100ms、p95 < 150ms ④ daemon 不在线时 Claude Code 正常使用 ⑤ 每种 hook 事件都有快照测试 |
+| **D2** Claude Code 接入 | `install-hooks` / `uninstall-hooks`（绝对路径、先备份、可还原）；轻量的 `dist/hook.js`；`agentmast up` 实时模式；录 `fixtures/hooks` 真实样本 | ① 同时开 2 个真实 `claude` 会话，看板 ≤ 1s 反映状态，包括原生权限确认时显示 Waiting Terminal ② 卸载后 `settings.json` 和备份 diff 为空 ③ 非阻塞 hook 跑 50 次，额外延迟 p50 < 100ms、p95 < 150ms ④ daemon 不在线时 Claude Code 正常使用 ⑤ 每种 hook 事件都有快照测试 |
 | **D3** 审批（网页端） | 策略引擎 + `policy test`；PreToolUse 阻塞审批（用 `node:http` 客户端）；Token 鉴权；超时链路校验 | ① 执行 `rm -rf ./tmp` 时卡片变为 Waiting Approval，Approve 后执行 ② Reject 后 Claude 换了方案；Reply「改用 trash 命令」后照做 ③ 审批中 kill 掉 daemon，Claude 退回原生提示 ④ **审批等待超过 5 分钟（集成测试可用缩短配置）：daemon 返回 204，hook 静默退出，Claude 退回原生提示，没有报错** ⑤ 审批中在终端 Ctrl+C 结束会话，挂起的审批被清理 ⑥ 恶意网页的 HTTP 请求和 WS 握手都被拒绝（伪造 Host / Origin、不带 Token 的 WS 各一个用例） ⑦ `policy.test.ts` 正反例各 ≥ 10 条，覆盖 `rm -fr`、`&& sudo` 等写法 |
 | **D4** Telegram | 配对流程（5 分钟有效、最多错 5 次、只在 setup 期间接受）；审批卡片；Approve / Reject / Reply；首条立即发、之后编辑原消息合并；处理后改写消息；`/status` | ① 手机点击后 ≤ 2s 会话恢复 ② 非白名单账号点按钮无效 ③ 网页端先处理后，Telegram 卡片显示「已在 Web 处理」；超时和会话结束也会改写卡片 ④ 同一会话 10 秒内产生 2 个审批，合并在同一条消息里 ⑤ 断网 30 秒后恢复，bot 自动重连 |
-| **D5** Token | transcript 增量解析（按 message id 去重，四个分项）；`agentdeck bench`；卡片显示实时 token；赛跑面板读 measured 数据集 | ① 2 个基准任务 × 2 组（裁剪组只用精简 `CLAUDE.md` + 禁止读取大目录；本机装了 Fewer 就加一组）× 3 次，产出 `bench/results/*.json` ② 面板主指标显示 `cost_usd` 省流百分比，可以展开四个分项 ③ 实时 token 合计和 `ccusage` 等独立工具对同一 transcript 的统计误差 < 1% |
-| **D6** PTY + 打磨 | `agentdeck run -- codex`（beta，PTY 连接要带 Token）；UI 细节：Header 计数、Toast、失联标记、空状态、快捷键 | ① Codex 弹出审批提示时卡片变为 Waiting Approval，远程 Approve 后继续执行 ② 1920×1080 下 30 秒剧本一镜到底，没有布局跳动 |
+| **D5** Token | transcript 增量解析（按 message id 去重，四个分项）；`agentmast bench`；卡片显示实时 token；赛跑面板读 measured 数据集 | ① 2 个基准任务 × 2 组（裁剪组只用精简 `CLAUDE.md` + 禁止读取大目录；本机装了 Fewer 就加一组）× 3 次，产出 `bench/results/*.json` ② 面板主指标显示 `cost_usd` 省流百分比，可以展开四个分项 ③ 实时 token 合计和 `ccusage` 等独立工具对同一 transcript 的统计误差 < 1% |
+| **D6** PTY + 打磨 | `agentmast run -- codex`（beta，PTY 连接要带 Token）；UI 细节：Header 计数、Toast、失联标记、空状态、快捷键 | ① Codex 弹出审批提示时卡片变为 Waiting Approval，远程 Approve 后继续执行 ② 1920×1080 下 30 秒剧本一镜到底，没有布局跳动 |
 | **D7** 发布 | README 中英双语（GIF、架构图、**威胁模型**、FAQ、CLI 总表）；npm 发布；录制视频 | ① 在干净的 Mac 和 Linux 上 `npx agentmast demo` 一次成功 ② 视频发布 ③ GitHub 仓库设好 topics 和社交预览图 |
 
 **缓冲**：D6 的 PTY 包装器是 P1，进度落后时砍掉，不影响视频和核心卖点。
@@ -36,17 +36,17 @@
 |---|---|
 | CI | lint、typecheck、vitest、hook 契约快照、hook 延迟统计；PR 必须全绿才能合并 |
 | Stop 后远程续命令 | 新增 `waiting_continue` 状态和 `POST /api/continuations` 长轮询接口；`stopWaitSec > 0` 时推送「会话完成」卡片，回复后用 `{"decision":"block","reason":…}` 让 Agent 继续；超时链路同样满足严格递增 |
-| `agentdeck pause` / `resume` | 暂停期间所有规则按 `pass` 处理，看板和 Telegram 都显示暂停状态 |
+| `agentmast pause` / `resume` | 暂停期间所有规则按 `pass` 处理，看板和 Telegram 都显示暂停状态 |
 | `--mode permission-request` | 只在原生权限系统要弹确认时推送，复用用户已有的权限配置 |
 | 裁剪策略增强 | UserPromptSubmit 时注入预取的相关文件摘要，作为 bench 的第三组对照 |
 | 会话详情抽屉 | 最近 50 条事件 + diff 预览；PTY 会话用 xterm.js 只读回放 |
-| Docker | `docker run -p 7788:7788 agentdeck demo` 可用 |
+| Docker | `docker run -p 7788:7788 agentmast demo` 可用 |
 | 通知降噪 | `low` 风险自动放行，每日汇总；按会话设置免打扰 |
 | hook 极速通道（评估） | 非阻塞事件改用 `curl` 上报，对比延迟收益和 Windows 兼容成本 |
 | 本地 Proxy 计量（可选） | 只适用于 API Key 模式，文档注明 |
 | 社区 | CONTRIBUTING、Issue 模板、≥ 5 个 good-first-issue、Show HN 发布稿 |
 
-## 附录：Token 基准方法（`agentdeck bench`）
+## 附录：Token 基准方法（`agentmast bench`）
 
 | 项 | 约定 |
 |---|---|

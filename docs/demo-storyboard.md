@@ -37,7 +37,7 @@
 | 5 | 16.0–26.0s | 镜头移到右侧 Token race：两条进度条同时增长，数字滚动；Full context 超过 80% 后变红抖动，出现「near rate limit」；Trimmed 停在约 10%；26s 弹出 **−XX%** | 推近右侧面板（130%） | **同样的任务，少用 XX% 的 token** / *Same task. XX% fewer tokens.* | 节奏加快，数字跳动音效 |
 | 6 | 26.0–30.0s | 拉回全景：4 张卡依次 ✓ Done → 渐变出片尾：`npx agentmast demo`、GitHub 地址、「承接 AI 自动化定制」+ 联系方式 | 全景 → 片尾卡 | **开源 · 本地运行 · 一条命令** / *Open source. Local. One command.* | 收尾音 |
 
-> 字幕和文案里的 −XX% 是占位。正式版必须换成 `agentdeck bench` 实测的**费用口径**（`cost_usd`）数字，见 [architecture.md §6.5](./architecture.md#65-token-统计)。全量组会大量命中缓存，按费用算的比例可能明显低于按 token 算的；如果标题用 token 口径，字幕必须写明「上下文 token」，并在 README 同时公开费用口径的数字。
+> 字幕和文案里的 −XX% 是占位。正式版必须换成 `agentmast bench` 实测的**费用口径**（`cost_usd`）数字，见 [architecture.md §6.5](./architecture.md#65-token-统计)。全量组会大量命中缓存，按费用算的比例可能明显低于按 token 算的；如果标题用 token 口径，字幕必须写明「上下文 token」，并在 README 同时公开费用口径的数字。
 >
 > 第 5 镜的画面标签：赛跑条默认显示费用（USD），角标显示 `measured · cost`；展开后可以看到四个 token 分项。
 
@@ -66,7 +66,7 @@
 | 方案 | 做法 | 适用 |
 |---|---|---|
 | A 模拟手机（推荐首版） | 网页内置 PhoneMock，按 P 切换显示，和剧本完全同步 | README GIF、快速出片 |
-| B 真机实录 | `agentdeck up` + 真实 Telegram，用 QuickTime 镜像 iPhone 屏幕，后期叠成画中画 | 正式视频，可信度最高 |
+| B 真机实录 | `agentmast up` + 真实 Telegram，用 QuickTime 镜像 iPhone 屏幕，后期叠成画中画 | 正式视频，可信度最高 |
 
 建议正式视频以 A 为主体，在第 3 镜插 1–2 秒 B 的真机画面，证明链路是真的。**真机片段固定录卡 #2（Claude Code，`git push --force`）**，不录卡 #3（Codex 走的是 beta 的 PTY 包装器，实录翻车风险高）。
 

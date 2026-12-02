@@ -104,8 +104,8 @@ export async function setupTelegram() {
     console.log('The pairing code expires in 5 minutes.');
     await pollTelegram(bot, ['message'], controller.signal, console.warn);
     if (storageError) throw new Error('Could not save the Telegram pairing.');
-    if (!paired) throw new Error('Pairing ended. Run agentdeck telegram setup for a new code.');
-    console.log('Telegram paired. Start AgentDeck with agentdeck up.');
+    if (!paired) throw new Error('Pairing ended. Run agentmast telegram setup for a new code.');
+    console.log('Telegram paired. Start AgentDeck with agentmast up.');
   } finally {
     clearTimeout(expire);
     process.removeListener('SIGINT', interrupt);

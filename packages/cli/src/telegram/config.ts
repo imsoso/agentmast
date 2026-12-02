@@ -29,7 +29,7 @@ export function loadTelegramConfig(): TelegramConfig | undefined {
   } catch {
     // Avoid printing the file contents, including the bot token.
   }
-  throw new Error('Invalid Telegram configuration. Run agentdeck telegram setup.');
+  throw new Error('Invalid Telegram configuration. Run agentmast telegram setup.');
 }
 
 export function saveTelegramConfig(config: TelegramConfig) {

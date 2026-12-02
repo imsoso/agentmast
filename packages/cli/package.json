@@ -4,7 +4,7 @@
   "description": "Local control room for parallel AI coding agents: live session board, Telegram remote approvals, and token-saving comparison.",
   "type": "module",
   "bin": {
-    "agentdeck": "dist/bin.js"
+    "agentmast": "dist/bin.js"
   },
   "files": [
     "dist"

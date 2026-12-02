@@ -21,4 +21,4 @@ npm install
 npm run demo
 ```
 
-npm 版本发布后，可在任意目录运行 `npx agentmast demo`。全局安装使用 `npm install -g agentmast`，安装后的命令是 `agentdeck`。
+npm 版本发布后，可在任意目录运行 `npx agentmast demo`。全局安装使用 `npm install -g agentmast`，安装后的命令是 `agentmast`。
