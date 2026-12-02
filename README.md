@@ -1,0 +1,58 @@
+# AgentMast
+
+[简体中文](docs/README.zh-CN.md) · [npm](https://www.npmjs.com/package/agentmast)
+
+AgentMast is a local dashboard for parallel AI coding agents. See which Claude Code, Codex, ZCode, or Antigravity session is running, waiting for input, or blocked on a permission request. Handle supported requests in the browser or in a paired Telegram chat.
+
+## Try the demo
+
+With Node.js 20 or later, run:
+
+```sh
+npx agentmast demo
+```
+
+The demo opens a local dashboard with simulated sessions, approvals, and a Token Race. Press `R` to replay. It runs without agent accounts or a Telegram bot.
+
+## Monitor your sessions
+
+```sh
+npm install -g agentmast
+agentmast install-hooks --codex
+agentmast up
+```
+
+For Codex, open `/hooks` in a new session and review and trust the AgentMast hooks. Start an agent task and watch for its card at `http://127.0.0.1:7788`. For another agent, install the corresponding hooks:
+
+| Agent | Hook install | Permissions | Session tokens |
+| --- | --- | --- | --- |
+| Claude Code | `agentmast install-hooks` | Confirm in Claude Code | Automatic |
+| Codex | `agentmast install-hooks --codex` | Web and Telegram for supported requests | Automatic |
+| ZCode | `agentmast install-hooks --zcode` | Web when the request includes a native tool call ID. Telegram buttons are available for eligible read requests. | Available in a source build with `sqlite3` |
+| Antigravity CLI | `agentmast install-hooks --antigravity` | Confirm in Antigravity | Pending |
+
+Review workspace hooks where your agent requires trust. The `--project` flag scopes installation to the current project. Use `agentmast uninstall-hooks` with the same provider flag and scope to remove AgentMast's hooks.
+
+### Approve from your phone
+
+Create a bot with BotFather, then run `agentmast telegram setup` and follow the pairing instructions for a private chat. Start or restart `agentmast up` after pairing. Normal tool activity stays on the board. Telegram receives approval messages for requests that enter AgentMast's approval flow. If AgentMast is unavailable or times out, continue in the agent's native permission flow.
+
+### Read your usage
+
+Session cards show tokens reported by supported agents. Token Race compares repeat runs of the same task using a benchmark dataset. The demo's comparison is simulated. A source build can load a recorded dataset with `agentmast up --benchmark dataset.json`.
+
+### Where data goes
+
+The dashboard listens on loopback. AgentMast stores local configuration and the normalized event log under `~/.agentdeck`. When Telegram is enabled, the bot sends supported permission previews to the paired chat. A preview may include a command or file path. [Architecture and security model](docs/architecture.md)
+
+## Build from source
+
+```sh
+npm install
+npm run typecheck
+npm test
+npm run build
+node packages/cli/dist/bin.js demo
+```
+
+[Project docs](docs/README.md) · [Roadmap](docs/roadmap.md) · [MIT license](LICENSE)

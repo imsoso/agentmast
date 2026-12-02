@@ -1,0 +1,46 @@
+# AgentMast
+
+[English](../README.md) · [npm](https://www.npmjs.com/package/agentmast)
+
+AgentMast 是并行编码 Agent 的本地看板。你可以同时查看 Claude Code、Codex、ZCode 和 Antigravity CLI 的会话，知道哪个任务在运行、等输入或等权限确认。支持的权限请求可以在网页或已配对的 Telegram 私聊里处理。
+
+## 先看 Demo
+
+在装有 Node.js 20 或更新版本的环境中运行：
+
+```sh
+npx agentmast demo
+```
+
+浏览器会打开本地看板，播放模拟会话、审批和 Token 对比。按 `R` 重播。体验 Demo 无需登录 Agent 或配置 Telegram。
+
+## 接入真实会话
+
+```sh
+npm install -g agentmast
+agentmast install-hooks --codex
+agentmast up
+```
+
+如果用 Codex，在新会话输入 `/hooks`，检查并信任 AgentMast 的 Hook。发起一个任务，就能在 `http://127.0.0.1:7788` 看到会话。其他客户端使用对应的安装命令。
+
+| 客户端 | 安装 Hook | 权限确认 | 会话 Token |
+| --- | --- | --- | --- |
+| Claude Code | `agentmast install-hooks` | 在 Claude Code 确认 | 自动统计 |
+| Codex | `agentmast install-hooks --codex` | 支持的请求可在网页和 Telegram 处理 | 自动统计 |
+| ZCode | `agentmast install-hooks --zcode` | 请求带原生调用 ID 时可在网页处理。符合条件的读取请求可用 Telegram 按钮。 | 本地源码构建支持，需要 `sqlite3` |
+| Antigravity CLI | `agentmast install-hooks --antigravity` | 在 Antigravity 确认 | 待接入 |
+
+客户端要求信任项目 Hook 时，先在客户端检查并信任。安装加 `--project` 可限定在当前项目。卸载时使用 `agentmast uninstall-hooks` 和安装时相同的客户端参数及作用范围。
+
+## 配对 Telegram
+
+在 BotFather 创建机器人，运行 `agentmast telegram setup`，按终端提示在私聊完成配对。配对后启动或重启 `agentmast up`。普通工具活动显示在看板上。Telegram 接收进入 AgentMast 审批流程的请求，预览可能包含命令或文件路径。超时或服务离线时，回客户端原生界面继续确认。
+
+## 查看 Token
+
+会话卡展示已接入客户端的会话用量。Token Race 用来比较同一任务的多次运行，Demo 使用模拟数据。本地源码构建可用 `agentmast up --benchmark dataset.json` 导入已有的对照数据。
+
+看板仅监听本机回环地址，配置和会话事件日志保存在 `~/.agentdeck`。开启 Telegram 后，支持的审批预览会发往已配对的私聊。[架构与安全模型](./architecture.md)
+
+[源码构建](../README.md#build-from-source) · [项目文档](./README.md) · [路线图](./roadmap.md) · [MIT 许可](../LICENSE)

@@ -53,8 +53,14 @@ async function cmdUp(flags: Record<string, string | boolean>) {
   ]);
   const port = Number(flags.port ?? DEFAULT_PORT);
   if (flags.port === true || !Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Invalid port');
+  const benchmarkPath = flags.benchmark;
+  if (benchmarkPath === true || benchmarkPath === '') throw new Error('Expected a JSON file after --benchmark');
+  const benchmark = typeof benchmarkPath === 'string'
+    ? await (await import('./tokens/benchmark.js')).loadBenchmark(benchmarkPath)
+    : undefined;
   const token = loadOrCreateToken();
   const bus = new Bus({ mode: 'live', persist: true });
+  if (benchmark) bus.addDataset(benchmark);
   const approvalTimeoutSec = flags['approval-timeout'] === undefined ? undefined : Number(flags['approval-timeout']);
   if (flags['approval-timeout'] === true) throw new Error('Expected seconds after --approval-timeout');
   const srv = await startServer({ bus, port, token, approvalTimeoutSec, webDir: webDir() });
@@ -128,7 +134,7 @@ function help() {
 
 Usage:
   agentmast demo [--scenario video] [--loop] [--speed 1] [--delay 1.5] [--port 7788] [--no-open]
-  agentmast up   [--port 7788] [--approval-timeout 300] [--no-open]
+  agentmast up   [--port 7788] [--approval-timeout 300] [--benchmark <dataset.json>] [--no-open]
   agentmast install-hooks [--codex|--zcode|--antigravity] [--project]
   agentmast uninstall-hooks [--codex|--zcode|--antigravity] [--project]
   agentmast telegram setup                       pair a private Telegram chat

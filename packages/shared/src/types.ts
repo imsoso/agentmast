@@ -110,7 +110,7 @@ export interface TokenDataset {
   meta?: { runs: number; commit?: string; command?: string; recordedAt?: string; claudeCodeVersion?: string };
   /** budget used to draw the "limit" progress bar */
   limitBudget: number;
-  /** true = real A/B usage recorded by `agentmast bench`; false = simulated */
+  /** true = recorded benchmark runs; false = simulated */
   measured: boolean;
   variants: TokenVariant[];
 }

@@ -27,8 +27,28 @@
 ### 用量和额度待办
 
 - [x] **Claude Code 和 Codex 会话 Token 自动统计**。从 Hook 指向的记录自动采集，卡片展示会话累计值和可用分项，区分未采集与实际为零。
-- [ ] **ZCode 和 Antigravity 会话 Token 自动统计**。核对可用的会话级统计来源和分项后接入。
+- [ ] **ZCode 会话 Token 自动统计发布验收**。源码按 Hook 的会话 ID 只读查询 ZCode 本地 `model_usage`，需要系统提供 `sqlite3`。在目标系统验证不同模型的用量和缓存口径，确认数据库缺失或格式变化时保留未知状态。
+- [ ] **Antigravity 会话 Token 自动统计**。核对可用的会话级统计来源和分项后接入。
+- [x] **Live 模式导入对照数据**。用 `agentmast up --benchmark <dataset.json>` 加载 `TokenDataset`。`agentmast demo` 可查看模拟 Race。
+- [ ] **自动生成基准数据**。实现 `agentmast bench` 或测量脚本，按下方基准方法生成实测数据集。
 - [ ] **Coding Plan 额度可行性验证**。逐服务验证已登录用户是否能通过受支持的只读接口取得套餐剩余额度和重置时间。可读取时自动展示，缺少数据时显示「暂不可用」。先记录各服务的验证结果，再决定接入范围。
+
+## GitHub 公开与推广待办
+
+建议先完成 README、公开前检查和 Demo 素材，再确认仓库公开，最后更新对外链接并分发内容。
+
+2026-12-02 已完成本地中英文 README、MIT 许可、npm 说明和关键词。npm 打包预检包含 CLI、看板、README 和许可文件。当前仍待确认 GitHub 历史提交邮箱的公开范围，并补 Demo 截图和社交预览图。
+
+- [ ] **准备公开 GitHub 仓库 `imsoso/agentdeck`**。检查当前文件和 Git 历史是否含密钥、真实会话日志、私有配置或内部链接，确认公开素材的授权。核实 npm 声明的 MIT 许可并补根目录 `LICENSE`。经用户确认后切换可见性，用未登录访问验证仓库、README 和相关素材。
+- [ ] **编写仓库根 README**。提供中英文入口、产品用途、Demo GIF 或截图、一键体验 `npx agentmast demo`、Node.js 20+ 要求、Live 模式的启动和 Hook 安装方式、Telegram 配对说明。用功能表列明各客户端支持的会话监控、远程审批和用量统计，并注明回原生界面处理的场景与 Demo 数据口径。链接架构、FAQ 和本地数据边界说明。
+- [ ] **优化 GitHub 搜索关键词和仓库展示**。在仓库描述、Topics 和 README 首屏自然使用与实际功能相符的词，从 `coding-agents`、`claude-code`、`codex`、`remote-approval`、`telegram-bot`、`token-usage` 和 `dashboard` 中选择。补社交预览图，检查未登录时看到的仓库首页。
+- [ ] **优化 npm 搜索关键词和包页面**。更新 `packages/cli/package.json` 的 `description` 和 `keywords`，评估 `coding-agents`、`agent-dashboard`、`remote-approval`、`telegram-bot`、`token-usage`、`zcode` 和 `antigravity`。准备 npm 包 README，用 `npm pack --dry-run --workspace packages/cli` 检查包内内容。GitHub 可公开访问后再填写指向它的 `repository`、`homepage` 和 `bugs`，随下一次发布验证包页面。
+- [ ] **准备产品文章和演示素材**。围绕「并行跑多个编码 Agent 时，如何发现和处理被卡住的权限请求」写一篇实操稿，准备中文版和英文短稿，配 30 秒视频或 GIF。素材参考 [Demo 分镜](./demo-storyboard.md)，标明模拟数据，清理画面里的账号、私有路径和会话内容。
+- [ ] **准备引流与反馈入口**。为即刻、X 和 Show HN 准备各自的标题、短文案和演示素材。统一体验入口为 `npx agentmast demo`，仓库公开后再加 GitHub 链接与 Issues 反馈入口。记录首周 GitHub 访问、npm 下载以及用户反馈，分发时间和渠道由用户确认。
+
+GitHub 仓库描述草案：`Local dashboard for Claude Code, Codex, ZCode, and Antigravity sessions, with Telegram approvals and token usage.`
+
+建议 Topics：`coding-agents`、`claude-code`、`codex`、`zcode`、`antigravity`、`remote-approval`、`telegram-bot`、`token-usage`、`dashboard`。
 
 ## v0.2 开源打磨（第 2–3 周）
 
@@ -44,7 +64,7 @@
 | 通知降噪 | `low` 风险自动放行，每日汇总；按会话设置免打扰 |
 | hook 极速通道（评估） | 非阻塞事件改用 `curl` 上报，对比延迟收益和 Windows 兼容成本 |
 | 本地 Proxy 计量（可选） | 只适用于 API Key 模式，文档注明 |
-| 社区 | CONTRIBUTING、Issue 模板、≥ 5 个 good-first-issue、Show HN 发布稿 |
+| 社区 | CONTRIBUTING、Issue 模板、≥ 5 个 good-first-issue |
 
 ## 附录：Token 基准方法（`agentmast bench`）
 

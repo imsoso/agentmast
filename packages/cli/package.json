@@ -1,7 +1,7 @@
 {
   "name": "agentmast",
   "version": "0.1.1",
-  "description": "Local control room for parallel AI coding agents: live session board, Telegram remote approvals, and token-saving comparison.",
+  "description": "Local AI coding agent dashboard for Claude Code, Codex, ZCode, and Antigravity with Telegram approvals and session token usage.",
   "type": "module",
   "bin": {
     "agentmast": "dist/bin.js"
@@ -32,5 +32,16 @@
     "node": ">=20"
   },
   "license": "MIT",
-  "keywords": ["claude-code", "codex", "ai-agent", "telegram", "dashboard", "tokens"]
+  "keywords": [
+    "ai-agent",
+    "coding-agents",
+    "agent-dashboard",
+    "claude-code",
+    "codex",
+    "zcode",
+    "antigravity",
+    "telegram-bot",
+    "remote-approval",
+    "token-usage"
+  ]
 }

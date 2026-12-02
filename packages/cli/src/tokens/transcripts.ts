@@ -3,11 +3,13 @@ import { open } from 'node:fs/promises';
 import { extname, isAbsolute } from 'node:path';
 import { TOKEN_FIELDS, type AgentEvent, type TokenUsage } from '@agentdeck/shared';
 import { createUsageReader, type TranscriptKind } from './usage.js';
+import { readZCodeUsage } from './zcode-usage.js';
 
 const READ_SIZE = 256 * 1024;
 const CHECKPOINT_SIZE = 128;
 const MAX_LINE_SIZE = 16 * 1024 * 1024;
 const POLL_INTERVAL_MS = 1000;
+const ZCODE_POLL_INTERVAL_MS = 5000;
 const END_GRACE_MS = 10_000;
 export const TRANSCRIPT_IDLE_MS = 30 * 60_000;
 
@@ -86,16 +88,17 @@ class TranscriptCursor {
 }
 
 interface Source {
-  path: string;
-  kind: TranscriptKind;
-  cursor: TranscriptCursor;
+  path?: string;
+  kind: TranscriptKind | 'zcode';
+  read: () => Promise<Partial<TokenUsage> | undefined>;
   published?: Partial<TokenUsage>;
   lastActivityAt: number;
+  lastSampleAt?: number;
   endedAt?: number;
   reading?: boolean;
 }
 
-/** Track transcripts supplied by authenticated live hooks. Only numeric usage leaves the collector. */
+/** Track usage sources for authenticated live hooks. Only numeric usage leaves the collector. */
 export class TranscriptUsage {
   private sources = new Map<string, Source>();
   private timer?: NodeJS.Timeout;
@@ -104,11 +107,16 @@ export class TranscriptUsage {
 
   track(event: AgentEvent, path: unknown) {
     const { kind, type, sessionId } = event;
-    if (kind !== 'claude-code' && kind !== 'codex') return;
+    if (kind !== 'claude-code' && kind !== 'codex' && kind !== 'zcode') return;
     const now = Date.now();
     let source = this.sources.get(sessionId);
-    if (typeof path === 'string' && isAbsolute(path) && extname(path).toLowerCase() === '.jsonl' && source?.path !== path) {
-      source = { path, kind, cursor: new TranscriptCursor(kind, path), published: source?.published, lastActivityAt: now };
+    if (source?.kind !== kind) source = undefined;
+    if (kind === 'zcode' && !source) {
+      source = { kind, read: () => readZCodeUsage(sessionId), lastActivityAt: now };
+      this.sources.set(sessionId, source);
+    } else if (kind !== 'zcode' && typeof path === 'string' && isAbsolute(path) && extname(path).toLowerCase() === '.jsonl' && source?.path !== path) {
+      const cursor = new TranscriptCursor(kind, path);
+      source = { path, kind, read: () => cursor.read(), published: source?.published, lastActivityAt: now };
       this.sources.set(sessionId, source);
     }
     if (!source) return;
@@ -138,9 +146,12 @@ export class TranscriptUsage {
 
   private async sample(sessionId: string, source: Source) {
     if (source.reading) return;
+    const now = Date.now();
+    if (source.kind === 'zcode' && source.lastSampleAt !== undefined && now - source.lastSampleAt < ZCODE_POLL_INTERVAL_MS) return;
+    source.lastSampleAt = now;
     source.reading = true;
     try {
-      const usage = await source.cursor.read();
+      const usage = await source.read();
       if (!usage || this.sources.get(sessionId) !== source) return;
       if (source.published && !TOKEN_FIELDS.some(field => usage[field] !== source.published?.[field])) return;
       source.published = usage;

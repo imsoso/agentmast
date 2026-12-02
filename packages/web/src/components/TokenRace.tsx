@@ -58,7 +58,6 @@ export function TokenRace({ dataset, t }: { dataset?: TokenDataset; t?: number }
       {!dataset?.variants.length ? (
         <div className="mt-4 rounded-xl border border-dashed border-zinc-700 bg-zinc-950/35 p-5">
           <p className="text-sm font-medium text-zinc-200">No benchmark data</p>
-          <p className="mt-1 text-sm text-zinc-400">Load a benchmark dataset to compare usage across runs.</p>
         </div>
       ) : (
         <>
