@@ -90,8 +90,8 @@ describe('blocking question capability', () => {
     const permissionVersion = fixture(server.replace('result: {codexHome: process.env.CODEX_HOME}', "result: {codexHome: process.env.CODEX_HOME, userAgent: 'Codex 0.173.0-alpha.4.1'}"));
     const permissionClient = await CodexAppServer.start({ ...permissionVersion, experimental:true });
     expect(permissionClient.supportsPermissionApprovals).toBe(true);
-    expect(permissionClient.supportsBlockingQuestions).toBe(false);
-    expect(permissionClient.supportsFileApprovals).toBe(false);
+    expect(permissionClient.supportsBlockingQuestions).toBe(true);
+    expect(permissionClient.supportsFileApprovals).toBe(true);
     await permissionClient.shutdown();
     const unknown = await CodexAppServer.start({ ...fixture(server), experimental:true });
     expect(unknown.supportsBlockingQuestions).toBe(false);
