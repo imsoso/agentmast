@@ -1,6 +1,6 @@
 # Codex App Server 接入设计
 
-设计已评审，尚待实现。目标是沿用 Codex 的有效权限策略，让 AgentMast 管理的会话支持网页和 Telegram 审批、会话授权及结构化答题。
+设计已评审，正在分阶段实现。当前仅有未接入 daemon 的 stdio 协议基础层，尚不支持受控会话和远程审批。目标是沿用 Codex 的有效权限策略，让 AgentMast 管理的会话支持网页和 Telegram 审批、会话授权及结构化答题。
 
 ## 首期范围
 

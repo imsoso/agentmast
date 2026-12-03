@@ -1,0 +1,138 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
+import { isAbsolute, resolve } from 'node:path';
+
+// This transport is deliberately not connected to the public daemon API. Thread
+// ownership, effective policy and the approval lifecycle must be verified first.
+const MAX_MESSAGE_BYTES = 1024 * 1024;
+const MAX_PENDING = 128;
+const REQUEST_TIMEOUT_MS = 15_000;
+
+type RpcId = string | number;
+type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
+type ServerRequest = { id: RpcId; method: string; params: unknown };
+
+export class CodexAppServer {
+  private readonly child: ChildProcessWithoutNullStreams;
+  private readonly decoder = new StringDecoder('utf8');
+  private readonly pending = new Map<number, Pending>();
+  private readonly incoming = new Set<string>();
+  private buffer = '';
+  private nextId = 0;
+  private closed = false;
+  private initialized = false;
+  private onRequest?: (request: ServerRequest) => void;
+  private onNotification?: (method: string, params: unknown) => void;
+  private constructor(executable: string, codexHome: string) {
+    this.child = spawn(executable, ['app-server', '--stdio'], {
+      env: { ...process.env, CODEX_HOME: codexHome }, stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    // Upstream stderr may contain user data. Drain it without recording it.
+    this.child.stderr.resume();
+    this.child.stdout.on('data', (data: Buffer) => this.receive(data));
+    this.child.on('error', () => this.fail('Codex app-server failed to start'));
+    this.child.on('close', () => this.fail('Codex app-server exited'));
+    this.child.stdin.on('error', () => this.fail('Codex app-server input closed'));
+  }
+
+  static async start(options: { executable?: string; codexHome: string }): Promise<CodexAppServer> {
+    if (!options.codexHome || !isAbsolute(options.codexHome)) throw new Error('An absolute isolated Codex home is required');
+    const client = new CodexAppServer(options.executable ?? 'codex', resolve(options.codexHome));
+    try {
+      const result = await client.request('initialize', {
+        clientInfo: { name: 'agentmast', title: 'AgentMast', version: '0.1.1' },
+        capabilities: null,
+      });
+      if (!result || typeof result !== 'object' || typeof (result as Record<string, unknown>).codexHome !== 'string'
+        || resolve((result as { codexHome: string }).codexHome) !== resolve(options.codexHome)) {
+        throw new Error('Codex app-server did not confirm its isolated home');
+      }
+      client.send({ method: 'initialized' });
+      client.initialized = true;
+      return client;
+    } catch (error) {
+      client.close();
+      throw error;
+    }
+  }
+
+  setHandlers(handlers: { request: (request: ServerRequest) => void; notification: (method: string, params: unknown) => void }) {
+    this.onRequest = handlers.request;
+    this.onNotification = handlers.notification;
+  }
+
+  request(method: string, params: unknown): Promise<unknown> {
+    if (this.closed) return Promise.reject(new Error('Codex app-server is closed'));
+    if (!this.initialized && method !== 'initialize') return Promise.reject(new Error('Codex app-server is not initialized'));
+    if (this.pending.size >= MAX_PENDING) return Promise.reject(new Error('Too many pending Codex requests'));
+    const id = ++this.nextId;
+    return new Promise((resolvePromise, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error('Codex app-server request timed out'));
+        // A timed-out request can still have taken effect upstream.
+        this.close();
+      }, REQUEST_TIMEOUT_MS);
+      this.pending.set(id, { resolve: resolvePromise, reject, timer });
+      try { this.send({ id, method, params }); } catch { this.fail('Codex app-server write failed'); }
+    });
+  }
+
+  respond(id: RpcId, result: unknown): void {
+    const key = JSON.stringify(id);
+    if (!this.incoming.delete(key)) throw new Error('Unknown or already answered Codex request');
+    try { this.send({ id, result }); } catch { this.fail('Codex app-server write failed'); throw new Error('Codex app-server write failed'); }
+  }
+
+  close(): void { this.fail('Codex app-server closed'); }
+
+  private send(message: unknown): void {
+    if (this.closed) throw new Error('Codex app-server is closed');
+    const line = JSON.stringify(message) + '\n';
+    if (Buffer.byteLength(line) > MAX_MESSAGE_BYTES || this.child.stdin.writableLength + Buffer.byteLength(line) > MAX_MESSAGE_BYTES) throw new Error('Codex message limit exceeded');
+    this.child.stdin.write(line);
+  }
+
+  private receive(data: Buffer): void {
+    this.buffer += this.decoder.write(data);
+    while (this.buffer.includes('\n')) {
+      const at = this.buffer.indexOf('\n');
+      const line = this.buffer.slice(0, at);
+      this.buffer = this.buffer.slice(at + 1);
+      if (Buffer.byteLength(line) > MAX_MESSAGE_BYTES) return this.fail('Codex message limit exceeded');
+      let msg: Record<string, unknown>;
+      try { msg = JSON.parse(line); } catch { return this.fail('Invalid Codex message'); }
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return this.fail('Invalid Codex message');
+      if (typeof msg.method === 'string') {
+        if (msg.id !== undefined) {
+          if ((typeof msg.id !== 'string' && typeof msg.id !== 'number') || this.incoming.size >= MAX_PENDING) return this.fail('Invalid Codex request');
+          const key = JSON.stringify(msg.id);
+          if (this.incoming.has(key) || !this.onRequest) return this.fail('Unhandled Codex request');
+          this.incoming.add(key);
+          try { this.onRequest({ id: msg.id, method: msg.method, params: msg.params }); } catch { return this.fail('Codex request handler failed'); }
+        } else {
+          try { this.onNotification?.(msg.method, msg.params); } catch { return this.fail('Codex notification handler failed'); }
+        }
+      } else if (typeof msg.id === 'number') {
+        const pending = this.pending.get(msg.id);
+        if (!pending) continue;
+        this.pending.delete(msg.id);
+        clearTimeout(pending.timer);
+        if (msg.error !== undefined) pending.reject(new Error('Codex app-server rejected request'));
+        else if ('result' in msg) pending.resolve(msg.result);
+        else { pending.reject(new Error('Invalid Codex response')); return this.fail('Invalid Codex response'); }
+      } else return this.fail('Invalid Codex message');
+    }
+    if (Buffer.byteLength(this.buffer) > MAX_MESSAGE_BYTES) this.fail('Codex message limit exceeded');
+  }
+
+  private fail(reason: string): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const pending of this.pending.values()) { clearTimeout(pending.timer); pending.reject(new Error(reason)); }
+    this.pending.clear();
+    this.incoming.clear();
+    this.child.stdin.destroy();
+    this.child.kill();
+  }
+}
