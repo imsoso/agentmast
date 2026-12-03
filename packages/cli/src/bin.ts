@@ -66,7 +66,9 @@ async function cmdUp(flags: Record<string, string | boolean>) {
   const [{ OperatorCredentials }, { SharedSessions }] = await Promise.all([import('./codex/operator-credentials.js'), import('./codex/shared-sessions.js')]);
   const sharedSessions = new SharedSessions();
   const operatorCredentials = new OperatorCredentials(stateDir());
-  const srv = await startServer({ bus, port, token, operatorCredentials, sharedSessions, approvalTimeoutSec, webDir: webDir() });
+  const shellQuote = (value: string) => process.platform === 'win32' ? `"${value}"` : `'${value.replace(/'/g, "'\\''")}'`;
+  const pairingCommand = `${shellQuote(process.execPath)} ${shellQuote(resolve(process.argv[1]))} pair`;
+  const srv = await startServer({ bus, port, token, operatorCredentials, sharedSessions, pairingCommand, approvalTimeoutSec, webDir: webDir() });
   try {
     writeAtomically(join(stateDir(), 'port'), `${new URL(srv.url).port}\n`);
   } catch (error) {
@@ -155,6 +157,7 @@ Usage:
   agentmast install-hooks [--codex|--zcode|--antigravity] [--project]
   agentmast uninstall-hooks [--codex|--zcode|--antigravity] [--project]
   agentmast telegram setup                       pair a private Telegram chat
+  agentmast pair <six-digit-code>                 pair this browser once
   agentmast operator-token issue|revoke           manage the local operator credential
 
 Coming next: policy test, run -- <cmd>, bench
@@ -167,6 +170,16 @@ const commands: Record<string, () => Promise<void> | void> = {
   demo: () => cmdDemo(flags),
   'install-hooks': () => cmdHooks(flags, true),
   'uninstall-hooks': () => cmdHooks(flags, false),
+  pair: async () => {
+    if (positional.length !== 1 || !/^\d{6}$/.test(positional[0])) throw new Error('Expected a six-digit pairing code');
+    const { readDaemonPort, readToken } = await import('./local-state.js');
+    const response = await fetch(`http://127.0.0.1:${readDaemonPort()}/api/operator/pairing/confirm`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-agentdeck-token': readToken() },
+      body: JSON.stringify({ code: positional[0] }), signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) throw new Error('Pairing failed or expired. Start again in the browser.');
+    console.log('Browser paired. Return to AgentMast.');
+  },
   'operator-token': async () => {
     if (positional.length !== 1 || (positional[0] !== 'issue' && positional[0] !== 'revoke')) throw new Error('Expected operator-token issue or revoke');
     const [{ OperatorCredentials }, { stateDir }] = await Promise.all([import('./codex/operator-credentials.js'), import('./local-state.js')]);

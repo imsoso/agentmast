@@ -5,9 +5,7 @@ type Thread = { id: string; cwd: string; status: 'open' | 'running' | 'disconnec
 type Approval = { id: string; threadId: string; status: 'pending' | 'submitting' | 'expiring'; view: { command?: string; cwd?: string; reason?: string; contextComplete: boolean; network?: { host: string; protocol: string }; available: string[] } };
 type Snapshot = { threads: Thread[]; approvals: Approval[] };
 
-export function ManagedCodex() {
-  const [inputToken, setInputToken] = useState('');
-  const [token, setToken] = useState('');
+export function ManagedCodex({ token, onConnectionChange }: { token: string; onConnectionChange: (connected: boolean) => void }) {
   const [connected, setConnected] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot>({ threads: [], approvals: [] });
   const [cwd, setCwd] = useState('');
@@ -28,13 +26,14 @@ export function ManagedCodex() {
         if (!disposed && message.type === 'snapshot' && Array.isArray(message.threads) && Array.isArray(message.approvals)) {
           setSnapshot({ threads: message.threads, approvals: message.approvals });
           setConnected(true);
+          onConnectionChange(true);
           setError('');
         }
       } catch { if (!disposed) setError('Invalid response from daemon.'); }
     };
-    ws.onclose = () => { if (!disposed) { setConnected(false); setSnapshot({ threads: [], approvals: [] }); setError('Connection closed. Check the operator credential and reconnect.'); } };
+    ws.onclose = () => { if (!disposed) { setConnected(false); onConnectionChange(false); setSnapshot({ threads: [], approvals: [] }); setError('Connection closed. Check the operator credential and reconnect.'); } };
     return () => { disposed = true; ws.close(); };
-  }, [token]);
+  }, [token, onConnectionChange]);
 
   async function post(path: string, body: unknown) {
     setError('');
@@ -47,14 +46,10 @@ export function ManagedCodex() {
     finally { setBusy(false); }
   }
 
-  return <details className="panel mb-4 rounded-xl p-4">
-    <summary className="cursor-pointer text-sm font-semibold text-zinc-100">Codex conversation</summary>
-    {!connected ? <div className="mt-3 space-y-2 text-sm">
-      <p className="text-zinc-400">Enter the local operator credential to access Codex conversations.</p>
-      <div className="flex gap-2"><input type="password" autoComplete="off" aria-label="Operator credential" value={inputToken} onChange={event => setInputToken(event.target.value)} className="min-w-0 flex-1 rounded bg-zinc-900 p-2" />
-        <button className="rounded bg-zinc-700 px-3" onClick={() => { setToken(''); setTimeout(() => setToken(inputToken.trim()), 0); }}>Connect</button></div>
-      <p className="text-xs text-zinc-500">Create or rotate a credential with <code>agentmast operator-token issue</code>.</p>
-    </div> : <div className="mt-3 space-y-4 text-sm">
+  if (!token) return null;
+  return <section aria-label="Managed Codex sessions" className="mt-4 space-y-4">
+    {connected ? <div className="space-y-4 text-sm">
+
       <div className="flex gap-2"><input aria-label="Working directory" value={cwd} onChange={event => setCwd(event.target.value)} placeholder="Absolute working directory" className="min-w-0 flex-1 rounded bg-zinc-900 p-2" />
         <button disabled={busy || !cwd} className="rounded bg-zinc-700 px-3 disabled:opacity-40" onClick={() => void run(async () => { await post('/api/managed/threads', { cwd }); setCwd(''); })}>New</button></div>
       <div className="flex gap-2"><input aria-label="Existing thread ID" value={threadId} onChange={event => setThreadId(event.target.value)} placeholder="Existing thread ID" className="min-w-0 flex-1 rounded bg-zinc-900 p-2" />
@@ -78,7 +73,6 @@ export function ManagedCodex() {
         <div className="flex gap-2"><textarea aria-label={`Message for ${thread.id}`} value={drafts[thread.id] ?? ''} onChange={event => setDrafts(previous => ({ ...previous, [thread.id]: event.target.value }))} className="min-w-0 flex-1 rounded bg-zinc-900 p-2" rows={2} />
           <button disabled={busy || thread.status !== 'open' || !drafts[thread.id]?.trim()} className="rounded bg-emerald-800 px-3 disabled:opacity-40" onClick={() => void run(async () => { await post(`/api/managed/threads/${thread.id}/messages`, { text: drafts[thread.id] }); setDrafts(previous => ({ ...previous, [thread.id]: '' })); })}>Send</button></div>
       </div>)}
-    </div>}
-    {error && <p role="alert" className="mt-2 text-sm text-amber-300">{error}</p>}
-  </details>;
+    </div> : error && <p role="alert" className="text-sm text-amber-300">{error}</p>}
+  </section>;
 }

@@ -17,11 +17,13 @@ interface Props {
   shortcutApprovalId?: string;
   focusedApproval?: string;
   onApprovalFocused?: () => void;
+  onCodexApprove?: (sessionId: string) => void;
+  codexApproveUnavailable?: boolean;
 }
 
 const TOKEN_LABELS = { input: 'Input', output: 'Output', cacheRead: 'Cache read', cacheCreation: 'Cache write' };
 
-export function SessionCard({ session, approvals, inputRequests, onAnswerInput, connected, now, compact, onDecide, shortcutApprovalId, focusedApproval, onApprovalFocused }: Props) {
+export function SessionCard({ session, approvals, inputRequests, onAnswerInput, connected, now, compact, onDecide, shortcutApprovalId, focusedApproval, onApprovalFocused, onCodexApprove, codexApproveUnavailable }: Props) {
   const st = STATUS[session.status];
   const reduceMotion = useReducedMotion();
   const waiting = session.status === 'waiting_approval';
@@ -123,7 +125,11 @@ export function SessionCard({ session, approvals, inputRequests, onAnswerInput, 
       {terminal && (
         <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-orange-500/25 bg-orange-400/5 px-3.5 py-3 text-sm text-orange-200">
           <Icon name="terminal" className="mt-0.5 size-4 shrink-0 text-orange-300" />
-          <p>Respond to the permission prompt {session.kind === 'codex' || session.kind === 'zcode' ? `in ${KIND_LABEL[session.kind]}` : 'in your terminal'}.</p>
+          <div>
+            <p>Respond to the permission prompt {session.kind === 'codex' || session.kind === 'zcode' ? `in ${KIND_LABEL[session.kind]}` : 'in your terminal'}.</p>
+            {session.kind === 'codex' && onCodexApprove && <button type="button" disabled={!connected} className="deck-button mt-2" onClick={() => onCodexApprove(session.id)}>Approve in AgentMast</button>}
+            {session.kind === 'codex' && codexApproveUnavailable && <p role="status" className="mt-2 text-xs">暂不支持在网页审批此会话，请在 Codex 中处理。</p>}
+          </div>
         </div>
       )}
 

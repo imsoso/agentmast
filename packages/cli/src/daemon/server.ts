@@ -10,6 +10,7 @@ import { ApprovalRouting } from './approval-routing.js';
 import type { Bus } from './bus.js';
 import { ZCodeApprovals, type HookApproval } from './zcode-approvals.js';
 import { InputRequests, parseQuestions } from './input-requests.js';
+import { OperatorPairing } from '../codex/operator-pairing.js';
 import type { OperatorCredentials } from '../codex/operator-credentials.js';
 import type { SharedSessions } from '../codex/shared-sessions.js';
 
@@ -19,6 +20,7 @@ export interface ServerOptions {
   token?: string;
   operatorCredentials?: OperatorCredentials;
   sharedSessions?: SharedSessions;
+  pairingCommand?: string;
   approvalTimeoutSec?: number;
   host?: string;
   /** directory with the built web UI (index.html) */
@@ -91,6 +93,7 @@ function readDecision(approvalId: unknown, value: unknown): Pick<Decision, 'appr
 
 export function startServer(opts: ServerOptions) {
   const { bus } = opts;
+  const pairing = opts.operatorCredentials ? new OperatorPairing(opts.operatorCredentials) : undefined;
   const routing = new ApprovalRouting(bus);
   const inputs = new InputRequests(bus);
   const unsubscribeInputLifecycle = bus.subscribe(msg => {
@@ -120,6 +123,33 @@ export function startServer(opts: ServerOptions) {
       const tokenAuth = validToken(req.headers['x-agentdeck-token'], opts.token);
       const originAuth = isAllowedOrigin(req.headers.origin, port);
       if (req.headers.origin && !originAuth) return send(res, 403, { error: 'origin not allowed' });
+      if (path.startsWith('/api/operator/pairing/')) {
+        res.setHeader('cache-control', 'no-store');
+        if (!pairing || req.method !== 'POST') return send(res, 404, { error: 'not found' });
+        if (path === '/api/operator/pairing/confirm' ? !tokenAuth : !originAuth) return send(res, 403, { error: 'authentication required' });
+        if (!(req.headers['content-type'] ?? '').includes('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
+        try {
+          const value = await readJson<unknown>(req, 1024);
+          if (!value || typeof value !== 'object' || Array.isArray(value)) return send(res, 400, { error: 'invalid request' });
+          const data = value as Record<string, unknown>;
+          if (path === '/api/operator/pairing/begin' && Object.keys(data).length === 0) {
+            const challenge = pairing.begin();
+            return send(res, 200, { ...challenge, command: `${opts.pairingCommand ?? 'agentmast pair'} ${challenge.code}` });
+          }
+          if (path === '/api/operator/pairing/confirm' && Object.keys(data).length === 1 && typeof data.code === 'string') {
+            return pairing.confirm(data.code) ? send(res, 200, { ok: true }) : send(res, 404, { error: 'pairing not found or expired' });
+          }
+          if (path === '/api/operator/pairing/cancel' && Object.keys(data).length === 1 && typeof data.id === 'string') {
+            pairing.cancel(data.id);
+            return send(res, 204);
+          }
+          if (path === '/api/operator/pairing/claim' && Object.keys(data).length === 1 && typeof data.id === 'string') {
+            const result = pairing.claim(data.id);
+            return send(res, result.status === 'approved' ? 200 : result.status === 'waiting' ? 202 : 410, result);
+          }
+        } catch { return send(res, 400, { error: 'pairing request failed' }); }
+        return send(res, 400, { error: 'invalid request' });
+      }
       if (path === '/api/managed' || path.startsWith('/api/managed/')) {
         res.setHeader('cache-control', 'no-store');
         if (!opts.operatorCredentials?.verify(req.headers['x-agentmast-operator-token'])) return send(res, 403, { error: 'authentication required' });
@@ -459,6 +489,7 @@ export function startServer(opts: ServerOptions) {
         inputs,
         close: () => {
           clearInterval(heartbeat);
+          pairing?.close();
           void opts.sharedSessions?.close().catch(() => {});
           routing.close();
           clearTimeout(inputDisconnectTimer);

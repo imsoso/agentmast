@@ -147,3 +147,34 @@ if(m.id==='approval'){send({method:'serverRequest/resolved',params:{threadId:'${
     expect(publicState).not.toContain(id);
   } finally { ws.terminate(); await sessions.close(); server.close(); bus.reset(); rmSync(directory,{recursive:true,force:true}); }
 }, 15_000);
+
+it('pairs only after local confirmation and delivers the credential once', async ({ skip }) => {
+  const directory = mkdtempSync(join(tmpdir(), 'agentmast-pair-http-'));
+  const credentials = new OperatorCredentials(directory);
+  const bus = new Bus({ mode: 'live' });
+  let server: Awaited<ReturnType<typeof startServer>>;
+  try { server = await startServer({ bus, port: 0, token: 'hook-token', operatorCredentials: credentials, pairingCommand: 'test-agent pair' }); }
+  catch (error) {
+    rmSync(directory, { recursive: true, force: true });
+    if ((error as NodeJS.ErrnoException).code === 'EPERM') return skip();
+    throw error;
+  }
+  try {
+    const post = (path: string, body: unknown, headers: Record<string, string> = {}) => fetch(`${server.url}${path}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body),
+    });
+    expect((await post('/api/operator/pairing/begin', {})).status).toBe(403);
+    expect((await post('/api/operator/pairing/begin', {}, { origin: 'http://evil.example' })).status).toBe(403);
+    const started = await post('/api/operator/pairing/begin', {}, { origin: server.url });
+    expect(started.headers.get('cache-control')).toBe('no-store');
+    const challenge = await started.json() as { id: string; code: string; command: string };
+    expect(challenge.command).toBe(`test-agent pair ${challenge.code}`);
+    expect((await post('/api/operator/pairing/claim', { id: challenge.id }, { origin: server.url })).status).toBe(202);
+    expect((await post('/api/operator/pairing/confirm', { code: challenge.code }, { origin: server.url })).status).toBe(403);
+    expect((await post('/api/operator/pairing/confirm', { code: challenge.code }, { 'x-agentdeck-token': 'hook-token' })).status).toBe(200);
+    const claimed = await post('/api/operator/pairing/claim', { id: challenge.id }, { origin: server.url });
+    const body = await claimed.json() as { token: string };
+    expect(credentials.verify(body.token)).toBe(true);
+    expect((await post('/api/operator/pairing/claim', { id: challenge.id }, { origin: server.url })).status).toBe(410);
+  } finally { server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true }); }
+});

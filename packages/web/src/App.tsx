@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { DecisionAction, Session } from '@agentdeck/shared';
 import type { OnDecide } from './components/ApprovalList';
 import { ManagedCodex } from './components/ManagedCodex';
+import { OperatorPairingDialog } from './components/OperatorPairingDialog';
 import { Header } from './components/Header';
 import { Icon } from './components/Icon';
 import { PhoneMock } from './components/PhoneMock';
@@ -16,6 +17,27 @@ import { useDeck } from './ws';
 
 export function App() {
   const { state, send, dismissToast } = useDeck();
+  const [operatorToken, setOperatorToken] = useState(() => {
+    try { return window.localStorage.getItem('agentmast.operator-token') ?? ''; } catch { return ''; }
+  });
+  const [managedConnected, setManagedConnected] = useState(false);
+  const [pairingSession, setPairingSession] = useState<string>();
+  const [unsupportedApprovals, setUnsupportedApprovals] = useState<Record<string, boolean>>({});
+  const showUnsupported = useCallback((id: string) => setUnsupportedApprovals(previous => ({ ...previous, [id]: true })), []);
+  const requestCodexApprove = useCallback((id: string) => {
+    if (!managedConnected) setPairingSession(id);
+    else showUnsupported(id);
+  }, [managedConnected, showUnsupported]);
+  const dismissPairing = useCallback(() => {
+    if (pairingSession) showUnsupported(pairingSession);
+    setPairingSession(undefined);
+  }, [pairingSession, showUnsupported]);
+  const finishPairing = useCallback((value: string) => {
+    try { window.localStorage.setItem('agentmast.operator-token', value); } catch { /* memory-only when storage is unavailable */ }
+    setOperatorToken(value);
+    if (pairingSession) showUnsupported(pairingSession);
+    setPairingSession(undefined);
+  }, [pairingSession, showUnsupported]);
   const [showPhone, setShowPhone] = useState(true);
   const [now, setNow] = useState(Date.now);
   const [focusedApproval, setFocusedApproval] = useState<string>();
@@ -75,7 +97,8 @@ export function App() {
       onAnswerInput={(id, answers) => send({ type: 'answer_input', id, answers })}
       shortcutApprovalId={shortcutApproval?.id}
       connected={state.connected} now={now} compact={!demo} onDecide={decide}
-      focusedApproval={focusedApproval} onApprovalFocused={clearApprovalFocus} />
+      focusedApproval={focusedApproval} onApprovalFocused={clearApprovalFocus}
+      onCodexApprove={demo ? undefined : requestCodexApprove} codexApproveUnavailable={!!unsupportedApprovals[session.id]} />
   );
   const datasets = Object.values(state.datasets);
   const dataset = datasets.find(item => item.metric === 'cost_usd' && item.measured)
@@ -88,7 +111,6 @@ export function App() {
         onTogglePhone={togglePhone} onRestart={restart} notifications={notifications} />
       <main className="deck-grid" data-mode={state.mode}>
         <section aria-labelledby="sessions-title" className="min-w-0">
-          {!demo && <ManagedCodex />}
           <div className="mb-4 flex items-baseline justify-between gap-3 border-b border-zinc-800/80 pb-3.5">
             <h2 id="sessions-title" className="text-2xl font-semibold tracking-tight">Sessions</h2>
             <span className="tabular font-mono text-xs text-zinc-400">{sessions.length} total</span>
@@ -115,6 +137,7 @@ export function App() {
               </div>
             </div>
           )}
+          {!demo && <ManagedCodex token={operatorToken} onConnectionChange={setManagedConnected} />}
         </section>
 
         <aside aria-label="Usage and approval preview" className="min-w-0 space-y-4">
@@ -131,6 +154,7 @@ export function App() {
         </aside>
       </main>
       <Toasts toasts={state.toasts} onDismiss={dismissToast} />
+      {pairingSession && <OperatorPairingDialog onPaired={finishPairing} onDismiss={dismissPairing} />}
     </MotionConfig>
   );
 }

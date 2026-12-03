@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, unlinkSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { writeAtomically } from '../local-state.js';
 
@@ -27,19 +27,33 @@ export class OperatorCredentials {
     }
   }
 
+  /** Used only after a local pairing confirmation, never by a public endpoint. */
+  loadOrIssue(): string {
+    const token = this.read();
+    if (token) return token;
+    try { lstatSync(this.path); throw new Error('Invalid operator credential file'); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    return this.issue();
+  }
+
   verify(token: unknown): boolean {
     if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return false;
+    const stored = this.read();
+    return stored !== undefined && timingSafeEqual(Buffer.from(token, 'ascii'), Buffer.from(stored, 'ascii'));
+  }
+
+  private read(): string | undefined {
     let fd: number | undefined;
     try {
       fd = openSync(this.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
       const info = fstatSync(fd);
       if (!info.isFile() || info.size !== 65 || (process.platform !== 'win32' && ((info.mode & 0o077) !== 0
-        || (process.getuid && info.uid !== process.getuid())))) return false;
+        || (process.getuid && info.uid !== process.getuid())))) return;
       const stored = readFileSync(fd, 'utf8');
-      if (!/^[a-f0-9]{64}\n$/.test(stored)) return false;
-      return timingSafeEqual(Buffer.from(token, 'ascii'), Buffer.from(stored.slice(0, 64), 'ascii'));
+      if (!/^[a-f0-9]{64}\n$/.test(stored)) return;
+      return stored.slice(0, 64);
     } catch {
-      return false;
+      return;
     } finally {
       if (fd !== undefined) closeSync(fd);
     }

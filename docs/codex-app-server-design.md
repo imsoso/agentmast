@@ -40,7 +40,7 @@ flowchart LR
 
 现有 `GET /api/state` 无需令牌，网页 WebSocket 可通过 Origin 校验接入。受控会话的快照、事件订阅、审批或题目正文，以及创建或恢复线程、启动或中断 turn、提交审批或答案等操作，都须验证操作者凭据。HTTP 和 WebSocket 都保留 Host / Origin 校验。现有未鉴权的快照及事件流不得携带受控内容。Telegram 须校验已配对的操作者和回调所属的原消息。
 
-使用 `agentmast operator-token issue` 在本机终端签发或轮换凭据，使用 `agentmast operator-token revoke` 撤销；凭据以仅所有者可读写的文件保存在 AgentMast 状态目录中，不从公开页面、静态资源或未鉴权接口取得。受控 HTTP 请求使用 `x-agentmast-operator-token`，受控 WebSocket 首条消息发送凭据，未认证前不推送状态。凭据用于阻止未持有凭据的调用方。能读取同一凭据的同账号进程具有相应访问能力。daemon 按入口校验允许的业务字段和目标线程，构造上游 RPC，拒绝客户端传入的原始 RPC 或权限覆盖参数。
+用户在会话审批处按需发起一次性配对：网页显示短时有效的配对码，在本机终端执行网页展示的配对命令后，浏览器通过一次性能力令牌领取凭据并保存。使用 `agentmast operator-token revoke` 撤销；凭据以仅所有者可读写的文件保存在 AgentMast 状态目录中，不从公开页面、静态资源或未鉴权接口直接取得。受控 HTTP 请求使用 `x-agentmast-operator-token`，受控 WebSocket 首条消息发送凭据，未认证前不推送状态。凭据用于阻止未持有凭据的调用方。能读取同一凭据的同账号进程具有相应访问能力。daemon 按入口校验允许的业务字段和目标线程，构造上游 RPC，拒绝客户端传入的原始 RPC 或权限覆盖参数。
 
 ## 审批与问题
 

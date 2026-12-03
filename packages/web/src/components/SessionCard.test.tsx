@@ -26,3 +26,11 @@ it('does not show a native fallback hint while a web answer form is available', 
   expect(html).toContain('Send answer');
   expect(html).not.toContain('Open this conversation in Claude Code');
 });
+
+it('keeps Codex authorization next to the session approval and explains an unavailable request', () => {
+  const html = renderToStaticMarkup(<SessionCard session={{ ...session, status: 'waiting_terminal', pendingInputCount: 0 }} approvals={[]} inputRequests={[]} connected now={2} onDecide={() => {}} onAnswerInput={() => {}} onCodexApprove={() => {}} codexApproveUnavailable />);
+  expect(html).toContain('Approve in AgentMast');
+  expect(html).toContain('暂不支持在网页审批此会话');
+  const unrelated = renderToStaticMarkup(<SessionCard session={{ ...session, kind: 'zcode', status: 'waiting_terminal', pendingInputCount: 0 }} approvals={[]} inputRequests={[]} connected now={2} onDecide={() => {}} onAnswerInput={() => {}} onCodexApprove={() => {}} codexApproveUnavailable />);
+  expect(unrelated).not.toContain('Approve in AgentMast');
+});
