@@ -1,7 +1,10 @@
-type Change = { path: string; operation: string; diff: string };
-export type ManagedApproval = { id: string; threadId: string; contextHash?: string; status: 'pending' | 'submitting' | 'expiring'; view: { kind: 'command' | 'file'; command?: string; cwd?: string; reason?: string; contextComplete: boolean; network?: { host: string; protocol: string }; changes?: Change[]; available: string[] } };
+import { useState } from 'react';
 
-export function ManagedApprovalCard({ approval, busy, onDecide }: { approval: ManagedApproval; busy: boolean; onDecide: (decision: string, contextHash?: string) => void }) {
+type Change = { path: string; operation: string; diff: string };
+export type ManagedApproval = { id: string; threadId: string; contextHash?: string; status: 'pending' | 'submitting' | 'expiring'; view: { kind: 'command' | 'file' | 'permission'; command?: string; cwd?: string; reason?: string; environmentId?: string; choices?: Array<{ id: string; kind: 'network' | 'read' | 'write'; path?: string }>; contextComplete: boolean; network?: { host: string; protocol: string }; changes?: Change[]; available: string[] } };
+
+export function ManagedApprovalCard({ approval, busy, onDecide }: { approval: ManagedApproval; busy: boolean; onDecide: (decision: string, contextHash?: string, selection?: string[], scope?: string) => void }) {
+  if (approval.view.kind === 'permission') return <PermissionApprovalCard approval={approval} busy={busy} onDecide={onDecide} />;
   const canApprove = approval.view.contextComplete && (approval.view.kind !== 'file' || !!approval.contextHash);
   return <div className="space-y-2 rounded border border-amber-500 p-3">
     <strong>{approval.view.kind === 'file' ? 'File update approval' : 'Command approval'} · {approval.status}</strong>
@@ -12,5 +15,29 @@ export function ManagedApprovalCard({ approval, busy, onDecide }: { approval: Ma
     {approval.view.network && <p className="break-all">Network: {approval.view.network.protocol} · {approval.view.network.host}</p>}
     {!canApprove && <p>Approval is unavailable because the full context is missing.</p>}
     <div className="flex flex-wrap gap-2">{approval.view.available.filter(choice => !['accept', 'acceptForSession'].includes(choice) || canApprove).map(choice => <button key={choice} disabled={busy || approval.status !== 'pending'} className="rounded bg-zinc-700 px-3 py-1 disabled:opacity-40" onClick={() => onDecide(choice, approval.contextHash)}>{choice === 'acceptForSession' && approval.view.kind === 'file' ? 'Allow these files for this session' : ({ accept: 'Allow once', acceptForSession: 'Allow for session', decline: 'Deny', cancel: 'Cancel' } as Record<string, string>)[choice]}</button>)}</div>
+  </div>;
+}
+
+function PermissionApprovalCard({ approval, busy, onDecide }: { approval: ManagedApproval; busy: boolean; onDecide: (decision: string, contextHash?: string, selection?: string[], scope?: string) => void }) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const choices = approval.view.choices ?? [];
+  const canGrant = approval.view.contextComplete && !!approval.contextHash && selected.length > 0 && approval.view.available.includes('grant');
+  return <div className="space-y-2 rounded border border-amber-500 p-3">
+    <strong>Permission request · {approval.status}</strong>
+    {approval.view.cwd && <p>Working directory: <code className="break-all">{approval.view.cwd}</code></p>}
+    {approval.view.environmentId && <p>Environment: <code className="break-all">{approval.view.environmentId}</code></p>}
+    {approval.view.reason && <p className="whitespace-pre-wrap break-words">{approval.view.reason}</p>}
+    {approval.view.contextComplete ? choices.map(choice => <label key={choice.id} className="flex items-start gap-2">
+      <input type="checkbox" checked={selected.includes(choice.id)} disabled={busy || approval.status !== 'pending'} onChange={event => {
+        const checked = event.target.checked;
+        setSelected(previous => checked ? [...previous, choice.id] : previous.filter(id => id !== choice.id));
+      }} />
+      <span className="break-all">{choice.kind === 'network' ? 'Network access' : `${choice.kind === 'read' ? 'Read' : 'Write'}: ${choice.path}`}</span>
+    </label>) : <p>Permission details are incomplete; granting is unavailable.</p>}
+    <p className="text-xs text-zinc-400">Selected permissions apply to this turn only.</p>
+    <div className="flex gap-2">
+      <button disabled={busy || approval.status !== 'pending' || !canGrant} className="rounded bg-zinc-700 px-3 py-1 disabled:opacity-40" onClick={() => onDecide('grant', approval.contextHash, selected, 'turn')}>Grant selected for this turn</button>
+      {approval.view.available.includes('decline') && <button disabled={busy || approval.status !== 'pending'} className="rounded bg-zinc-700 px-3 py-1 disabled:opacity-40" onClick={() => onDecide('decline')}>Deny all</button>}
+    </div>
   </div>;
 }

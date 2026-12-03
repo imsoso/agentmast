@@ -220,9 +220,10 @@ export function startServer(opts: ServerOptions) {
               await opts.sharedSessions.send(messageRoute[1], data.text);
               return send(res, 202, { ok: true });
             }
-            if (decisionRoute && typeof data.decision === 'string' && Object.keys(data).every(key => key === 'decision' || key === 'contextHash')
-              && (data.contextHash === undefined || typeof data.contextHash === 'string')) {
-              const result = opts.sharedSessions.decide(decisionRoute[1], decisionRoute[2], data.decision, data.contextHash);
+            if (decisionRoute && typeof data.decision === 'string' && Object.keys(data).every(key => ['decision', 'contextHash', 'selection', 'scope'].includes(key))
+              && (data.contextHash === undefined || typeof data.contextHash === 'string')
+              && (data.selection === undefined || Array.isArray(data.selection)) && (data.scope === undefined || typeof data.scope === 'string')) {
+              const result = opts.sharedSessions.decide(decisionRoute[1], decisionRoute[2], data.decision, data.contextHash, data.selection, data.scope);
               return send(res, result === 'submitted' ? 202 : 409, { result });
             }
           } catch { return send(res, 400, { error: 'request could not be completed' }); }

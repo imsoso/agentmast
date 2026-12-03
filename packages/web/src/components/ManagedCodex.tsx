@@ -57,13 +57,13 @@ export function ManagedCodex({ token, onConnectionChange }: { token: string; onC
       <div className="flex gap-2"><input aria-label="Existing thread ID" value={threadId} onChange={event => setThreadId(event.target.value)} placeholder="Existing thread ID" className="min-w-0 flex-1 rounded bg-zinc-900 p-2" />
         <button disabled={busy || !threadId} className="rounded bg-zinc-700 px-3 disabled:opacity-40" onClick={() => void run(async () => { await post('/api/managed/resume', { threadId: threadId.trim() }); setThreadId(''); })}>Resume</button></div>
       <p className="text-xs text-zinc-400">Before resuming, stop using that thread in other Codex clients. Active turns cannot be attached safely.</p>
-      <p className="text-xs text-zinc-400">Command approvals, supported file updates and blocking questions are available. Other requests interrupt the turn.</p>
+      <p className="text-xs text-zinc-400">Command approvals, supported file updates, permission requests and blocking questions are available. Other requests interrupt the turn.</p>
       {snapshot.threads.map(thread => <div key={thread.id} className="space-y-2 rounded border border-zinc-700 p-3">
         <p className="break-all font-mono text-xs text-zinc-400">{thread.cwd} · {thread.id} · {thread.status}{thread.result ? ` · ${thread.result}` : ''}</p>
         {thread.notice && <p className="text-amber-300">{thread.notice}</p>}
         <div className="max-h-80 space-y-2 overflow-auto">{thread.messages.map((message, index) => <div key={index}><strong>{message.role === 'user' ? 'You' : 'Codex'}</strong><pre className="whitespace-pre-wrap break-words font-sans">{message.text}</pre></div>)}</div>
         {snapshot.approvals.filter(approval => approval.threadId === thread.id).map(approval => <ManagedApprovalCard key={approval.id} approval={approval} busy={busy}
-          onDecide={(decision, contextHash) => void run(() => post(`/api/managed/threads/${thread.id}/approvals/${approval.id}`, { decision, ...(contextHash ? { contextHash } : {}) }))} />)}
+          onDecide={(decision, contextHash, selection, scope) => void run(() => post(`/api/managed/threads/${thread.id}/approvals/${approval.id}`, { decision, ...(contextHash ? { contextHash } : {}), ...(selection ? { selection } : {}), ...(scope ? { scope } : {}) }))} />)}
         {snapshot.inputs.filter(input => input.threadId === thread.id).map(input => <ManagedQuestions key={input.id} request={input} busy={busy} onAnswer={async answers => {
           setBusy(true);
           try { await post(`/api/managed/threads/${thread.id}/questions/${input.id}`, { answers }); }

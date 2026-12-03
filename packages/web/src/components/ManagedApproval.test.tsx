@@ -16,3 +16,15 @@ it('shows the complete diff and only offers approval with an exact review hash',
   expect(render({ ...approval, contextHash:undefined })).not.toContain('Allow these files for this session');
   expect(render({ ...approval, view:{ ...approval.view, contextComplete:false } })).not.toContain('Allow once');
 });
+
+it('displays requested permissions and requires an explicit selection', () => {
+  const approval: ManagedApproval = { id:'approval', threadId:'thread', status:'pending', contextHash:'a'.repeat(64), view:{ kind:'permission', cwd:'/workspace', environmentId:'local', contextComplete:true, available:['grant','decline'], choices:[{id:'network',kind:'network'},{id:'read:1',kind:'read',path:'/workspace/a'},{id:'write:2',kind:'write',path:'/workspace/b'}] } };
+  const html = renderToStaticMarkup(<ManagedApprovalCard approval={approval} busy={false} onDecide={() => {}} />);
+  expect(html).toContain('Network access');
+  expect(html).toContain('Read: /workspace/a');
+  expect(html).toContain('Write: /workspace/b');
+  expect(html).toContain('Environment:');
+  expect(html).toContain('this turn only');
+  expect(html).toMatch(/<button disabled=""[^>]*>Grant selected for this turn/);
+  expect(html).toContain('Deny all');
+});

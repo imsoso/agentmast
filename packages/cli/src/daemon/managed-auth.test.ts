@@ -105,7 +105,7 @@ it('only accepts authenticated session creation with the cwd field', async ({ sk
       method:'POST', headers:{ 'content-type':'application/json', origin:server.url, 'x-agentmast-operator-token':token }, body:JSON.stringify({decision:'accept',contextHash:hash}),
     });
     expect(decisionResponse.status).toBe(202);
-    expect(decisions).toEqual([['fixture','approval','accept',hash]]);
+    expect(decisions).toEqual([['fixture','approval','accept',hash,undefined,undefined]]);
   } finally { server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true }); }
 }, 10_000);
 
