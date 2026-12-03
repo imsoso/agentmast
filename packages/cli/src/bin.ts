@@ -63,7 +63,9 @@ async function cmdUp(flags: Record<string, string | boolean>) {
   if (benchmark) bus.addDataset(benchmark);
   const approvalTimeoutSec = flags['approval-timeout'] === undefined ? undefined : Number(flags['approval-timeout']);
   if (flags['approval-timeout'] === true) throw new Error('Expected seconds after --approval-timeout');
-  const srv = await startServer({ bus, port, token, approvalTimeoutSec, webDir: webDir() });
+  const { OperatorCredentials } = await import('./codex/operator-credentials.js');
+  const operatorCredentials = new OperatorCredentials(stateDir());
+  const srv = await startServer({ bus, port, token, operatorCredentials, approvalTimeoutSec, webDir: webDir() });
   try {
     writeAtomically(join(stateDir(), 'port'), `${new URL(srv.url).port}\n`);
   } catch (error) {
@@ -142,6 +144,7 @@ Usage:
   agentmast install-hooks [--codex|--zcode|--antigravity] [--project]
   agentmast uninstall-hooks [--codex|--zcode|--antigravity] [--project]
   agentmast telegram setup                       pair a private Telegram chat
+  agentmast operator-token issue|revoke           manage the local operator credential
 
 Coming next: policy test, run -- <cmd>, bench
 `);
@@ -153,6 +156,13 @@ const commands: Record<string, () => Promise<void> | void> = {
   demo: () => cmdDemo(flags),
   'install-hooks': () => cmdHooks(flags, true),
   'uninstall-hooks': () => cmdHooks(flags, false),
+  'operator-token': async () => {
+    if (positional.length !== 1 || (positional[0] !== 'issue' && positional[0] !== 'revoke')) throw new Error('Expected operator-token issue or revoke');
+    const [{ OperatorCredentials }, { stateDir }] = await Promise.all([import('./codex/operator-credentials.js'), import('./local-state.js')]);
+    const credentials = new OperatorCredentials(stateDir());
+    if (positional[0] === 'issue') console.log(credentials.issue());
+    else { credentials.revoke(); console.log('Operator credential revoked.'); }
+  },
   telegram: async () => {
     if (positional[0] !== 'setup') return help();
     await (await import('./telegram/pairing.js')).setupTelegram();

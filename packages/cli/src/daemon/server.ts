@@ -10,11 +10,13 @@ import { ApprovalRouting } from './approval-routing.js';
 import type { Bus } from './bus.js';
 import { ZCodeApprovals, type HookApproval } from './zcode-approvals.js';
 import { InputRequests, parseQuestions } from './input-requests.js';
+import type { OperatorCredentials } from '../codex/operator-credentials.js';
 
 export interface ServerOptions {
   bus: Bus;
   port: number;
   token?: string;
+  operatorCredentials?: OperatorCredentials;
   approvalTimeoutSec?: number;
   host?: string;
   /** directory with the built web UI (index.html) */
@@ -116,6 +118,12 @@ export function startServer(opts: ServerOptions) {
       const tokenAuth = validToken(req.headers['x-agentdeck-token'], opts.token);
       const originAuth = isAllowedOrigin(req.headers.origin, port);
       if (req.headers.origin && !originAuth) return send(res, 403, { error: 'origin not allowed' });
+      if (path === '/api/managed' || path.startsWith('/api/managed/')) {
+        res.setHeader('cache-control', 'no-store');
+        if (!opts.operatorCredentials?.verify(req.headers['x-agentmast-operator-token'])) return send(res, 403, { error: 'authentication required' });
+        if (req.method === 'GET' && path === '/api/managed/state') return send(res, 200, { threads: [], approvals: [] });
+        return send(res, 404, { error: 'not found' });
+      }
       if (req.method === 'POST' && (path === '/api/events' || path === '/api/approvals' || path === '/api/input-requests' ? !tokenAuth : !originAuth)) return send(res, 403, { error: 'authentication required' });
       if (req.method === 'POST' && !(req.headers['content-type'] ?? '').includes('application/json')) {
         return send(res, 415, { error: 'content-type must be application/json' });
@@ -265,16 +273,53 @@ export function startServer(opts: ServerOptions) {
   }
 
   const wss = new WebSocketServer({ noServer: true });
+  const managedWss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
   server.on('upgrade', (req, socket, head) => {
     const port = (server.address() as import('node:net').AddressInfo).port;
     const origin = isAllowedOrigin(req.headers.origin, port);
     const token = validToken(req.headers['x-agentdeck-token'], opts.token);
+    if (req.url === '/managed/ws') {
+      if (!opts.operatorCredentials || !isAllowedHost(req.headers.host, port) || !origin || managedWss.clients.size >= 16) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      managedWss.handleUpgrade(req, socket, head, ws => managedWss.emit('connection', ws));
+      return;
+    }
     if (!isAllowedHost(req.headers.host, port) || req.url !== '/ws' || (req.headers.origin && !origin) || (!origin && !token)) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
     }
     wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req, origin ? 'web' : 'pty'));
+  });
+
+  managedWss.on('connection', (ws: WebSocket) => {
+    let credential: string | undefined;
+    const authenticationDeadline = setTimeout(() => { if (!credential) ws.terminate(); }, 5000).unref();
+    const revalidate = setInterval(() => {
+      if (credential && !opts.operatorCredentials?.verify(credential)) ws.terminate();
+    }, 1000).unref();
+    ws.on('error', () => { /* close handler cleans up */ });
+    ws.on('message', raw => {
+      if (credential) {
+        if (!opts.operatorCredentials?.verify(credential)) ws.terminate();
+        return;
+      }
+      let message: unknown;
+      try { message = JSON.parse(String(raw)); } catch { ws.terminate(); return; }
+      if (!message || typeof message !== 'object' || Array.isArray(message)
+        || Object.keys(message).length !== 2 || (message as Record<string, unknown>).type !== 'authenticate'
+        || !opts.operatorCredentials?.verify((message as Record<string, unknown>).token)) {
+        ws.terminate(); return;
+      }
+      credential = (message as { token: string }).token;
+      clearTimeout(authenticationDeadline);
+      // No managed content is published until a session manager is connected.
+      ws.send(JSON.stringify({ type: 'snapshot', threads: [], approvals: [] }));
+    });
+    ws.on('close', () => { clearTimeout(authenticationDeadline); clearInterval(revalidate); credential = undefined; });
   });
 
   wss.on('connection', (ws: WebSocket, _req: IncomingMessage, role: 'web' | 'pty') => {
@@ -357,6 +402,8 @@ export function startServer(opts: ServerOptions) {
           inputs.close();
           zcodeApprovals?.close();
           transcripts?.close();
+          for (const ws of managedWss.clients) ws.terminate();
+          managedWss.close();
           wss.close();
           server.close();
         },
