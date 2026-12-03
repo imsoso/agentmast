@@ -184,8 +184,9 @@ export function startServer(opts: ServerOptions) {
           if (!(req.headers['content-type'] ?? '').includes('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
           try {
             const value = await readJson<unknown>(req, 8192);
-            if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1
-              || typeof (value as Record<string, unknown>).threadId !== 'string') return send(res, 400, { error: 'invalid session request' });
+            if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 2
+              || typeof (value as Record<string, unknown>).threadId !== 'string'
+              || (value as Record<string, unknown>).otherClientsStopped !== true) return send(res, 400, { error: 'confirm that other clients have stopped using this thread' });
             const thread = await opts.sharedSessions.resume((value as { threadId: string }).threadId);
             return send(res, 200, { thread });
           } catch { return send(res, 400, { error: 'could not resume session' }); }

@@ -267,3 +267,27 @@ readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.pa
     expect(JSON.stringify(bus.snapshot())).not.toContain('private-secret-answer');
   } finally { await sessions.close(); server.close(); bus.reset(); rmSync(directory,{recursive:true,force:true}); }
 }, 15_000);
+
+
+it('requires explicit per-request confirmation before resuming a thread', async ({ skip }) => {
+  const directory = mkdtempSync(join(tmpdir(), 'agentmast-managed-resume-'));
+  const credentials = new OperatorCredentials(directory);
+  const token = credentials.issue();
+  const bus = new Bus({ mode: 'live' });
+  const resume = vi.fn(async (id: string) => ({ id, cwd: '/tmp', status: 'open' }));
+  const sessions = { snapshot: () => ({ threads: [], approvals: [], inputs: [] }), subscribe: () => () => {}, resume, close: async () => {} } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+  let server: Awaited<ReturnType<typeof startServer>>;
+  try { server = await startServer({ bus, port: 0, operatorCredentials: credentials, sharedSessions: sessions }); }
+  catch (error) { rmSync(directory, { recursive: true, force: true }); if ((error as NodeJS.ErrnoException).code === 'EPERM') return skip(); throw error; }
+  try {
+    const post = (body: unknown, headers: Record<string, string> = {}) => fetch(`${server.url}/api/managed/resume`, { method: 'POST', headers: { 'content-type': 'application/json', origin: server.url, 'x-agentmast-operator-token': token, ...headers }, body: JSON.stringify(body) });
+    expect((await post({ threadId: 'thread' })).status).toBe(400);
+    expect((await post({ threadId: 'thread', otherClientsStopped: false })).status).toBe(400);
+    expect((await post({ threadId: 'thread', otherClientsStopped: true, extra: true })).status).toBe(400);
+    expect((await post({ threadId: 'thread', otherClientsStopped: true }, { origin: 'http://evil.example' })).status).toBe(403);
+    expect(resume).not.toHaveBeenCalled();
+    expect((await post({ threadId: 'thread', otherClientsStopped: true })).status).toBe(200);
+    expect(resume).toHaveBeenCalledOnce();
+    expect(resume).toHaveBeenCalledWith('thread');
+  } finally { server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true }); }
+}, 10_000);

@@ -18,7 +18,7 @@
 
 ### 线程归属
 
-daemon 使用当前 Codex home，新建线程并按 ID 恢复已保存线程。恢复前的 `thread/read` 无法证明其他进程空闲，也不能防止检查后的竞争。操作者须先停止其他客户端使用该线程；活跃 Desktop turn 的附加与接管尚未支持。当前实现不使用独立存储、线程归属登记或跨进程写入锁。
+daemon 使用当前 Codex home，新建线程并按 ID 恢复已保存线程。恢复前的 `thread/read` 无法证明其他进程空闲，也不能防止检查后的竞争。操作者须先停止其他客户端使用该线程，并在每次恢复前针对所选线程明确确认；确认是操作者声明，不是跨进程空闲检测。活跃 Desktop turn 的附加与接管尚未支持。当前实现不使用独立存储、线程归属登记或跨进程写入锁。
 
 ## 架构与数据流
 
@@ -59,7 +59,7 @@ flowchart LR
 
 ### 文件更新验证与限制
 
-在 `codex-cli 0.171.0-alpha.13.2` 上，临时只读沙箱中的人工审批实验覆盖了单行和 60 行更新：`item/started` 与请求的线程、turn、item ID 匹配，diff 包含测试变更首尾；拒绝后文件未变，单次允许后临时文件按预期修改并收到 `serverRequest/resolved`。上游 [file change 映射源码](https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/src/protocol/item_builders.rs) 将 update 的 unified diff 放入 item。在 `0.173.0-alpha.4.1` 使用临时目录实测新建、删除和移动的单次允许及拒绝，核对实际文件结果；60 行新建和删除的拒绝请求保留正文首尾。新建和删除的 diff 是原始正文，移动将目标路径追加在统一 diff 之后。该版本仅对非空且以换行结束的新建或删除正文、完整 hunk 且目标路径一致的移动开放单次批准；界面展示全部正文或 diff、源路径和目标路径。未知版本、超限、缺失或不完整内容以及 `grantRoot` 关闭批准。会话级实验中，同一文件的下一次更新未再次请求审批，另一文件仍触发审批；界面明确标识授权范围为本会话内展示的文件。
+在 `codex-cli 0.171.0-alpha.13.2` 上，临时只读沙箱中的人工审批实验覆盖了单行和 60 行更新：`item/started` 与请求的线程、turn、item ID 匹配，diff 包含测试变更首尾；拒绝后文件未变，单次允许后临时文件按预期修改并收到 `serverRequest/resolved`。上游 [file change 映射源码](https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/src/protocol/item_builders.rs) 将 update 的 unified diff 放入 item。在 `0.173.0-alpha.4.1` 使用临时目录实测新建、删除和移动的单次允许及拒绝，核对实际文件结果；60 行新建和删除的拒绝请求保留正文首尾。新建和删除的 diff 是原始正文，移动将目标路径追加在统一 diff 之后。该版本仅对非空且以换行结束的新建或删除正文、完整 hunk 且目标路径一致的移动开放单次批准；界面展示全部正文或 diff、源路径和目标路径。未知版本、超限、缺失或不完整内容以及 `grantRoot` 关闭批准。当前版本生成的协议标记 `grantRoot` 为不稳定，并称其实际生效情况不明确，因此不能将其视为已验证的目录授权。会话级实验中，同一文件的下一次更新未再次请求审批，另一文件仍触发审批；界面明确标识授权范围为本会话内展示的文件。
 
 ## 生命周期、隐私与故障
 
