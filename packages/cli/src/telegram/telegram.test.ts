@@ -430,6 +430,40 @@ describe('managed Codex Telegram', () => {
     finally { dispose(); }
   });
 
+  it('confirms the selected permission subset before granting it for this turn', async () => {
+    const { bot, calls, tap, reply } = fixture();
+    const bus = new Bus({ mode: 'live' });
+    const approval = { id: 'perm', threadId: 'thread', status: 'pending', view: { kind: 'permission', contextComplete: true, cwd: '/work', environmentId: 'local', choices: [
+      { id: 'network', kind: 'network' }, { id: 'read:1', kind: 'read', path: '/work/a' },
+    ], available: ['grant', 'decline'] } };
+    const decide = vi.fn(() => 'submitted');
+    const managed = { snapshot: () => ({ threads: [], approvals: [approval], inputs: [] }), subscribe: () => () => {}, telegramDelivery: vi.fn(), permissionTelegram: decide } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+    let available: (value: boolean) => void = () => {};
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, () => {}, undefined, undefined, managed, set => { available = set; });
+    try {
+      available(true);
+      await settled();
+      const original = calls.find(call => call.method === 'sendMessage')!;
+      expect(original.payload.text).toContain('Network access');
+      expect(original.payload.text).toContain('Read: /work/a');
+      await tap(original.messageId!, 'mc:perm:grant');
+      expect(decide).not.toHaveBeenCalled();
+      await reply(original.messageId!, '2');
+      const confirmation = calls.filter(call => call.method === 'sendMessage').at(-1)!;
+      expect(confirmation.payload.text).toContain('Read: /work/a');
+      expect(confirmation.payload.text).toContain('this turn');
+      expect(confirmation.payload.text).not.toContain('Network access');
+      await tap(original.messageId!, 'mc:perm:grant');
+      expect(decide).not.toHaveBeenCalled();
+      await reply(original.messageId!, '1');
+      const replacement = calls.filter(call => call.method === 'sendMessage').at(-1)!;
+      await tap(confirmation.messageId!, 'mc:perm:grant');
+      expect(decide).not.toHaveBeenCalled();
+      await tap(replacement.messageId!, 'mc:perm:grant');
+      expect(decide).toHaveBeenCalledWith('thread', 'perm', 'grant', ['network'], expect.any(String));
+    } finally { dispose(); }
+  });
+
   it('does not make a failed Telegram delivery actionable', async () => {
     const { bot } = fixture();
     vi.spyOn(bot.api, 'sendMessage').mockRejectedValue(new Error('offline'));

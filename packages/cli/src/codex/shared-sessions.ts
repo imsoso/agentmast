@@ -241,6 +241,16 @@ export class SharedSessions {
     return this.lifecycle.submit(id, req => server.respond(req.requestId, response));
   }
 
+  permissionTelegram(threadId: string, id: string, decision: string, selection: unknown, contextHash: string): string {
+    const approval = this.approvals.get(id);
+    if (!approval || approval.threadId !== threadId || approval.view.kind !== 'permission' || !this.server || !this.telegramDelivered.has(id)) return 'not_found';
+    if (createHash('sha256').update(JSON.stringify(approval.view)).digest('hex') !== contextHash || approval.contextHash !== contextHash) return 'invalid';
+    const response = permissionDecision(approval.view, decision, selection, 'turn');
+    if (!response) return 'invalid';
+    const server = this.server;
+    return this.lifecycle.submit(id, req => server.respond(req.requestId, response));
+  }
+
   answerTelegram(threadId: string, id: string, answers: unknown, contextHash: string): string {
     const input = this.inputs.get(id);
     if (!input || input.threadId !== threadId || !this.server || !this.telegramDelivered.has(id) || input.questions.some(q => q.isSecret)) return 'not_found';

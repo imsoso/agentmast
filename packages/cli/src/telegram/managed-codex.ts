@@ -4,7 +4,7 @@ import type { SharedSessions } from '../codex/shared-sessions.js';
 import { botApiSignal, telegramFailure } from './poll.js';
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-type Entry = { id: string; threadId: string; kind: 'command' | 'file' | 'input' | 'secret'; hash: string; messageId?: number; sending: boolean };
+type Entry = { id: string; threadId: string; kind: 'command' | 'file' | 'permission' | 'input' | 'secret'; hash: string; messageId?: number; sending: boolean; confirmId?: number; selection?: string[] };
 
 /** Uses only complete, bounded presentations. Delivery becomes a channel only after send succeeds. */
 export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: SharedSessions, report: (message: string) => void = console.warn) {
@@ -18,9 +18,18 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
     const snapshot = sessions.snapshot();
     const pending = new Set<string>();
     for (const approval of snapshot.approvals) {
-      if (approval.status !== 'pending' || approval.view.kind === 'permission') continue;
+      if (approval.status !== 'pending') continue;
       const view = approval.view;
       const hash = digest(view);
+      if (view.kind === 'permission') {
+        const lines = view.choices.map((choice, i) => `${i + 1}. ${choice.kind === 'network' ? 'Network access' : `${choice.kind === 'read' ? 'Read' : 'Write'}: ${choice.path}`}`);
+        const text = `AgentMast · Codex permission request\nDirectory: ${view.cwd ?? '(unavailable)'}${view.environmentId ? `\nEnvironment: ${view.environmentId}` : ''}${view.reason ? `\nReason: ${view.reason}` : ''}\n\n${view.contextComplete ? lines.join('\n') : 'Permission details are incomplete; granting is unavailable.'}\n\n${view.contextComplete ? 'Reply with selected numbers separated by commas. A confirmation will show the selected permissions for this turn.' : 'Use the authenticated webpage for details.'}`;
+        if (text.length > 3500 || !view.available.includes('decline')) continue;
+        pending.add(approval.id);
+        publish({ id: approval.id, threadId: approval.threadId, kind: 'permission', hash, sending: false }, text,
+          [{ text: 'Deny all', callback_data: `mc:${approval.id}:decline` }]);
+        continue;
+      }
       const text = view.kind === 'command'
         ? `AgentMast · Codex command approval\n\nDirectory: ${view.cwd ?? '(unavailable)'}\nCommand: ${view.command ?? '(unavailable)'}${view.reason ? `\nReason: ${view.reason}` : ''}${view.network ? `\nNetwork: ${view.network.protocol} · ${view.network.host}` : ''}`
         : `AgentMast · Codex file update approval${view.reason ? `\nReason: ${view.reason}` : ''}\n\n${view.changes.map(change => `${change.operation}: ${change.path}\n${change.diff}`).join('\n')}`;
@@ -43,6 +52,7 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
       entries.delete(id);
       sessions.telegramDelivery(id, false);
       if (entry.messageId !== undefined) void bot.api.editMessageText(chatId, entry.messageId, 'AgentMast · This request is no longer pending.', {}, botApiSignal(abort.signal)).catch(() => {});
+      if (entry.confirmId !== undefined) void bot.api.editMessageText(chatId, entry.confirmId, 'AgentMast · This request is no longer pending.', {}, botApiSignal(abort.signal)).catch(() => {});
     }
   }
 
@@ -53,6 +63,7 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
       entries.delete(entry.id);
       sessions.telegramDelivery(entry.id, false);
       if (old.messageId !== undefined) void bot.api.editMessageText(chatId, old.messageId, 'AgentMast · This request has changed.', {}, botApiSignal(abort.signal)).catch(() => {});
+      if (old.confirmId !== undefined) void bot.api.editMessageText(chatId, old.confirmId, 'AgentMast · This request has changed.', {}, botApiSignal(abort.signal)).catch(() => {});
     }
     entries.set(entry.id, entry);
     entry.sending = true;
@@ -73,16 +84,46 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
 
   bot.use(async (ctx, next) => {
     const callback = ctx.callbackQuery;
-    const match = callback?.data?.match(/^mc:([\w-]+):(accept|decline|cancel)$/);
+    const match = callback?.data?.match(/^mc:([\w-]+):(accept|decline|cancel|grant)$/);
     if (match) {
       const entry = entries.get(match[1]);
-      const result = entry && available && (entry.kind === 'command' || entry.kind === 'file') && entry.messageId === callback?.message?.message_id
-        ? sessions.decideTelegram(entry.threadId, entry.id, match[2], entry.hash) : 'not_found';
+      const messageId = callback?.message?.message_id;
+      const result = entry && available && (entry.kind === 'command' || entry.kind === 'file') && entry.messageId === messageId
+        ? sessions.decideTelegram(entry.threadId, entry.id, match[2], entry.hash)
+        : entry && available && entry.kind === 'permission' && ((match[2] === 'grant' && entry.confirmId === messageId && entry.selection) || (match[2] === 'decline' && entry.messageId === messageId))
+          ? sessions.permissionTelegram(entry.threadId, entry.id, match[2], entry.selection, entry.hash) : 'not_found';
       await ctx.answerCallbackQuery(result === 'submitted' ? 'Submitting decision.' : 'This request is no longer available.');
       return;
     }
     const message = ctx.message;
     const replyId = message?.reply_to_message?.message_id;
+    const permission = replyId === undefined ? undefined : [...entries.values()].find(value => value.kind === 'permission' && value.messageId === replyId);
+    if (permission && message && 'text' in message && typeof message.text === 'string') {
+      const approval = sessions.snapshot().approvals.find(value => value.id === permission.id);
+      const parts = message.text.split(',').map(value => value.trim());
+      const numbers = parts.map(value => /^\d+$/.test(value) ? Number(value) : 0);
+      if (!available || permission.sending || !approval || approval.status !== 'pending' || approval.view.kind !== 'permission' || !approval.view.contextComplete || !approval.view.available.includes('grant') || digest(approval.view) !== permission.hash) {
+        await ctx.reply('Reply with distinct permission numbers separated by commas.'); return;
+      }
+      const choices = approval.view.choices;
+      if (!numbers.length || numbers.some(n => !Number.isSafeInteger(n) || n < 1 || n > choices.length) || new Set(numbers).size !== numbers.length) {
+        await ctx.reply('Reply with distinct permission numbers separated by commas.'); return;
+      }
+      const selected = numbers.map(n => choices[n - 1]);
+      const text = `Confirm permissions for this turn:\n\n${selected.map(choice => choice.kind === 'network' ? 'Network access' : `${choice.kind === 'read' ? 'Read' : 'Write'}: ${choice.path}`).join('\n')}`;
+      if (text.length > 3500) { await ctx.reply('Selection is too long to confirm here. Use the webpage.'); return; }
+      permission.sending = true;
+      if (permission.confirmId !== undefined) void bot.api.editMessageText(chatId, permission.confirmId, 'AgentMast · This selection was replaced.', {}, botApiSignal(abort.signal)).catch(() => {});
+      permission.confirmId = undefined;
+      permission.selection = undefined;
+      try {
+        const sent = await ctx.reply(text, { reply_markup: { inline_keyboard: [[{ text: 'Grant selected for this turn', callback_data: `mc:${permission.id}:grant` }]] } });
+        if (entries.get(permission.id) === permission && available) { permission.confirmId = sent.message_id; permission.selection = selected.map(choice => choice.id); }
+        else void bot.api.editMessageText(chatId, sent.message_id, 'AgentMast · This request is no longer pending.', {}, botApiSignal(abort.signal)).catch(() => {});
+      } catch (error) { if (!disposed) report(telegramFailure(error)); }
+      finally { permission.sending = false; }
+      return;
+    }
     const entry = replyId === undefined ? undefined : [...entries.values()].find(value => value.kind === 'input' && value.messageId === replyId);
     if (entry && message && 'text' in message && typeof message.text === 'string') {
       const input = sessions.snapshot().inputs.find(value => value.id === entry.id);

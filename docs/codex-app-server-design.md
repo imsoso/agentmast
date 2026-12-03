@@ -6,7 +6,7 @@
 
 ## 首期范围
 
-现有 daemon 按需启动独立的 `codex app-server`，通过子进程 stdio 通信。受控会话、网页审批以及 Telegram 命令审批、完整展示的普通文件更新单次审批和非敏感阻塞问题已接入，按对应渠道独立验收。Desktop 双端共享与附加活跃 turn 单列验证。
+现有 daemon 按需启动独立的 `codex app-server`，通过子进程 stdio 通信。受控会话、网页审批以及 Telegram 命令审批、完整展示的普通文件更新单次审批、权限子集本轮授权和非敏感阻塞问题已接入，按对应渠道独立验收。Desktop 双端共享与附加活跃 turn 单列验证。
 
 网页控制已开放部分受管会话能力；鉴权、上游请求收尾和完整审阅上下文仍须按请求类型验证。跨进程写入隔离尚无法保证。
 
@@ -32,7 +32,7 @@ flowchart LR
   Desktop[现有 Codex Desktop] --> Hook
 ```
 
-管理器负责子进程生命周期、初始化协商、JSON-RPC 编解码、请求关联、会话订阅与错误转换。受管会话视图发送给鉴权网页；Telegram 支持完整展示的命令和普通文件更新单次审批及非敏感阻塞问题；权限审批仍仅在网页处理。每个 server request 使用 `(进程代次, requestId, threadId, turnId)` 关联。Hook 与 App Server 同时报告同一线程时，以 App Server 为受控交互来源，按已验证的线程标识去重。
+管理器负责子进程生命周期、初始化协商、JSON-RPC 编解码、请求关联、会话订阅与错误转换。受管会话视图发送给鉴权网页；Telegram 支持完整展示的命令和普通文件更新单次审批、权限子集本轮授权及非敏感阻塞问题。权限子集通过编号选择，随后在单独确认消息展示实际授予项和范围。每个 server request 使用 `(进程代次, requestId, threadId, turnId)` 关联。Hook 与 App Server 同时报告同一线程时，以 App Server 为受控交互来源，按已验证的线程标识去重。
 
 **Antigravity 接入边界。** 首期仅交付 Codex。网页审批阶段的待办状态改造只覆盖审批，结构化答题继续后置。daemon 负责操作者鉴权、会话归属、待办管理、重复提交、过期和敏感内容隔离。各协议适配器处理原生消息和可选决定，并根据各自协议的事件更新待办状态，包括取消和结束。`codex app-server` 与 `agy acp` 都使用 stdio JSON-RPC，可复用子进程管理，通用接口待第二个适配器验证后再定。Antigravity 先支持新建托管会话和网页单次允许或拒绝。官方 ACP 支持人工审批和 diff 展示，并沿用原生权限规则。现有实测覆盖已登录环境下的活动上报，开放审批前须验证隔离环境中的登录、有效权限规则与 Auto，以及原生请求能否提供完整审阅上下文和可观测的收尾结果。两项验证通过后，网页单次审批预计为中等增量。同类授权、Telegram 答题和附加已有会话各自验收。[Antigravity ACP 文档](https://antigravity.google/docs/ide/extensions/acp) · [ACP 工具调用协议](https://agentclientprotocol.com/protocol/v1/tool-calls) · [现有验证记录](roadmap.md#原生客户端验收)
 

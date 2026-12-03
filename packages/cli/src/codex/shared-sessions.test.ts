@@ -324,7 +324,11 @@ if(m.id==='permissions'){if(JSON.stringify(m.result)!==JSON.stringify({permissio
     expect(manager.decide(id, approval.id, 'grant', 'a'.repeat(64), ['read:1'], 'turn')).toBe('invalid');
     expect(manager.decide(id, approval.id, 'grant', approval.contextHash, ['invalid'], 'turn')).toBe('invalid');
     expect(manager.decide(id, approval.id, 'grant', approval.contextHash, ['read:1'], 'session')).toBe('invalid');
-    expect(manager.decide(id, approval.id, 'grant', approval.contextHash, ['read:1'], 'turn')).toBe('submitted');
+    expect(manager.permissionTelegram(id, approval.id, 'grant', ['read:1'], approval.contextHash!)).toBe('not_found');
+    manager.telegramDelivery(approval.id, true);
+    expect(manager.permissionTelegram(id, approval.id, 'grant', ['read:1'], 'wrong')).toBe('invalid');
+    expect(manager.permissionTelegram(id, approval.id, 'grant', ['invalid'], approval.contextHash!)).toBe('invalid');
+    expect(manager.permissionTelegram(id, approval.id, 'grant', ['read:1'], approval.contextHash!)).toBe('submitted');
     expect(manager.decide(id, approval.id, 'grant', approval.contextHash, ['read:1'], 'turn')).toBe('submitting');
     await vi.waitFor(() => expect(manager.snapshot().threads[0].result).toBe('completed'));
     expect(manager.snapshot().approvals).toEqual([]);
