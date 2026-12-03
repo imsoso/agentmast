@@ -25,6 +25,8 @@ export class CodexAppServer {
   private closed = false;
   private initialized = false;
   private verifiedExperimentalProtocol = false;
+  private verifiedExtendedFiles = false;
+  get supportsExtendedFileApprovals(): boolean { return this.verifiedExtendedFiles; }
   get supportsBlockingQuestions(): boolean { return this.verifiedExperimentalProtocol; }
   get supportsFileApprovals(): boolean { return this.verifiedExperimentalProtocol; }
   get supportsPermissionApprovals(): boolean { return this.verifiedExperimentalProtocol; }
@@ -58,6 +60,8 @@ export class CodexAppServer {
       const userAgent = (result as Record<string, unknown>).userAgent;
       client.verifiedExperimentalProtocol = options.experimental === true && typeof userAgent === 'string'
         && /(?:^|[^a-zA-Z0-9.-])(?:0\.171\.0-alpha\.13\.2|0\.173\.0-alpha\.4\.1)(?:$|[^a-zA-Z0-9.-])/.test(userAgent);
+      client.verifiedExtendedFiles = options.experimental === true && typeof userAgent === 'string'
+        && /(?:^|[^a-zA-Z0-9.-])0\.173\.0-alpha\.4\.1(?:$|[^a-zA-Z0-9.-])/.test(userAgent);
       client.send({ method: 'initialized' });
       client.initialized = true;
       return client;

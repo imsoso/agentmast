@@ -51,4 +51,21 @@ describe('Codex approval context', () => {
     expect(parseFileApproval(params, { ...event, item:{ ...event.item, changes:[{ ...change, kind:{type:'add'} }] } }, true).contextComplete).toBe(false);
     expect(parseFileApproval(params, { ...event, item:{ ...event.item, changes:[{ ...change, kind:{type:'update',move_path:'/other'} }] } }, true).contextComplete).toBe(false);
   });
+  it('permits verified creation, deletion and moves only with complete content and single approval', () => {
+    const params = { threadId:'thread', turnId:'turn', itemId:'item' };
+    const event = (change: unknown) => ({ threadId:'thread', turnId:'turn', item:{ type:'fileChange', id:'item', status:'inProgress', changes:[change] } });
+    const add = { path:'/tmp/new', kind:{ type:'add' }, diff:'first\nlast\n' };
+    const del = { path:'/tmp/old', kind:{ type:'delete' }, diff:'first\nlast\n' };
+    const move = { path:'/tmp/from', kind:{ type:'update', move_path:'/tmp/to' }, diff:'@@ -1 +1 @@\n-old\n+new\n\n\nMoved to: /tmp/to' };
+    for (const change of [add, del, move]) {
+      expect(parseFileApproval(params, event(change), true).contextComplete).toBe(false);
+      expect(parseFileApproval(params, event(change), true, true)).toMatchObject({ contextComplete:true, available:['accept','decline'] });
+    }
+    expect(parseFileApproval(params, event(move), true, true).changes[0]).toMatchObject({ movePath:'/tmp/to', diff:'@@ -1 +1 @@\n-old\n+new\n' });
+    expect(parseFileApproval(params, event({ ...move, diff:move.diff.replace('/tmp/to','/tmp/other') }), true, true).contextComplete).toBe(false);
+    expect(parseFileApproval(params, event({ ...add, diff:'truncated' }), true, true).contextComplete).toBe(false);
+    expect(parseFileApproval(params, event({ ...del, path:'/tmp/evil\npath' }), true, true).contextComplete).toBe(false);
+    expect(parseFileApproval({ ...params, grantRoot:'/tmp' }, event(add), true, true).contextComplete).toBe(false);
+  });
+
 });

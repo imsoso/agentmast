@@ -28,3 +28,12 @@ it('displays requested permissions and requires an explicit selection', () => {
   expect(html).toMatch(/<button disabled=""[^>]*>Grant selected for this turn/);
   expect(html).toContain('Deny all');
 });
+
+it('shows both paths for a move approval', () => {
+  const approval: ManagedApproval = { id:'approval', threadId:'thread', status:'pending', contextHash:'a'.repeat(64), view:{ kind:'file', contextComplete:true, available:['accept','decline'], changes:[{path:'/tmp/from',movePath:'/tmp/to',operation:'update',diff:'@@ -1 +1 @@\n-old\n+new\n'}] } };
+  const html = renderToStaticMarkup(<ManagedApprovalCard approval={approval} busy={false} onDecide={() => {}} />);
+  expect(html).toContain('move:');
+  expect(html).toContain('/tmp/from');
+  expect(html).toContain('/tmp/to');
+  expect(html).not.toContain('Allow these files for this session');
+});

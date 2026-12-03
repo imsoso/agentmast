@@ -1,3 +1,5 @@
+import { isAbsolute } from 'node:path';
+
 // Callers establish thread and turn ownership and only approve contexts that
 // the authenticated channel can display without truncation.
 const MAX_CONTEXT_BYTES = 128 * 1024;
@@ -109,7 +111,7 @@ function completeUnifiedDiff(diff: string): boolean {
 }
 
 /** Match a version-verified fileChange item and keep all review text intact. */
-export function parseFileApproval(params: unknown, itemEvent: unknown, verified = false): FileReview {
+export function parseFileApproval(params: unknown, itemEvent: unknown, verified = false, extended = false): FileReview {
   const value = object(params);
   if (!value) throw new Error('Invalid file approval');
   const ids = identity(value);
@@ -124,17 +126,33 @@ export function parseFileApproval(params: unknown, itemEvent: unknown, verified 
     || item.type !== 'fileChange' || item.id !== ids.itemId || item.status !== 'inProgress' || !Array.isArray(item.changes)
     || !item.changes.length || item.changes.length > MAX_CHANGES || !withinLimit(item) || !withinLimit(value)) return view;
   const paths = new Set<string>();
+  let extendedOperation = false;
   for (const raw of item.changes) {
     const change = object(raw);
     const kind = object(change?.kind);
     if (!change || Object.keys(change).some(key => !['path', 'kind', 'diff'].includes(key))
-      || !string(change.path) || change.path.length > 4096 || paths.has(change.path) || typeof change.diff !== 'string'
-      || !kind || kind.type !== 'update' || Object.keys(kind).some(key => !['type', 'move_path'].includes(key))
-      || (kind.move_path !== null && kind.move_path !== undefined) || !completeUnifiedDiff(change.diff)) return { ...view, changes: [] };
+      || !string(change.path) || change.path.length > 4096 || paths.has(change.path) || typeof change.diff !== 'string' || !kind) return { ...view, changes: [] };
     paths.add(change.path);
-    view.changes.push({ path: change.path, operation: 'update', diff: change.diff });
+    if (kind.type === 'add' || kind.type === 'delete') {
+      if (!extended || !isAbsolute(change.path) || /[\p{Cc}\p{Cf}]/u.test(change.path) || Object.keys(kind).some(key => key !== 'type') || !change.diff || !change.diff.endsWith('\n') || change.diff.includes('\0')) return { ...view, changes: [] };
+      view.changes.push({ path: change.path, operation: kind.type, diff: change.diff });
+      extendedOperation = true;
+    } else if (kind.type === 'update' && Object.keys(kind).every(key => ['type', 'move_path'].includes(key))) {
+      if (kind.move_path === null || kind.move_path === undefined) {
+        if (!completeUnifiedDiff(change.diff)) return { ...view, changes: [] };
+        view.changes.push({ path: change.path, operation: 'update', diff: change.diff });
+      } else {
+        const target = kind.move_path;
+        if (!extended || !isAbsolute(change.path) || /[\p{Cc}\p{Cf}]/u.test(change.path) || !string(target) || !isAbsolute(target) || /[\p{Cc}\p{Cf}]/u.test(target) || target.length > 4096 || target === change.path || paths.has(target)) return { ...view, changes: [] };
+        const suffix = `\n\nMoved to: ${target}`;
+        if (!change.diff.endsWith(suffix) || !completeUnifiedDiff(change.diff.slice(0, -suffix.length))) return { ...view, changes: [] };
+        paths.add(target);
+        view.changes.push({ path: change.path, operation: 'update', movePath: target, diff: change.diff.slice(0, -suffix.length) });
+        extendedOperation = true;
+      }
+    } else return { ...view, changes: [] };
   }
   view.contextComplete = true;
-  view.available = ['accept', 'acceptForSession', 'decline'];
+  view.available = extendedOperation ? ['accept', 'decline'] : ['accept', 'acceptForSession', 'decline'];
   return view;
 }

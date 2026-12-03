@@ -374,7 +374,7 @@ describe('managed Codex Telegram', () => {
     const bus = new Bus({ mode: 'live' });
     const approval = { id: 'file', threadId: 'thread', status: 'pending', view: {
       kind: 'file', threadId: 'thread', turnId: 'turn', itemId: 'item', contextComplete: true,
-      changes: [{ path: '/workspace/file', operation: 'update', diff: '@@ -1 +1 @@\n-old\n+new\n' }], available: ['accept', 'acceptForSession', 'decline'],
+      changes: [{ path: '/workspace/file', movePath: '/workspace/moved', operation: 'update', diff: '@@ -1 +1 @@\n-old\n+new\n' }], available: ['accept', 'acceptForSession', 'decline'],
     } };
     const decide = vi.fn(() => 'submitted');
     const managed = { snapshot: () => ({ threads: [], approvals: [approval], inputs: [] }), subscribe: () => () => {}, telegramDelivery: vi.fn(), decideTelegram: decide } as unknown as import('../codex/shared-sessions.js').SharedSessions;
@@ -384,7 +384,7 @@ describe('managed Codex Telegram', () => {
       available(true);
       await settled();
       const sent = calls.find(call => call.method === 'sendMessage')!;
-      expect(sent.payload.text).toContain('/workspace/file');
+      expect(sent.payload.text).toContain('move: /workspace/file → /workspace/moved');
       expect(sent.payload.text).toContain('@@ -1 +1 @@\n-old\n+new\n');
       expect(JSON.stringify(sent.payload.reply_markup)).not.toContain('acceptForSession');
       await tap(sent.messageId!, 'mc:file:accept');

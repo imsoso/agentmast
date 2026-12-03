@@ -68,7 +68,7 @@ export function ManagedCodex({ token, onConnectionChange }: { token: string; onC
       <div className="flex gap-2"><input aria-label="Existing thread ID" value={threadId} onChange={event => setThreadId(event.target.value)} placeholder="Existing thread ID" className="min-w-0 flex-1 rounded bg-zinc-900 p-2" />
         <button disabled={busy || !threadId} className="rounded bg-zinc-700 px-3 disabled:opacity-40" onClick={() => void run(async () => { await post('/api/managed/resume', { threadId: threadId.trim() }); setThreadId(''); })}>Resume</button></div>
       <p className="text-xs text-zinc-400">Before resuming, stop using that thread in all other Codex clients. AgentMast cannot verify whether another client is using it; active turns cannot be attached safely.</p>
-      <p className="text-xs text-zinc-400">Command approvals, supported file updates, permission requests and blocking questions are available. Other requests interrupt the turn.</p>
+      <p className="text-xs text-zinc-400">Command approvals, supported file changes, permission requests and blocking questions are available. Other requests interrupt the turn.</p>
       {snapshot.threads.map(thread => <div key={thread.id} className="space-y-2 rounded border border-zinc-700 p-3">
         <p className="break-all font-mono text-xs text-zinc-400">{thread.cwd} · {thread.id} · {thread.status}{thread.result ? ` · ${thread.result}` : ''}</p>
         {thread.notice && <p className="text-amber-300">{thread.notice}</p>}

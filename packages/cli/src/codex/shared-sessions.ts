@@ -359,7 +359,7 @@ export class SharedSessions {
     }
     if (method === 'item/fileChange/requestApproval' && this.server?.supportsFileApprovals) {
       const key = JSON.stringify([thread.id, p.turnId, p.itemId]);
-      const view = parseFileApproval(params, this.fileItems.get(key), true);
+      const view = parseFileApproval(params, this.fileItems.get(key), true, this.server.supportsExtendedFileApprovals);
       const approvalId = this.lifecycle.create({ generation: this.generation, requestId: id, threadId: thread.id, turnId: p.turnId }, 120_000, this.webCount ? ['web'] : []);
       const contextHash = createHash('sha256').update(JSON.stringify(view)).digest('hex');
       this.approvals.set(approvalId, { id: approvalId, threadId: thread.id, view, contextHash, status: 'pending' });

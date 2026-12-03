@@ -381,3 +381,31 @@ if(m.id==='q'){if(m.result?.answers?.choice?.answers?.[0]!=='A')process.exit(3);
     await vi.waitFor(() => expect(manager.snapshot().threads[0].status).toBe('open'));
   } finally { await manager.close(); }
 });
+
+it('allows a verified move only for the exact displayed review', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentmast-move-'));
+  dirs.push(dir);
+  const executable = join(dir, 'codex');
+  writeFileSync(executable, `#!${process.execPath}\n
+const readline=require('node:readline');const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');
+readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);
+if(m.method==='initialize')send({id:m.id,result:{codexHome:process.env.CODEX_HOME,userAgent:'Codex 0.173.0-alpha.4.1'}});
+if(m.method==='thread/start')send({id:m.id,result:{thread:{id:'${id}',cwd:m.params.cwd,ephemeral:false}}});
+if(m.method==='turn/start'){send({method:'turn/started',params:{threadId:'${id}',turn:{id:'turn'}}});send({id:m.id,result:{turn:{id:'turn'}}});send({method:'item/started',params:{threadId:'${id}',turnId:'turn',item:{type:'fileChange',id:'item',status:'inProgress',changes:[{path:'/tmp/from',kind:{type:'update',move_path:'/tmp/to'},diff:'@@ -1 +1 @@\\n-old\\n+new\\n\\n\\nMoved to: /tmp/to'}]}}});send({id:'file',method:'item/fileChange/requestApproval',params:{threadId:'${id}',turnId:'turn',itemId:'item'}});}
+if(m.id==='file'){if(m.result?.decision!=='accept')process.exit(3);send({method:'serverRequest/resolved',params:{threadId:'${id}',requestId:'file'}});send({method:'turn/completed',params:{threadId:'${id}',turn:{id:'turn',status:'completed'}}});}
+});`);
+  chmodSync(executable, 0o700);
+  const manager = new SharedSessions(executable, dir);
+  manager.setWebAvailable(true);
+  try {
+    await manager.create('/workspace');
+    await manager.send(id, 'start');
+    await vi.waitFor(() => expect(manager.snapshot().approvals).toHaveLength(1));
+    const approval = manager.snapshot().approvals[0];
+    expect(approval.view).toMatchObject({ contextComplete: true, available: ['accept', 'decline'], changes: [{ path: '/tmp/from', movePath: '/tmp/to' }] });
+    expect(manager.decide(id, approval.id, 'acceptForSession', approval.contextHash)).toBe('invalid');
+    expect(manager.decide(id, approval.id, 'accept', 'bad')).toBe('invalid');
+    expect(manager.decide(id, approval.id, 'accept', approval.contextHash)).toBe('submitted');
+    await vi.waitFor(() => expect(manager.snapshot().threads[0].result).toBe('completed'));
+  } finally { await manager.close(); }
+});
