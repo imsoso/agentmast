@@ -1,21 +1,42 @@
 import { useEffect, useId, useState } from 'react';
 import { MAX_APPROVAL_REPLY_LENGTH, type ApprovalRequest, type DecisionAction } from '@agentdeck/shared';
 import { KIND_LABEL, RISK_STYLE } from '../format';
+import { approvalShortcut } from '../approval-shortcuts';
 import { Icon } from './Icon';
 
 export type OnDecide = (id: string, action: DecisionAction, text?: string) => void;
 
 const approvalAnchor = (id: string) => `approval-${id}`;
 
-function ApprovalItem({ approval, connected, onDecide }: {
+function ApprovalItem({ approval, connected, onDecide, shortcutActive }: {
   approval: ApprovalRequest;
   connected: boolean;
   onDecide: OnDecide;
+  shortcutActive: boolean;
 }) {
   const [replying, setReplying] = useState(false);
   const [draft, setDraft] = useState('');
   const native = approval.origin ? KIND_LABEL[approval.origin] : undefined;
   const detail = approval.detail.command ?? approval.detail.filePath ?? approval.detail.tool;
+
+  useEffect(() => {
+    if (!connected || !shortcutActive) return;
+    const keydown = (event: KeyboardEvent) => {
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const editable = !!target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]');
+      const action = approvalShortcut(event, editable, !!native);
+      if (!action) return;
+      event.preventDefault();
+      if (action === 'reply') setReplying(true);
+      else onDecide(approval.id, action);
+    };
+    window.addEventListener('keydown', keydown);
+    return () => window.removeEventListener('keydown', keydown);
+  }, [approval.id, connected, native, onDecide, shortcutActive]);
+
+  const badge = (number: number) => (
+    <kbd aria-hidden="true" className={`approval-key ${shortcutActive && connected ? 'approval-key-active' : 'approval-key-inactive'}`}>{number}</kbd>
+  );
 
   return (
     <div id={approvalAnchor(approval.id)} tabIndex={-1} className="rounded-xl border border-amber-500/25 bg-amber-400/[0.045] p-3.5 focus-visible:outline-2 focus-visible:outline-amber-400">
@@ -34,12 +55,12 @@ function ApprovalItem({ approval, connected, onDecide }: {
         </details>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
-        <button type="button" disabled={!connected} className="deck-button deck-button-approve" onClick={() => onDecide(approval.id, 'approve')}>Approve</button>
-        <button type="button" disabled={!connected} className="deck-button" onClick={() => onDecide(approval.id, 'reject')}>Reject</button>
-        <button type="button" disabled={!connected} className="deck-button" aria-expanded={replying} onClick={() => setReplying(value => !value)}>
-          <Icon name="reply" className="size-3.5" /> Reply
+        <button type="button" disabled={!connected} className="deck-button deck-button-approve" aria-keyshortcuts={shortcutActive && connected ? '1' : undefined} onClick={() => onDecide(approval.id, 'approve')}>{badge(1)} Approve</button>
+        <button type="button" disabled={!connected} className="deck-button" aria-keyshortcuts={shortcutActive && connected ? '2' : undefined} onClick={() => onDecide(approval.id, 'reject')}>{badge(2)} Reject</button>
+        <button type="button" disabled={!connected} className="deck-button" aria-keyshortcuts={shortcutActive && connected ? '3' : undefined} aria-expanded={replying} onClick={() => setReplying(value => !value)}>
+          {badge(3)} <Icon name="reply" className="size-3.5" /> Reply
         </button>
-        {native && <button type="button" disabled={!connected} className="deck-button" onClick={() => onDecide(approval.id, 'defer')}>Use {native}</button>}
+        {native && <button type="button" disabled={!connected} className="deck-button" aria-keyshortcuts={shortcutActive && connected ? '4' : undefined} onClick={() => onDecide(approval.id, 'defer')}>{badge(4)} Use {native}</button>}
       </div>
       {replying && (
         <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={event => {
@@ -57,16 +78,18 @@ function ApprovalItem({ approval, connected, onDecide }: {
   );
 }
 
-export function ApprovalList({ approvals, connected, onDecide, focusedApproval, onApprovalFocused }: {
+export function ApprovalList({ approvals, connected, onDecide, shortcutApprovalId, focusedApproval, onApprovalFocused }: {
   approvals: ApprovalRequest[];
   connected: boolean;
   onDecide: OnDecide;
+  shortcutApprovalId?: string;
   focusedApproval?: string;
   onApprovalFocused?: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const stackId = useId();
-  const [first, ...later] = approvals;
+  const ordered = approvals.slice().sort((a, b) => b.createdAt - a.createdAt || (a.id === shortcutApprovalId ? -1 : b.id === shortcutApprovalId ? 1 : 0));
+  const [first, ...later] = ordered;
   const focusLater = !!focusedApproval && later.some(approval => approval.id === focusedApproval);
   const focusMatch = !!focusedApproval && (first?.id === focusedApproval || focusLater);
   const showLater = expanded || focusLater;
@@ -85,16 +108,16 @@ export function ApprovalList({ approvals, connected, onDecide, focusedApproval, 
 
   return (
     <div className="mt-4">
-      <ApprovalItem key={first.id} approval={first} connected={connected} onDecide={onDecide} />
+      <ApprovalItem key={first.id} approval={first} connected={connected} onDecide={onDecide} shortcutActive={first.id === shortcutApprovalId} />
       {later.length > 0 && (
         <>
           <button type="button" aria-expanded={showLater} aria-controls={stackId} className="approval-stack" onClick={() => setExpanded(value => !value)}>
             <Icon name="layers" className="size-4" />
-            <span>{showLater ? 'Show only the first approval' : `+${later.length} more ${later.length === 1 ? 'approval' : 'approvals'}`}</span>
+            <span>{showLater ? 'Show only the latest approval' : `+${later.length} more ${later.length === 1 ? 'approval' : 'approvals'}`}</span>
             <Icon name="chevron" className={`ml-auto size-4 transition-transform ${showLater ? 'rotate-180' : ''}`} />
           </button>
           <div id={stackId} hidden={!showLater} className="mt-2.5 space-y-2.5">
-            {showLater && later.map(approval => <ApprovalItem key={approval.id} approval={approval} connected={connected} onDecide={onDecide} />)}
+            {showLater && later.map(approval => <ApprovalItem key={approval.id} approval={approval} connected={connected} onDecide={onDecide} shortcutActive={approval.id === shortcutApprovalId} />)}
           </div>
         </>
       )}

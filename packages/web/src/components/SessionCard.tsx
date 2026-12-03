@@ -14,13 +14,14 @@ interface Props {
   now: number;
   compact?: boolean;
   onDecide: OnDecide;
+  shortcutApprovalId?: string;
   focusedApproval?: string;
   onApprovalFocused?: () => void;
 }
 
 const TOKEN_LABELS = { input: 'Input', output: 'Output', cacheRead: 'Cache read', cacheCreation: 'Cache write' };
 
-export function SessionCard({ session, approvals, inputRequests, onAnswerInput, connected, now, compact, onDecide, focusedApproval, onApprovalFocused }: Props) {
+export function SessionCard({ session, approvals, inputRequests, onAnswerInput, connected, now, compact, onDecide, shortcutApprovalId, focusedApproval, onApprovalFocused }: Props) {
   const st = STATUS[session.status];
   const reduceMotion = useReducedMotion();
   const waiting = session.status === 'waiting_approval';
@@ -105,7 +106,7 @@ export function SessionCard({ session, approvals, inputRequests, onAnswerInput, 
       <AnimatePresence initial={false}>
         {waiting && approvals.length > 0 && (
           <motion.div key="approvals" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.18 }}>
-            <ApprovalList approvals={approvals} connected={connected} onDecide={onDecide} focusedApproval={focusedApproval} onApprovalFocused={onApprovalFocused} />
+            <ApprovalList approvals={approvals} connected={connected} onDecide={onDecide} shortcutApprovalId={shortcutApprovalId} focusedApproval={focusedApproval} onApprovalFocused={onApprovalFocused} />
           </motion.div>
         )}
       </AnimatePresence>

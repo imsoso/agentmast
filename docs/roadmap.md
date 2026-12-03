@@ -28,6 +28,8 @@
 
 ### Bug 待办
 
+- [ ] **Codex 网页 / Telegram 审批频繁，核实原生自动审核是否被提前接管**（2026-12-03）。用户反馈频繁需要 Approve；当前 AgentMast 的 `PermissionRequest` Hook 会等待远程决定，Approve 只允许当前请求，不保存同类授权。OpenAI 的 [PermissionRequest 实现](https://github.com/openai/codex/blob/main/codex-rs/hooks/src/events/permission_request.rs)说明该 Hook 位于 guardian / 原生审批 UI 之前，可能使已配置的自动审核没有机会处理；近期本机会话的 transcript 中可确认 `approvals_reviewer=auto_review`，但是否在本机版本逐条提前接管仍须隔离对照。先验证原生规则、自动审核及 Hook 的真实顺序，区分重复请求和无持久授权；设计遵守既有权限策略、保留拒绝及原生回退的方案，不能为减少审批而自动放行。
+
 - [ ] **AgentMast 系统通知未弹出**（2026-12-03）。用户反馈审批或提问提醒不弹。现场只读检查：Live 看板已连接、应用内通知开关及 Chrome 站点权限已开启；macOS 的 Chrome 桌面通知已开启，但“工作”专注模式开启且未允许 Chrome，普通 Chrome 通知被静音；屏幕镜像或共享时系统也设置为关闭通知。源码已覆盖 `Needs input` 和原生权限提示，增加测试通知入口及浏览器投递错误反馈，并测试去重、关闭、点击定位和隐私。用户选择保持专注模式设置；看板测试通知入口会提示检查系统权限和专注模式。系统横幅仍待用户选择合适设置后验收。
 
 - [x] **ZCode 切换旧对话**（2026-12-02）。用户在桌面端完成验收。切换只触发 `SessionStart` 时不会新增卡片，已跟踪会话的状态和用量继续保留。两个历史 ID 的隔离回放也验证了独立对话开始工作时分别建卡。
@@ -35,7 +37,7 @@
 
 ### Agent 接入待办
 
-- [ ] **数字键快捷操作**。优先考虑使用 `1`、`2`、`3`、`4` 执行当前界面的对应操作或选择选项；具体映射及多题、多个待处理请求、自由输入和焦点冲突的行为待明确，避免在输入框中劫持数字键。
+- [x] **网页审批数字键快捷操作**。最近收到的待审批请求启用 `1` Approve、`2` Reject、`3` Reply、`4` 回原客户端，按钮前显示实色数字；其他请求数字弱化。多请求时最新请求排在最前；输入框、组合输入、重复按键和修饰键不触发。
 
 - [ ] **在网页或 Telegram 回答 `Needs input`**（2026-12-03）。Claude Code 已接入网页表单和配对 Telegram 的文字回答，支持切回原客户端及不可用回退；已通过隔离 Hook 回放，待真实 Claude Code 和 Telegram 验收。Codex、ZCode 和 Antigravity 目前仍需回原客户端回答。先分别确认 Codex、Claude Code、ZCode 和 Antigravity 是否提供受支持的答复接口及其生命周期，再按可用能力实现并验证网页、Telegram 处理和原客户端回退；不得把审批反馈当作问题答案。 已查：Codex 的 [ACP 实现](https://github.com/agentclientprotocol/codex-acp/blob/main/docs/async-questions.md)通过其拥有的 app-server 在运行中使用 `turn/steer`、空闲时启动新轮，并发送结构化回答信封；本机当前没有共享 app-server 控制 socket，尚未证明能安全接入已有 Desktop 会话；[Claude Code Hook 文档](https://code.claude.com/docs/en/hooks)允许在 `PreToolUse` 通过 `updatedInput` 回答 `AskUserQuestion`，但需设计阻塞超时及原生回退；[ZCode Hook 文档](https://zcode.z.ai/en/docs/hooks)支持重写输入，尚未验证提问工具接受答案；其[普通问题默认五分钟后自动继续](https://zcode.z.ai/en/docs/safety-confirm)，不能套用 Claude 的等待规则；[Antigravity SDK](https://antigravity.google/docs/sdk/lifecycle)支持 SDK 会话交互回调，尚未证明能控制已有桌面会话。
 

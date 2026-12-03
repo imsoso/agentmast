@@ -9,6 +9,7 @@ import { SessionCard } from './components/SessionCard';
 import { Toasts } from './components/Toasts';
 import { TokenRace } from './components/TokenRace';
 import { useApprovalNotifications } from './approval-notifications';
+import { latestApproval } from './approval-shortcuts';
 import { sessionSection } from './format';
 import { useDeck } from './ws';
 
@@ -64,11 +65,14 @@ export function App() {
     { title: 'Inactive sessions', sessions: groups.inactive },
   ];
 
+  const shortcutApproval = state.connected ? latestApproval(Object.values(state.approvals), state.sessions, now) : undefined;
+
   const renderSession = (session: Session) => (
     <SessionCard key={session.id} session={session}
       approvals={session.pendingApprovalIds.flatMap(id => state.approvals[id] ? [state.approvals[id]] : [])}
       inputRequests={Object.values(state.inputRequests).filter(request => request.sessionId === session.id)}
       onAnswerInput={(id, answers) => send({ type: 'answer_input', id, answers })}
+      shortcutApprovalId={shortcutApproval?.id}
       connected={state.connected} now={now} compact={!demo} onDecide={decide}
       focusedApproval={focusedApproval} onApprovalFocused={clearApprovalFocus} />
   );

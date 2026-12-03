@@ -157,6 +157,13 @@ button:not(:disabled) {
 .deck-button:hover:not(:disabled) { border-color: #66666e; background: #323238; }
 .deck-button:disabled { cursor: default; opacity: .5; }
 .deck-button kbd { font-family: var(--font-mono); font-size: 11px; color: #d4d4d8; }
+.deck-button .approval-key {
+  display: inline-flex; width: 20px; height: 20px; align-items: center; justify-content: center;
+  border: 1px solid #52525b; border-radius: 4px; background: transparent; color: #71717a; font-size: 10px;
+}
+.deck-button .approval-key-active { border-color: #e4e4e7; background: #e4e4e7; color: #18181b; }
+.deck-button-approve .approval-key-active { border-color: #064e3b; background: #064e3b; color: #ecfdf5; }
+
 
 .deck-button-approve {
   border-color: #46dbac;
