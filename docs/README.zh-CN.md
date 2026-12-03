@@ -42,7 +42,7 @@ Codex 需要审核并信任 AgentMast 的 Hook，才会开始上报会话。
 
 在 BotFather 创建机器人，运行 `agentmast telegram setup`，按终端提示在私聊完成配对。配对后启动或重启 `agentmast up`。普通工具活动显示在看板上。Telegram 接收进入 AgentMast 审批流程的请求，预览可能包含命令或文件路径。超时或服务离线时，回客户端原生界面继续确认。
 
-需要待审批和提问的桌面提醒时，在 Live 看板点 **Notifications** 并允许浏览器发送系统通知。看板标签页可以留在后台。点击通知会跳到对应的审批或会话，问题仍需在原客户端回答。
+需要待审批和提问的桌面提醒时，在 Live 看板点 **Notifications** 并允许浏览器发送系统通知。看板标签页可以留在后台。点击通知会跳到对应的审批或会话。Claude Code 的问题可在网页或已配对的 Telegram 中回答，其他客户端的问题仍需回原客户端。
 
 关掉看板后，只有可用的 Telegram 审批卡才能继续远程处理。Telegram 未配对、投递失败或无法接收按钮回调时，AgentMast 会把请求交回客户端原生审批。已经等待的审批会给看板刷新留 3 秒重连时间。
 
@@ -50,6 +50,6 @@ Codex 需要审核并信任 AgentMast 的 Hook，才会开始上报会话。
 
 会话卡展示已接入客户端的会话用量。本地源码构建的 Token Race 支持按会话或按 Agent 汇总实时用量。用 `agentmast up --benchmark dataset.json` 导入对照数据后，可比较同一任务的多次运行。Demo 使用模拟数据。
 
-看板仅监听本机回环地址，配置和会话事件日志保存在 `~/.agentdeck`。开启 Telegram 后，支持的审批预览会发往已配对的私聊。[架构与安全模型](./architecture.md)
+看板仅监听本机回环地址，配置和会话事件日志保存在 `~/.agentdeck`。开启 Telegram 后，支持的审批预览和 Claude Code 问题会发往已配对的私聊，问题和答案可能含有敏感信息。[架构与安全模型](./architecture.md)
 
 [源码构建](../README.md#build-from-source) · [项目文档](./README.md) · [路线图](./roadmap.md) · [MIT 许可](../LICENSE)

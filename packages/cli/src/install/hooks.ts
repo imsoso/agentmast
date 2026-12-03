@@ -70,7 +70,7 @@ function flatHandler(source: HookSource, event: string): boolean {
 
 function buildGroup(source: HookSource, event: string, argument: string, hookPath: string): JsonObject {
   if (source === 'claude-code') {
-    return { hooks: [{ type: 'command', command: process.execPath, args: [hookPath, argument, HOOK_MARKER], timeout: 2 }] };
+    return { hooks: [{ type: 'command', command: process.execPath, args: [hookPath, argument, HOOK_MARKER], timeout: event === 'PreToolUse' ? CODEX_PERMISSION_HOOK_TIMEOUT_SEC : 2 }] };
   }
   const webApproval = source !== 'antigravity' && event === 'PermissionRequest';
   if (source === 'zcode') {

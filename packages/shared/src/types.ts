@@ -90,6 +90,21 @@ export interface ApprovalRequest {
   detail: { tool: string; command?: string; filePath?: string; diffPreview?: string; context?: string; description?: string };
 }
 
+/** Interactive questions are ephemeral and never written to the event log. */
+export interface InputQuestion {
+  question: string;
+  header: string;
+  options: { label: string; description: string }[];
+  multiSelect: boolean;
+}
+export interface InputRequest {
+  id: string;
+  sessionId: string;
+  origin: 'claude-code';
+  questions: InputQuestion[];
+  expiresAt: number;
+}
+
 export type DecisionAction = 'approve' | 'reject' | 'reply' | 'defer';
 export const MAX_APPROVAL_REPLY_LENGTH = 2000;
 
@@ -128,9 +143,11 @@ export interface TokenDataset {
 
 /** daemon -> clients */
 export type ServerMessage =
-  | { type: 'snapshot'; mode: 'live' | 'demo'; sessions: Session[]; approvals: ApprovalRequest[] }
+  | { type: 'snapshot'; mode: 'live' | 'demo'; sessions: Session[]; approvals: ApprovalRequest[]; inputRequests?: InputRequest[] }
   | { type: 'session_update'; session: Session }
   | { type: 'session_removed'; sessionId: string }
+  | { type: 'input_request'; request: InputRequest }
+  | { type: 'input_resolved'; id: string }
   | { type: 'approval_created'; approval: ApprovalRequest }
   | { type: 'approval_resolved'; decision: Decision }
   | { type: 'token_dataset'; dataset: TokenDataset }
@@ -140,6 +157,7 @@ export type ServerMessage =
 
 /** clients -> daemon */
 export type ClientMessage =
+  | { type: 'answer_input'; id: string; answers?: string[] }
   | { type: 'decide'; decision: Pick<Decision, 'approvalId' | 'action' | 'text'>; source?: 'phone_mock' }
-  | { type: 'hello'; role: 'web' | 'pty' }
+  | { type: 'hello'; role: 'web' | 'pty'; supportsInput?: boolean }
   | { type: 'demo_restart' };

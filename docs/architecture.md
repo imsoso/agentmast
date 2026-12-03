@@ -160,6 +160,8 @@ Codex 的异步提问与运行状态独立。看板从现有 Hook 提供的 tran
 
 Claude Code、ZCode 和 Antigravity 的交互式提问通过对应提问工具的 PreToolUse / PostToolUse Hook 跟踪，调用 ID 用于去重和匹配结束事件；Claude Code 与 ZCode 的失败事件也会清除对应提示。看板只显示未结束的提问调用数，问题和答案仍在原客户端。Stop、会话结束或中断会清除这些阻塞式提问提示；未收到结束事件时也遵循十分钟闲置规则。新增 Claude Code 失败 Hook 需重新安装其 Hook 配置。
 
+Claude Code 的 `AskUserQuestion` 可在具备回答能力的网页或已配对 Telegram 接收：Hook 等待用户回答，按原问题文本组成 `updatedInput.answers` 后交还 Claude。问题和答案仅保存在 daemon 内存，事件日志不记录正文；启用 Telegram 时问题会发送到配对聊天。无可用接收端、格式不支持、发送失败、断线、超时或选择 `Use Claude Code` 时回退原生提问。客户端断线保留三秒重连窗口；同一调用的重复 Hook 共享结果，完成后不重放答案。需要更新 Claude Hook 的 PreToolUse 超时配置。
+
 ### 4.1 会话状态机
 
 ```mermaid

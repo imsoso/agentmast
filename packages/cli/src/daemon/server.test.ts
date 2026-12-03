@@ -5,10 +5,11 @@ import { expect, it, vi } from 'vitest';
 import { Bus } from './bus.js';
 import { startServer } from './server.js';
 import type { ApprovalRouting } from './approval-routing.js';
+import type { InputRequests } from './input-requests.js';
 
 type Post = (url: string, body: unknown) => Promise<{ status: number; body?: string }>;
 
-async function withLiveServer(test: (bus: Bus, post: Post, routing: ApprovalRouting) => Promise<void>) {
+async function withLiveServer(test: (bus: Bus, post: Post, routing: ApprovalRouting, inputs: InputRequests) => Promise<void>) {
   const host = '127.0.0.1:17788';
   const token = 'test-token';
   const bus = new Bus({ mode: 'live' });
@@ -39,7 +40,7 @@ async function withLiveServer(test: (bus: Bus, post: Post, routing: ApprovalRout
   try {
     const server = await startServer({ bus, port: 17788, token, approvalTimeoutSec: 30 });
     stop = server.close;
-    await test(bus, post, server.routing);
+    await test(bus, post, server.routing, server.inputs);
   } finally {
     bus.reset();
     stop?.();
@@ -167,5 +168,43 @@ it('creates ZCode cards for work and keeps their state when switching between co
 
     await post('/api/events', { kind: 'antigravity', type: 'session_start', sessionId: 'agy', ts: 10 });
     expect(bus.snapshot().sessions.at(-1)).toMatchObject({ id: 'agy', status: 'idle' });
+  });
+});
+
+
+it('deduplicates question hooks, returns answers to all waiters and refuses replay', async () => {
+  await withLiveServer(async (bus, post, _routing, inputs) => {
+    inputs.setWebAvailable(true);
+    bus.ingest({ sessionId: 'session', kind: 'claude-code', type: 'tool_pre', ts: Date.now() });
+    const body = { sessionId: 'session', callId: 'call', questions: [{ question: 'Example?', header: 'Example', options: [], multiSelect: false }] };
+    const first = post('/api/input-requests', body);
+    const second = post('/api/input-requests', body);
+    await vi.waitFor(() => expect(inputs.list()).toHaveLength(1));
+    expect(inputs.resolve(inputs.list()[0].id, ['answer'])).toBe(true);
+    const replies = await Promise.all([first, second]);
+    expect(replies.map(reply => reply.status)).toEqual([200, 200]);
+    expect(replies.map(reply => JSON.parse(reply.body!))).toEqual([{ answers: ['answer'] }, { answers: ['answer'] }]);
+    expect((await post('/api/input-requests', body)).status).toBe(204);
+  });
+});
+
+it('leaves questions to the native client without a capable receiver', async () => {
+  await withLiveServer(async (_bus, post) => {
+    const body = { sessionId: 'session', callId: 'call', questions: [{ question: 'Example?', header: 'Example', options: [], multiSelect: false }] };
+    expect((await post('/api/input-requests', body)).status).toBe(204);
+    expect((await post('/api/input-requests', { ...body, callId: '' })).status).toBe(400);
+  });
+});
+
+
+it('returns a pending question to the native client when its session ends', async () => {
+  await withLiveServer(async (bus, post, _routing, inputs) => {
+    inputs.setWebAvailable(true);
+    bus.ingest({ sessionId: 'session', kind: 'claude-code', type: 'tool_pre', ts: Date.now() });
+    const waiting = post('/api/input-requests', { sessionId: 'session', callId: 'call', questions: [{ question: 'Example?', header: 'Example', options: [], multiSelect: false }] });
+    await vi.waitFor(() => expect(inputs.list()).toHaveLength(1));
+    bus.ingest({ sessionId: 'session', kind: 'claude-code', type: 'session_end', ts: Date.now() });
+    expect((await waiting).status).toBe(204);
+    expect(inputs.list()).toEqual([]);
   });
 });

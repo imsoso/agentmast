@@ -2,6 +2,7 @@ import { Bot } from 'grammy';
 import type { ApprovalRequest } from '@agentdeck/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Bus } from '../daemon/bus.js';
+import { InputRequests } from '../daemon/input-requests.js';
 import { nativeApproval } from '../adapters/native-approval.js';
 import { installTelegramApprovals } from './bot.js';
 import { installPairing } from './pairing.js';
@@ -243,5 +244,56 @@ describe('Telegram approvals', () => {
     ]);
     expect(availability.mock.calls.flat()).toEqual([true, false, true]);
     expect(updates.mock.calls.map(([options]) => options?.timeout)).toEqual([0, 20, 0, 20]);
+  });
+});
+
+
+describe('Telegram question answers', () => {
+  it('delivers to the paired chat and accepts only the reply tied to the question', async () => {
+    const { bot, calls, reply } = fixture();
+    const bus = new Bus({ mode: 'live' });
+    const inputs = new InputRequests(bus);
+    inputs.setTelegramAvailable(true);
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, undefined, undefined, inputs);
+    try {
+      const questions = [{ question: 'Example question?', header: 'Example', options: [{ label: 'Yes', description: 'Example' }], multiSelect: false }];
+      const { result } = inputs.create('session', questions, 10000);
+      await settled();
+      const sent = calls.find(call => call.method === 'sendMessage');
+      expect(sent?.payload.text).toContain('Example question?');
+      await reply(999, 'not this question');
+      expect(inputs.list()).toHaveLength(1);
+      await reply(sent!.messageId!, 'Yes');
+      await expect(result).resolves.toEqual(['Yes']);
+      expect(inputs.list()).toHaveLength(0);
+    } finally { dispose(); inputs.close(); }
+  });
+
+  it('returns control to Claude Code from the matching Telegram button', async () => {
+    const { bot, calls, tap } = fixture();
+    const bus = new Bus({ mode: 'live' });
+    const inputs = new InputRequests(bus); inputs.setTelegramAvailable(true);
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, undefined, undefined, inputs);
+    try {
+      const { request, result } = inputs.create('session', [{ question: 'Example?', header: 'Example', options: [], multiSelect: false }], 10000);
+      await settled();
+      const sent = calls.find(call => call.method === 'sendMessage')!;
+      await tap(999, `i:${request.id}:native`);
+      expect(inputs.list()).toHaveLength(1);
+      await tap(sent.messageId!, `i:${request.id}:native`);
+      await expect(result).resolves.toBeUndefined();
+    } finally { dispose(); inputs.close(); }
+  });
+
+  it('falls back if Telegram delivery fails and no web client is available', async () => {
+    const { bot } = fixture();
+    bot.api.config.use(async () => { throw new Error('network failure'); });
+    const bus = new Bus({ mode: 'live' });
+    const inputs = new InputRequests(bus); inputs.setTelegramAvailable(true);
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, () => {}, undefined, inputs);
+    try {
+      const { result } = inputs.create('session', [{ question: 'Example?', header: 'Example', options: [], multiSelect: false }], 10000);
+      await expect(result).resolves.toBeUndefined();
+    } finally { dispose(); inputs.close(); }
   });
 });

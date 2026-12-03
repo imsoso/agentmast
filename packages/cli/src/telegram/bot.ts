@@ -1,6 +1,8 @@
 import { GrammyError, type Bot } from 'grammy';
 import { MAX_APPROVAL_REPLY_LENGTH, type ApprovalRequest, type Decision } from '@agentdeck/shared';
 import type { Bus } from '../daemon/bus.js';
+import type { InputRequests } from '../daemon/input-requests.js';
+import type { InputRequest } from '@agentdeck/shared';
 import type { ApprovalRouting } from '../daemon/approval-routing.js';
 import type { TelegramConfig } from './config.js';
 import { botApiSignal, createTelegramBot, pollTelegram, retryableTelegramError, telegramFailure } from './poll.js';
@@ -25,6 +27,7 @@ export function installTelegramApprovals(
   bus: Bus,
   report: (message: string) => void = console.warn,
   onDelivery?: (id: string, delivered: boolean) => void,
+  inputs?: InputRequests,
 ) {
   const { chatId, userId } = config;
   const active = new Map<string, Group>();
@@ -32,6 +35,35 @@ export function installTelegramApprovals(
   const pending = new Map<string, { item: TelegramApproval; group: Group }>();
   const replies = new Map<number, string>();
   const delivery = new AbortController();
+  const questionMessages = new Map<string, number>();
+  const questionRequests = new Map<string, InputRequest>();
+
+  async function inputCreated(request: InputRequest) {
+    const lines = request.questions.map((question, index) => `${index + 1}. ${question.question}\n${question.options.map(option => `• ${option.label}${option.description ? ` — ${option.description}` : ''}`).join('\n')}`);
+    const text = `AgentMast · Claude Code needs input\n\n${lines.join('\n\n')}\n\nReply to this message with one answer per line, in question order. For multiple selections, separate choices with commas.`;
+    if (text.length > MESSAGE_BUDGET) { inputs?.telegramDelivery(request.id, false); return; }
+    questionRequests.set(request.id, request);
+    try {
+      const sent = await bot.api.sendMessage(chatId, text, { reply_markup: { inline_keyboard: [[{ text: 'Use Claude Code', callback_data: `i:${request.id}:native` }]] } }, botApiSignal(delivery.signal));
+      if (!questionRequests.has(request.id)) {
+        await bot.api.editMessageText(chatId, sent.message_id, 'AgentMast · This question is no longer pending.', {}, botApiSignal(delivery.signal));
+        return;
+      }
+      questionMessages.set(request.id, sent.message_id);
+      inputs?.telegramDelivery(request.id, true);
+    } catch (error) {
+      questionRequests.delete(request.id);
+      inputs?.telegramDelivery(request.id, false);
+      if (!delivery.signal.aborted) report(telegramFailure(error));
+    }
+  }
+
+  function inputResolved(id: string) {
+    questionRequests.delete(id);
+    const messageId = questionMessages.get(id);
+    questionMessages.delete(id);
+    if (messageId !== undefined) void bot.api.editMessageText(chatId, messageId, 'AgentMast · This question is no longer pending.', {}, botApiSignal(delivery.signal)).catch(() => {});
+  }
 
   function forget(group: Group) {
     groups.delete(group);
@@ -130,6 +162,16 @@ export function installTelegramApprovals(
   bot.command('start', async ctx => {
     if (!ctx.match.trim()) await ctx.reply('AgentMast is paired to this chat. New approval requests will appear here.');
   });
+  bot.callbackQuery(/^i:([\w-]+):native$/, async ctx => {
+    const id = ctx.match[1];
+    const messageId = questionMessages.get(id);
+    if (messageId === undefined || messageId !== ctx.callbackQuery.message?.message_id || !questionRequests.has(id)) {
+      await ctx.answerCallbackQuery('This question is no longer available here.');
+      return;
+    }
+    const applied = inputs?.resolve(id);
+    await ctx.answerCallbackQuery(applied ? 'Continue in Claude Code.' : 'This question is no longer pending.');
+  });
   bot.callbackQuery(/^a:([\w-]+):(approve|reject|reply)$/, async ctx => {
     const [, approvalId, action] = ctx.match;
     const target = pending.get(approvalId);
@@ -158,6 +200,18 @@ export function installTelegramApprovals(
 
   bot.on('message:text', async ctx => {
     const replyTo = ctx.message.reply_to_message?.message_id;
+    const questionId = replyTo === undefined ? undefined : [...questionMessages].find(([, messageId]) => messageId === replyTo)?.[0];
+    if (questionId) {
+      const request = questionRequests.get(questionId);
+      const answers = ctx.message.text.split(/\r?\n/).map(line => line.trim());
+      if (!request || answers.length !== request.questions.length || answers.some(answer => !answer || answer.length > 2000)) {
+        await ctx.reply('Reply with one non-empty answer per question, one answer per line.');
+        return;
+      }
+      const applied = inputs?.resolve(questionId, answers);
+      await ctx.reply(applied ? 'Answer sent.' : 'This question is no longer pending.');
+      return;
+    }
     const approvalId = replyTo === undefined ? undefined : replies.get(replyTo);
     if (!approvalId) return;
     const raw = ctx.message.text;
@@ -170,6 +224,8 @@ export function installTelegramApprovals(
   });
 
   const unsubscribe = bus.subscribe(msg => {
+    if (msg.type === 'input_request' && inputs) void inputCreated(msg.request);
+    if (msg.type === 'input_resolved') inputResolved(msg.id);
     if (msg.type === 'approval_created') created(msg.approval);
     if (msg.type === 'approval_resolved') resolved(msg.decision);
   });
@@ -182,14 +238,15 @@ export function installTelegramApprovals(
   };
 }
 
-export async function runTelegram(config: TelegramConfig, bus: Bus, routing: ApprovalRouting) {
+export async function runTelegram(config: TelegramConfig, bus: Bus, routing: ApprovalRouting, inputs: InputRequests) {
   const bot = createTelegramBot(config.token);
   const controller = new AbortController();
-  const dispose = installTelegramApprovals(bot, config, bus, console.warn, (id, delivered) => routing.telegramDelivery(id, delivered));
+  const dispose = installTelegramApprovals(bot, config, bus, console.warn, (id, delivered) => routing.telegramDelivery(id, delivered), inputs);
   try {
-    await pollTelegram(bot, ['message', 'callback_query'], controller.signal, console.warn, available => routing.setTelegramAvailable(available));
+    await pollTelegram(bot, ['message', 'callback_query'], controller.signal, console.warn, available => { routing.setTelegramAvailable(available); inputs.setTelegramAvailable(available); });
   } finally {
     routing.setTelegramAvailable(false);
+    inputs.setTelegramAvailable(false);
     controller.abort();
     dispose();
   }

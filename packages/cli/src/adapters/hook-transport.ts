@@ -7,9 +7,9 @@ import { normalizeZCodeHook, zcodeToolIdentity } from './zcode-hooks.js';
 import { antigravityHookOutput, normalizeAntigravityHook } from './antigravity-hooks.js';
 import { nativeApproval, nativePermissionOutput } from './native-approval.js';
 
-function post(path: '/api/events' | '/api/approvals', payload: object) {
+function post(path: '/api/events' | '/api/approvals' | '/api/input-requests', payload: object) {
   const body = JSON.stringify(payload);
-  const longPoll = path === '/api/approvals';
+  const longPoll = path === '/api/approvals' || path === '/api/input-requests';
   return new Promise<{ status?: number; body: string } | undefined>(resolve => {
     const req = request({
       host: '127.0.0.1',
@@ -66,6 +66,30 @@ export async function runHook([source, providerArgument, mode]: readonly string[
     const payload: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     const event = normalize(argument, payload);
     if (!event) return;
+    if (event.kind === 'claude-code' && argument === 'pre-tool' && event.tool?.name === 'AskUserQuestion') {
+      const fields = payload as Record<string, unknown>;
+      const input = fields.tool_input;
+      if (input && typeof input === 'object' && !Array.isArray(input)) {
+        const original = input as Record<string, unknown>;
+        if (!Object.hasOwn(original, 'answers') && typeof fields.tool_use_id === 'string' && fields.tool_use_id.trim() && fields.tool_use_id.length <= 512
+          && Array.isArray(original.questions) && Buffer.byteLength(JSON.stringify(original.questions)) <= 32_768) {
+          await post('/api/events', typeof fields.transcript_path === 'string' ? { ...event, transcriptPath: fields.transcript_path } : event);
+          const response = await post('/api/input-requests', { sessionId: event.sessionId, callId: fields.tool_use_id, questions: original.questions });
+          if (response?.status === 200) {
+            const result = JSON.parse(response.body) as { answers?: unknown };
+            if (Array.isArray(result.answers) && result.answers.length === original.questions.length
+              && result.answers.every(answer => typeof answer === 'string' && answer.trim() && answer.length <= 2000)) {
+              const answers = result.answers;
+              const entries = original.questions.map((question, index) => [question.question, answers[index]]);
+              const output = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow',
+                updatedInput: { ...original, answers: Object.fromEntries(entries) } } };
+              process.stdout.write(JSON.stringify(output) + '\n');
+            }
+          }
+          return;
+        }
+      }
+    }
     if (argument === 'permission-request' && mode === 'web-approval') {
       const approval = nativeApproval(event, payload);
       const zcodeTool = event.kind === 'zcode' ? zcodeToolIdentity(payload) : undefined;

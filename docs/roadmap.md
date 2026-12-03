@@ -35,7 +35,7 @@
 
 ### Agent 接入待办
 
-- [ ] **在网页或 Telegram 回答 `Needs input`**（2026-12-03）。当前看板只显示待答提示，网页没有问题选项或输入入口，需回原客户端回答；Telegram 的实际表现尚未验收。先分别确认 Codex、Claude Code、ZCode 和 Antigravity 是否提供受支持的答复接口及其生命周期，再按可用能力实现并验证网页、Telegram 处理和原客户端回退；不得把审批反馈当作问题答案。 已查：本机 Codex app-server 有实验性的 `item/tool/requestUserInput` 请求及回答类型，尚未证明能接入现有 Desktop 会话的异步提问；[Claude Code Hook 文档](https://code.claude.com/docs/en/hooks)允许在 `PreToolUse` 通过 `updatedInput` 回答 `AskUserQuestion`，但需设计阻塞超时及原生回退；[ZCode Hook 文档](https://zcode.z.ai/en/docs/hooks)支持重写输入，尚未验证提问工具接受答案；[Antigravity SDK](https://antigravity.google/docs/sdk/lifecycle)支持 SDK 会话交互回调，尚未证明能控制已有桌面会话。
+- [ ] **在网页或 Telegram 回答 `Needs input`**（2026-12-03）。Claude Code 已接入网页表单和配对 Telegram 的文字回答，支持切回原客户端及不可用回退；已通过隔离 Hook 回放，待真实 Claude Code 和 Telegram 验收。Codex、ZCode 和 Antigravity 目前仍需回原客户端回答。先分别确认 Codex、Claude Code、ZCode 和 Antigravity 是否提供受支持的答复接口及其生命周期，再按可用能力实现并验证网页、Telegram 处理和原客户端回退；不得把审批反馈当作问题答案。 已查：Codex 的 [ACP 实现](https://github.com/agentclientprotocol/codex-acp/blob/main/docs/async-questions.md)通过其拥有的 app-server 在运行中使用 `turn/steer`、空闲时启动新轮，并发送结构化回答信封；本机当前没有共享 app-server 控制 socket，尚未证明能安全接入已有 Desktop 会话；[Claude Code Hook 文档](https://code.claude.com/docs/en/hooks)允许在 `PreToolUse` 通过 `updatedInput` 回答 `AskUserQuestion`，但需设计阻塞超时及原生回退；[ZCode Hook 文档](https://zcode.z.ai/en/docs/hooks)支持重写输入，尚未验证提问工具接受答案；其[普通问题默认五分钟后自动继续](https://zcode.z.ai/en/docs/safety-confirm)，不能套用 Claude 的等待规则；[Antigravity SDK](https://antigravity.google/docs/sdk/lifecycle)支持 SDK 会话交互回调，尚未证明能控制已有桌面会话。
 
 - [ ] **接入 Grok**。先确认支持本地编码会话的客户端及其扩展接口。验证会话状态上报，再评估 Token 用量和权限请求的接入范围。
 - [ ] **接入 OpenCode**。验证插件能否上报会话状态、Token 用量和权限请求。若支持远程处理权限请求，同时验证交回原生审批的流程。

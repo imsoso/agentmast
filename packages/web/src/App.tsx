@@ -67,6 +67,8 @@ export function App() {
   const renderSession = (session: Session) => (
     <SessionCard key={session.id} session={session}
       approvals={session.pendingApprovalIds.flatMap(id => state.approvals[id] ? [state.approvals[id]] : [])}
+      inputRequests={Object.values(state.inputRequests).filter(request => request.sessionId === session.id)}
+      onAnswerInput={(id, answers) => send({ type: 'answer_input', id, answers })}
       connected={state.connected} now={now} compact={!demo} onDecide={decide}
       focusedApproval={focusedApproval} onApprovalFocused={clearApprovalFocus} />
   );

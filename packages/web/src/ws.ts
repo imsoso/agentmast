@@ -2,6 +2,7 @@ import { useEffect, useReducer, useRef, useCallback } from 'react';
 import { KIND_LABEL } from './format';
 import type {
   ApprovalRequest,
+  InputRequest,
   ClientMessage,
   Decision,
   ServerMessage,
@@ -39,6 +40,7 @@ export interface DeckState {
   sessions: Record<string, Session>;
   order: string[];
   approvals: Record<string, ApprovalRequest>;
+  inputRequests: Record<string, InputRequest>;
   datasets: Record<string, TokenDataset>;
   raceT: Record<string, number>;
   toasts: DeckToast[];
@@ -54,6 +56,7 @@ const initial: DeckState = {
   sessions: {},
   order: [],
   approvals: {},
+  inputRequests: {},
   datasets: {},
   raceT: {},
   toasts: [],
@@ -86,6 +89,7 @@ function reducer(state: DeckState, action: Action): DeckState {
         sessions,
         order: msg.sessions.map((s) => s.id),
         approvals: Object.fromEntries(msg.approvals.map((a) => [a.id, a])),
+        inputRequests: Object.fromEntries((msg.inputRequests ?? []).map(request => [request.id, request])),
         phone: msg.approvals.map((a) => ({ approval: a, sessionTitle: sessions[a.sessionId]?.title ?? a.sessionId })),
         demoReply: undefined,
         toasts: [],
@@ -102,6 +106,12 @@ function reducer(state: DeckState, action: Action): DeckState {
     case 'session_removed': {
       const { [msg.sessionId]: _, ...rest } = state.sessions;
       return { ...state, sessions: rest, order: state.order.filter((id) => id !== msg.sessionId) };
+    }
+    case 'input_request':
+      return { ...state, inputRequests: { ...state.inputRequests, [msg.request.id]: msg.request } };
+    case 'input_resolved': {
+      const { [msg.id]: _, ...inputRequests } = state.inputRequests;
+      return { ...state, inputRequests };
     }
     case 'approval_created':
       return {
@@ -145,7 +155,12 @@ export function useDeck() {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
       const ws = new WebSocket(`${proto}://${location.host}/ws`);
       wsRef.current = ws;
-      ws.onopen = () => { if (!closed) dispatch({ type: 'connected', value: true }); };
+      ws.onopen = () => {
+        if (!closed) {
+          ws.send(JSON.stringify({ type: 'hello', role: 'web', supportsInput: true }));
+          dispatch({ type: 'connected', value: true });
+        }
+      };
       ws.onmessage = (e) => { if (!closed) dispatch({ type: 'server', msg: JSON.parse(e.data) as ServerMessage }); };
       ws.onclose = () => {
         if (closed) return;

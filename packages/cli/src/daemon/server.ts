@@ -9,6 +9,7 @@ import { TranscriptUsage } from '../tokens/transcripts.js';
 import { ApprovalRouting } from './approval-routing.js';
 import type { Bus } from './bus.js';
 import { ZCodeApprovals, type HookApproval } from './zcode-approvals.js';
+import { InputRequests, parseQuestions } from './input-requests.js';
 
 export interface ServerOptions {
   bus: Bus;
@@ -87,6 +88,13 @@ function readDecision(approvalId: unknown, value: unknown): Pick<Decision, 'appr
 export function startServer(opts: ServerOptions) {
   const { bus } = opts;
   const routing = new ApprovalRouting(bus);
+  const inputs = new InputRequests(bus);
+  const unsubscribeInputLifecycle = bus.subscribe(msg => {
+    if (msg.type === 'session_update' && ['done', 'turn_done', 'waiting_input'].includes(msg.session.status)) inputs.cancelSession(msg.session.id);
+  });
+  let inputDisconnectTimer: NodeJS.Timeout | undefined;
+  const inputHooks = new Map<string, { id: string; fingerprint: string; result: Promise<string[] | undefined>; waiters: number }>();
+  const completedInputHooks = new Map<string, number>();
   const transcripts = bus.mode === 'live' ? new TranscriptUsage(event => bus.ingest(event)) : undefined;
   const zcodeApprovals = bus.mode === 'live' ? new ZCodeApprovals() : undefined;
   const approvalTimeoutSec = opts.approvalTimeoutSec ?? DEFAULT_APPROVAL_TIMEOUT_SEC;
@@ -95,6 +103,7 @@ export function startServer(opts: ServerOptions) {
   }
   const host = opts.host ?? '127.0.0.1';
   const webClients = new Map<WebSocket, boolean>();
+  const inputClients = new Set<WebSocket>();
   let sawFirstClient = false;
 
   const server = createServer(async (req, res) => {
@@ -107,7 +116,7 @@ export function startServer(opts: ServerOptions) {
       const tokenAuth = validToken(req.headers['x-agentdeck-token'], opts.token);
       const originAuth = isAllowedOrigin(req.headers.origin, port);
       if (req.headers.origin && !originAuth) return send(res, 403, { error: 'origin not allowed' });
-      if (req.method === 'POST' && (path === '/api/events' || path === '/api/approvals' ? !tokenAuth : !originAuth)) return send(res, 403, { error: 'authentication required' });
+      if (req.method === 'POST' && (path === '/api/events' || path === '/api/approvals' || path === '/api/input-requests' ? !tokenAuth : !originAuth)) return send(res, 403, { error: 'authentication required' });
       if (req.method === 'POST' && !(req.headers['content-type'] ?? '').includes('application/json')) {
         return send(res, 415, { error: 'content-type must be application/json' });
       }
@@ -134,6 +143,43 @@ export function startServer(opts: ServerOptions) {
       bus.ingest(event);
       transcripts?.track(event, transcriptPath);
       return send(res, 202, { ok: true });
+    }
+
+    if (req.method === 'POST' && path === '/api/input-requests') {
+      const body = await readJson<{ sessionId?: unknown; callId?: unknown; questions?: unknown }>(req, 32_768);
+      const questions = parseQuestions(body.questions);
+      if (typeof body.sessionId !== 'string' || !body.sessionId || body.sessionId.length > 512
+        || typeof body.callId !== 'string' || !body.callId.trim() || body.callId.length > 512 || !questions) {
+        return send(res, 400, { error: 'invalid input request' });
+      }
+      const session = bus.snapshot().sessions.find(item => item.id === body.sessionId);
+      if (bus.mode !== 'live' || !inputs.available || res.destroyed || session?.kind !== 'claude-code'
+        || ['done', 'turn_done', 'waiting_input'].includes(session.status)) return send(res, 204);
+      const key = JSON.stringify([body.sessionId, body.callId]);
+      const fingerprint = JSON.stringify(questions);
+      const now = Date.now();
+      for (const [id, expires] of completedInputHooks) if (expires <= now) completedInputHooks.delete(id);
+      if (completedInputHooks.has(key)) return send(res, 204);
+      let hook = inputHooks.get(key);
+      if (hook && hook.fingerprint !== fingerprint) return send(res, 204);
+      if (!hook) {
+        const { request, result } = inputs.create(body.sessionId, questions, approvalTimeoutSec * 1000);
+        hook = { id: request.id, fingerprint, result, waiters: 0 };
+        inputHooks.set(key, hook);
+        void result.then(() => {
+          inputHooks.delete(key);
+          completedInputHooks.set(key, Date.now() + 590_000);
+        });
+      }
+      const current = hook;
+      current.waiters++;
+      res.once('close', () => {
+        current.waiters--;
+        if (!res.writableEnded && current.waiters === 0) inputs.resolve(current.id);
+      });
+      const answers = await current.result;
+      if (!answers) return send(res, 204);
+      return send(res, 200, { answers });
     }
 
     // Long-poll: the hook process blocks here until a decision is made.
@@ -237,9 +283,10 @@ export function startServer(opts: ServerOptions) {
       routing.setWebAvailable(true);
       ws.on('pong', () => { if (webClients.has(ws)) webClients.set(ws, true); });
     }
-    ws.send(JSON.stringify(bus.snapshot()));
+    ws.send(JSON.stringify({ ...bus.snapshot(), inputRequests: role === 'web' ? inputs.list() : [] }));
     for (const ds of bus.listDatasets()) ws.send(JSON.stringify({ type: 'token_dataset', dataset: ds }));
     const unsub = bus.subscribe((msg) => {
+      if (role !== 'web' && (msg.type === 'input_request' || msg.type === 'input_resolved')) return;
       if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
     });
     ws.on('message', (raw) => {
@@ -250,6 +297,14 @@ export function startServer(opts: ServerOptions) {
         return;
       }
       if (role !== 'web' || !msg) return;
+      if (msg.type === 'hello' && msg.supportsInput === true) {
+        inputClients.add(ws);
+        clearTimeout(inputDisconnectTimer);
+        inputs.setWebAvailable(true);
+      }
+      if (msg.type === 'answer_input' && inputClients.has(ws) && typeof msg.id === 'string') {
+        if (!inputs.resolve(msg.id, msg.answers)) ws.send(JSON.stringify({ type: 'toast', text: 'This question is no longer pending or the answer is invalid.' }));
+      }
       if (msg.type === 'decide') {
         const decision = readDecision(msg.decision?.approvalId, msg.decision);
         if (!decision) return;
@@ -259,6 +314,9 @@ export function startServer(opts: ServerOptions) {
       if (msg.type === 'demo_restart' && bus.mode === 'demo') opts.onClientMessage?.(msg, ws);
     });
     ws.on('close', () => {
+      if (inputClients.delete(ws) && !inputClients.size) {
+        inputDisconnectTimer = setTimeout(() => { if (!inputClients.size) inputs.setWebAvailable(false); }, 3000).unref();
+      }
       if (webClients.delete(ws) && !webClients.size) routing.setWebAvailable(false);
       unsub();
     });
@@ -278,9 +336,11 @@ export function startServer(opts: ServerOptions) {
     }
   }, 10_000).unref();
 
-  return new Promise<{ url: string; close: () => void; clients: () => number; routing: ApprovalRouting }>((resolve, reject) => {
+  return new Promise<{ url: string; close: () => void; clients: () => number; routing: ApprovalRouting; inputs: InputRequests }>((resolve, reject) => {
     server.once('error', error => {
       clearInterval(heartbeat);
+      unsubscribeInputLifecycle();
+      inputs.close();
       routing.close();
       reject(error);
     });
@@ -288,9 +348,13 @@ export function startServer(opts: ServerOptions) {
       const port = (server.address() as import('node:net').AddressInfo).port;
       resolve({
         url: `http://${host}:${port}`,
+        inputs,
         close: () => {
           clearInterval(heartbeat);
           routing.close();
+          clearTimeout(inputDisconnectTimer);
+          unsubscribeInputLifecycle();
+          inputs.close();
           zcodeApprovals?.close();
           transcripts?.close();
           wss.close();

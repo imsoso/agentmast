@@ -1,12 +1,15 @@
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { TOKEN_FIELDS, type ApprovalRequest, type Session } from '@agentdeck/shared';
+import { TOKEN_FIELDS, type ApprovalRequest, type InputRequest, type Session } from '@agentdeck/shared';
 import { fmtElapsed, fmtTokens, isSessionDone, isSessionStale, KIND_LABEL, reportedTokenTotal, STATUS } from '../format';
 import { ApprovalList, type OnDecide } from './ApprovalList';
 import { AgentIcon, Icon } from './Icon';
+import { InputRequestForm } from './InputRequestForm';
 
 interface Props {
   session: Session;
   approvals: ApprovalRequest[];
+  inputRequests: InputRequest[];
+  onAnswerInput: (id: string, answers?: string[]) => void;
   connected: boolean;
   now: number;
   compact?: boolean;
@@ -17,7 +20,7 @@ interface Props {
 
 const TOKEN_LABELS = { input: 'Input', output: 'Output', cacheRead: 'Cache read', cacheCreation: 'Cache write' };
 
-export function SessionCard({ session, approvals, connected, now, compact, onDecide, focusedApproval, onApprovalFocused }: Props) {
+export function SessionCard({ session, approvals, inputRequests, onAnswerInput, connected, now, compact, onDecide, focusedApproval, onApprovalFocused }: Props) {
   const st = STATUS[session.status];
   const reduceMotion = useReducedMotion();
   const waiting = session.status === 'waiting_approval';
@@ -65,7 +68,7 @@ export function SessionCard({ session, approvals, connected, now, compact, onDec
             </motion.div>
           )}
           {pendingInput > 0 && (
-            <span className="rounded-full border border-sky-400/30 bg-sky-400/10 px-2.5 py-1.5 text-xs font-medium text-sky-300" title={`Answer in ${KIND_LABEL[session.kind]}`}>
+            <span className="rounded-full border border-sky-400/30 bg-sky-400/10 px-2.5 py-1.5 text-xs font-medium text-sky-300" title={inputRequests.length ? 'Answer here or in Claude Code' : `Answer in ${KIND_LABEL[session.kind]}`}>
               Needs input{pendingInput > 1 ? ` · ${pendingInput}` : ''}
             </span>
           )}
@@ -106,6 +109,8 @@ export function SessionCard({ session, approvals, connected, now, compact, onDec
           </motion.div>
         )}
       </AnimatePresence>
+
+      {inputRequests.map(request => <InputRequestForm key={request.id} request={request} connected={connected} onAnswer={onAnswerInput} />)}
 
       {terminal && (
         <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-orange-500/25 bg-orange-400/5 px-3.5 py-3 text-sm text-orange-200">
