@@ -11,12 +11,14 @@ import type { Bus } from './bus.js';
 import { ZCodeApprovals, type HookApproval } from './zcode-approvals.js';
 import { InputRequests, parseQuestions } from './input-requests.js';
 import type { OperatorCredentials } from '../codex/operator-credentials.js';
+import type { SharedSessions } from '../codex/shared-sessions.js';
 
 export interface ServerOptions {
   bus: Bus;
   port: number;
   token?: string;
   operatorCredentials?: OperatorCredentials;
+  sharedSessions?: SharedSessions;
   approvalTimeoutSec?: number;
   host?: string;
   /** directory with the built web UI (index.html) */
@@ -121,7 +123,18 @@ export function startServer(opts: ServerOptions) {
       if (path === '/api/managed' || path.startsWith('/api/managed/')) {
         res.setHeader('cache-control', 'no-store');
         if (!opts.operatorCredentials?.verify(req.headers['x-agentmast-operator-token'])) return send(res, 403, { error: 'authentication required' });
-        if (req.method === 'GET' && path === '/api/managed/state') return send(res, 200, { threads: [], approvals: [] });
+        if (req.method === 'GET' && path === '/api/managed/state') return send(res, 200, opts.sharedSessions?.snapshot() ?? { threads: [], approvals: [] });
+        if (req.method === 'POST' && path === '/api/managed/threads' && opts.sharedSessions) {
+          if (!originAuth) return send(res, 403, { error: 'origin required' });
+          if (!(req.headers['content-type'] ?? '').includes('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
+          try {
+            const value = await readJson<unknown>(req, 8192);
+            if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1
+              || typeof (value as Record<string, unknown>).cwd !== 'string') return send(res, 400, { error: 'invalid session request' });
+            const thread = await opts.sharedSessions.create((value as { cwd: string }).cwd);
+            return send(res, 201, { thread });
+          } catch { return send(res, 400, { error: 'could not create session' }); }
+        }
         return send(res, 404, { error: 'not found' });
       }
       if (req.method === 'POST' && (path === '/api/events' || path === '/api/approvals' || path === '/api/input-requests' ? !tokenAuth : !originAuth)) return send(res, 403, { error: 'authentication required' });
@@ -297,6 +310,11 @@ export function startServer(opts: ServerOptions) {
 
   managedWss.on('connection', (ws: WebSocket) => {
     let credential: string | undefined;
+    const unsubscribe = opts.sharedSessions?.subscribe(() => {
+      if (!credential || ws.readyState !== ws.OPEN) return;
+      if (!opts.operatorCredentials?.verify(credential)) { ws.terminate(); return; }
+      ws.send(JSON.stringify({ type: 'snapshot', ...(opts.sharedSessions?.snapshot() ?? { threads: [], approvals: [] }) }));
+    });
     const authenticationDeadline = setTimeout(() => { if (!credential) ws.terminate(); }, 5000).unref();
     const revalidate = setInterval(() => {
       if (credential && !opts.operatorCredentials?.verify(credential)) ws.terminate();
@@ -316,10 +334,9 @@ export function startServer(opts: ServerOptions) {
       }
       credential = (message as { token: string }).token;
       clearTimeout(authenticationDeadline);
-      // No managed content is published until a session manager is connected.
-      ws.send(JSON.stringify({ type: 'snapshot', threads: [], approvals: [] }));
+      ws.send(JSON.stringify({ type: 'snapshot', ...(opts.sharedSessions?.snapshot() ?? { threads: [], approvals: [] }) }));
     });
-    ws.on('close', () => { clearTimeout(authenticationDeadline); clearInterval(revalidate); credential = undefined; });
+    ws.on('close', () => { clearTimeout(authenticationDeadline); clearInterval(revalidate); unsubscribe?.(); credential = undefined; });
   });
 
   wss.on('connection', (ws: WebSocket, _req: IncomingMessage, role: 'web' | 'pty') => {
@@ -396,6 +413,7 @@ export function startServer(opts: ServerOptions) {
         inputs,
         close: () => {
           clearInterval(heartbeat);
+          void opts.sharedSessions?.close().catch(() => {});
           routing.close();
           clearTimeout(inputDisconnectTimer);
           unsubscribeInputLifecycle();

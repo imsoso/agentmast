@@ -63,15 +63,26 @@ async function cmdUp(flags: Record<string, string | boolean>) {
   if (benchmark) bus.addDataset(benchmark);
   const approvalTimeoutSec = flags['approval-timeout'] === undefined ? undefined : Number(flags['approval-timeout']);
   if (flags['approval-timeout'] === true) throw new Error('Expected seconds after --approval-timeout');
-  const { OperatorCredentials } = await import('./codex/operator-credentials.js');
+  const [{ OperatorCredentials }, { SharedSessions }] = await Promise.all([import('./codex/operator-credentials.js'), import('./codex/shared-sessions.js')]);
+  const sharedSessions = new SharedSessions();
   const operatorCredentials = new OperatorCredentials(stateDir());
-  const srv = await startServer({ bus, port, token, operatorCredentials, approvalTimeoutSec, webDir: webDir() });
+  const srv = await startServer({ bus, port, token, operatorCredentials, sharedSessions, approvalTimeoutSec, webDir: webDir() });
   try {
     writeAtomically(join(stateDir(), 'port'), `${new URL(srv.url).port}\n`);
   } catch (error) {
     srv.close();
     throw error;
   }
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    void sharedSessions.close().catch(() => {
+      console.error('Could not confirm managed Codex process exit.');
+    }).finally(() => { srv.close(); process.exit(0); });
+  };
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
   banner(srv.url, ' — live mode');
   if (!flags['no-open']) openBrowser(srv.url);
   void import('./telegram/config.js').then(async ({ loadTelegramConfig }) => {

@@ -2,8 +2,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { isAbsolute, resolve } from 'node:path';
 
-// This transport is deliberately not connected to the public daemon API. Thread
-// ownership, effective policy and the approval lifecycle must be verified first.
+// The daemon exposes only explicitly allowed operations through its session manager;
+// raw JSON-RPC is never accepted from external clients.
 const MAX_MESSAGE_BYTES = 1024 * 1024;
 const MAX_PENDING = 128;
 const REQUEST_TIMEOUT_MS = 15_000;
@@ -40,7 +40,7 @@ export class CodexAppServer {
   }
 
   static async start(options: { executable?: string; codexHome: string }): Promise<CodexAppServer> {
-    if (!options.codexHome || !isAbsolute(options.codexHome)) throw new Error('An absolute isolated Codex home is required');
+    if (!options.codexHome || !isAbsolute(options.codexHome)) throw new Error('An absolute Codex home is required');
     const client = new CodexAppServer(options.executable ?? 'codex', resolve(options.codexHome));
     try {
       const result = await client.request('initialize', {
@@ -87,6 +87,8 @@ export class CodexAppServer {
     if (!this.incoming.delete(key)) throw new Error('Unknown or already answered Codex request');
     try { this.send({ id, result }); } catch { this.fail('Codex app-server write failed'); throw new Error('Codex app-server write failed'); }
   }
+
+  onExit(listener: () => void): void { void this.exited.then(listener); }
 
   close(): void { this.fail('Codex app-server closed'); }
 

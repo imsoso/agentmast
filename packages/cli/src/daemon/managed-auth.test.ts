@@ -68,3 +68,34 @@ it('requires an operator credential and a trusted origin for managed HTTP and We
     rmSync(directory, { recursive: true, force: true });
   }
 }, 10_000);
+
+it('only accepts authenticated session creation with the cwd field', async ({ skip }) => {
+  const directory = mkdtempSync(join(tmpdir(), 'agentmast-managed-create-'));
+  const credentials = new OperatorCredentials(directory);
+  const token = credentials.issue();
+  const bus = new Bus({ mode: 'live' });
+  const created: string[] = [];
+  const sessions = {
+    snapshot: () => ({ threads: [], approvals: [] }),
+    subscribe: () => () => {}, close: async () => {},
+    create: async (cwd: string) => { created.push(cwd); return { id: 'fixture', cwd, status: 'open' }; },
+  } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+  let server: Awaited<ReturnType<typeof startServer>>;
+  try { server = await startServer({ bus, port: 0, operatorCredentials: credentials, sharedSessions: sessions }); }
+  catch (error) {
+    rmSync(directory, { recursive: true, force: true });
+    if ((error as NodeJS.ErrnoException).code === 'EPERM') return skip();
+    throw error;
+  }
+  try {
+    const post = (body: unknown, headers: Record<string, string>) => fetch(`${server.url}/api/managed/threads`, {
+      method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body),
+    });
+    expect((await post({ cwd: '/tmp' }, { origin: server.url })).status).toBe(403);
+    expect((await post({ cwd: '/tmp' }, { origin: 'http://evil.example', 'x-agentmast-operator-token': token })).status).toBe(403);
+    expect((await post({ cwd: '/tmp', approvalPolicy: 'never' }, { origin: server.url, 'x-agentmast-operator-token': token })).status).toBe(400);
+    expect(created).toEqual([]);
+    expect((await post({ cwd: '/tmp' }, { origin: server.url, 'x-agentmast-operator-token': token })).status).toBe(201);
+    expect(created).toEqual(['/tmp']);
+  } finally { server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true }); }
+}, 10_000);
