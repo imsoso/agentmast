@@ -178,3 +178,83 @@ it('pairs only after local confirmation and delivers the credential once', async
     expect((await post('/api/operator/pairing/claim', { id: challenge.id }, { origin: server.url })).status).toBe(410);
   } finally { server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true }); }
 });
+
+it('exposes secret questions only to a capable authenticated client and never echoes answers', async ({ skip }) => {
+  const directory = mkdtempSync(join(tmpdir(), 'agentmast-managed-secret-'));
+  const credentials = new OperatorCredentials(directory);
+  const token = credentials.issue();
+  const bus = new Bus({ mode: 'live' });
+  const { SharedSessions } = await import('../codex/shared-sessions.js');
+  const { chmodSync, writeFileSync } = await import('node:fs');
+  const executable = join(directory, 'codex');
+  const id = '018fedcb-1234-7890-abcd-0123456789ab';
+  writeFileSync(executable, `#!${process.execPath}\n
+const readline=require('node:readline');const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');
+readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);
+if(m.method==='initialize')send({id:m.id,result:{codexHome:process.env.CODEX_HOME,userAgent:'Codex 0.171.0-alpha.13.2'}});
+if(m.method==='thread/start')send({id:m.id,result:{thread:{id:'${id}',cwd:m.params.cwd,ephemeral:false}}});
+if(m.method==='turn/start'){send({method:'turn/started',params:{threadId:'${id}',turn:{id:'turn'}}});send({id:m.id,result:{turn:{id:'turn'}}});send({id:'q',method:'item/tool/requestUserInput',params:{threadId:'${id}',turnId:'turn',itemId:'item',isBlocking:true,questions:[{id:'secret',header:'Sensitive',question:'private-question',isSecret:true,isOther:true,options:null}]}});}
+if(m.id==='q'){send({method:'serverRequest/resolved',params:{threadId:'${id}',requestId:'q'}});send({method:'turn/completed',params:{threadId:'${id}',turn:{id:'turn',status:'completed'}}});}
+});`);
+  chmodSync(executable, 0o700);
+  const sessions = new SharedSessions(executable, directory);
+  let server: Awaited<ReturnType<typeof startServer>>;
+  try { server = await startServer({ bus, port: 0, operatorCredentials: credentials, sharedSessions: sessions }); }
+  catch (error) { rmSync(directory, { recursive: true, force: true }); if ((error as NodeJS.ErrnoException).code === 'EPERM') return skip(); throw error; }
+  const ws = new WebSocket(`ws://${new URL(server.url).host}/managed/ws`, { origin: server.url });
+  const snapshots: any[] = [];
+  try {
+    ws.on('message', data => snapshots.push(JSON.parse(data.toString())));
+    await new Promise<void>(resolve => ws.once('open', () => resolve()));
+    ws.send(JSON.stringify({ type:'authenticate', token, supportsInput:true }));
+    await new Promise<void>(resolve => ws.once('message', () => resolve()));
+    const post = (path: string, body: unknown, includeToken = true) => fetch(`${server.url}${path}`, { method:'POST', headers:{'content-type':'application/json',origin:server.url,...(includeToken ? {'x-agentmast-operator-token':token} : {})},body:JSON.stringify(body) });
+    expect((await post('/api/managed/threads',{cwd:'/tmp'})).status).toBe(201);
+    expect((await post(`/api/managed/threads/${id}/messages`,{text:'start'})).status).toBe(202);
+    await vi.waitFor(() => expect(snapshots.at(-1)?.inputs).toHaveLength(1));
+    const input = snapshots.at(-1).inputs[0];
+    expect(input.questions[0]).toMatchObject({ question:'private-question', isSecret:true });
+    const nonBrowser = await fetch(`${server.url}/api/managed/state`, { headers:{'x-agentmast-operator-token':token} });
+    expect(await nonBrowser.text()).not.toContain('private-question');
+    expect((await post(`/api/managed/threads/${id}/questions/${input.id}`,{answers:{secret:'synthetic-secret'}},false)).status).toBe(403);
+    const response = await post(`/api/managed/threads/${id}/questions/${input.id}`,{answers:{secret:'synthetic-secret'}});
+    expect(response.status).toBe(202);
+    expect(await response.text()).not.toContain('synthetic-secret');
+    await vi.waitFor(() => expect(snapshots.at(-1)?.inputs).toHaveLength(0));
+    expect(JSON.stringify(snapshots)).not.toContain('synthetic-secret');
+    const publicState = await (await fetch(`${server.url}/api/state`)).text();
+    expect(publicState).not.toContain('private-question');
+    expect(publicState).not.toContain('synthetic-secret');
+  } finally { ws.terminate(); await sessions.close(); server.close(); bus.reset(); rmSync(directory,{recursive:true,force:true}); }
+}, 15_000);
+
+it('does not publish content from a transcript watcher established before a thread becomes managed', async ({ skip }) => {
+  const directory = mkdtempSync(join(tmpdir(), 'agentmast-managed-transcript-'));
+  const credentials = new OperatorCredentials(directory);
+  const token = credentials.issue();
+  const bus = new Bus({ mode:'live' });
+  const { SharedSessions } = await import('../codex/shared-sessions.js');
+  const { chmodSync, writeFileSync, appendFileSync } = await import('node:fs');
+  const executable = join(directory, 'codex');
+  const transcript = join(directory, 'transcript.jsonl');
+  const id = '018fedcb-1234-7890-abcd-0123456789ab';
+  writeFileSync(transcript, '');
+  writeFileSync(executable, `#!${process.execPath}\n
+const readline=require('node:readline');const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');
+readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);if(m.method==='initialize')send({id:m.id,result:{codexHome:process.env.CODEX_HOME}});if(m.method==='thread/start')send({id:m.id,result:{thread:{id:'${id}',cwd:m.params.cwd,ephemeral:false}}});});`);
+  chmodSync(executable, 0o700);
+  const sessions = new SharedSessions(executable, directory);
+  let server: Awaited<ReturnType<typeof startServer>>;
+  try { server = await startServer({ bus, port: 0, token:'hook-token', operatorCredentials:credentials, sharedSessions:sessions }); }
+  catch (error) { rmSync(directory,{recursive:true,force:true}); if ((error as NodeJS.ErrnoException).code === 'EPERM') return skip(); throw error; }
+  try {
+    const hook = await fetch(`${server.url}/api/events`, { method:'POST', headers:{'content-type':'application/json','x-agentdeck-token':'hook-token'},body:JSON.stringify({sessionId:id,kind:'codex',type:'session_start',transcriptPath:transcript}) });
+    expect(hook.status).toBe(202);
+    const create = await fetch(`${server.url}/api/managed/threads`, { method:'POST', headers:{'content-type':'application/json',origin:server.url,'x-agentmast-operator-token':token},body:JSON.stringify({cwd:'/tmp'}) });
+    expect(create.status).toBe(201);
+    const line = { type:'response_item',payload:{type:'message',role:'assistant',status:'completed',phase:'final_answer',content:[{type:'output_text',text:'private-secret-answer'}]} };
+    appendFileSync(transcript, JSON.stringify(line)+'\n');
+    await new Promise(resolve => setTimeout(resolve, 1300));
+    expect(JSON.stringify(bus.snapshot())).not.toContain('private-secret-answer');
+  } finally { await sessions.close(); server.close(); bus.reset(); rmSync(directory,{recursive:true,force:true}); }
+}, 15_000);

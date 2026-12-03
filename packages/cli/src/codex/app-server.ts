@@ -24,6 +24,8 @@ export class CodexAppServer {
   private nextId = 0;
   private closed = false;
   private initialized = false;
+  private blockingQuestionsSupported = false;
+  get supportsBlockingQuestions(): boolean { return this.blockingQuestionsSupported; }
   private onRequest?: (request: ServerRequest) => void;
   private onNotification?: (method: string, params: unknown) => void;
   private constructor(executable: string, codexHome: string) {
@@ -39,18 +41,21 @@ export class CodexAppServer {
     this.child.stdin.on('error', () => this.fail('Codex app-server input closed'));
   }
 
-  static async start(options: { executable?: string; codexHome: string }): Promise<CodexAppServer> {
+  static async start(options: { executable?: string; codexHome: string; experimental?: boolean }): Promise<CodexAppServer> {
     if (!options.codexHome || !isAbsolute(options.codexHome)) throw new Error('An absolute Codex home is required');
     const client = new CodexAppServer(options.executable ?? 'codex', resolve(options.codexHome));
     try {
       const result = await client.request('initialize', {
         clientInfo: { name: 'agentmast', title: 'AgentMast', version: '0.1.1' },
-        capabilities: null,
+        capabilities: options.experimental ? { experimentalApi: true, requestAttestation: false } : null,
       });
       if (!result || typeof result !== 'object' || typeof (result as Record<string, unknown>).codexHome !== 'string'
         || resolve((result as { codexHome: string }).codexHome) !== resolve(options.codexHome)) {
         throw new Error('Codex app-server did not confirm its isolated home');
       }
+      const userAgent = (result as Record<string, unknown>).userAgent;
+      client.blockingQuestionsSupported = options.experimental === true && typeof userAgent === 'string'
+        && /(?:^|[^a-zA-Z0-9.-])0\.171\.0-alpha\.13\.2(?:$|[^a-zA-Z0-9.-])/.test(userAgent);
       client.send({ method: 'initialized' });
       client.initialized = true;
       return client;

@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
+import { ManagedQuestions, type ManagedInput } from './ManagedQuestions';
 
 type Message = { role: 'user' | 'assistant'; text: string };
 type Thread = { id: string; cwd: string; status: 'open' | 'running' | 'disconnected'; result?: string; notice?: string; messages: Message[] };
 type Approval = { id: string; threadId: string; status: 'pending' | 'submitting' | 'expiring'; view: { command?: string; cwd?: string; reason?: string; contextComplete: boolean; network?: { host: string; protocol: string }; available: string[] } };
-type Snapshot = { threads: Thread[]; approvals: Approval[] };
+type Snapshot = { threads: Thread[]; approvals: Approval[]; inputs: ManagedInput[] };
 
 export function ManagedCodex({ token, onConnectionChange }: { token: string; onConnectionChange: (connected: boolean) => void }) {
   const [connected, setConnected] = useState(false);
-  const [snapshot, setSnapshot] = useState<Snapshot>({ threads: [], approvals: [] });
+  const [snapshot, setSnapshot] = useState<Snapshot>({ threads: [], approvals: [], inputs: [] });
   const [cwd, setCwd] = useState('');
   const [threadId, setThreadId] = useState('');
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -19,19 +20,19 @@ export function ManagedCodex({ token, onConnectionChange }: { token: string; onC
     let disposed = false;
     const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(`${protocol}://${location.host}/managed/ws`);
-    ws.onopen = () => ws.send(JSON.stringify({ type: 'authenticate', token, supportsApprovals: true }));
+    ws.onopen = () => ws.send(JSON.stringify({ type: 'authenticate', token, supportsApprovals: true, supportsInput: true }));
     ws.onmessage = event => {
       try {
         const message = JSON.parse(event.data);
         if (!disposed && message.type === 'snapshot' && Array.isArray(message.threads) && Array.isArray(message.approvals)) {
-          setSnapshot({ threads: message.threads, approvals: message.approvals });
+          setSnapshot({ threads: message.threads, approvals: message.approvals, inputs: Array.isArray(message.inputs) ? message.inputs : [] });
           setConnected(true);
           onConnectionChange(true);
           setError('');
         }
       } catch { if (!disposed) setError('Invalid response from daemon.'); }
     };
-    ws.onclose = () => { if (!disposed) { setConnected(false); onConnectionChange(false); setSnapshot({ threads: [], approvals: [] }); setError('Connection closed. Check the operator credential and reconnect.'); } };
+    ws.onclose = () => { if (!disposed) { setConnected(false); onConnectionChange(false); setSnapshot({ threads: [], approvals: [], inputs: [] }); setError('Connection closed. Check the operator credential and reconnect.'); } };
     return () => { disposed = true; ws.close(); };
   }, [token, onConnectionChange]);
 
@@ -55,7 +56,7 @@ export function ManagedCodex({ token, onConnectionChange }: { token: string; onC
       <div className="flex gap-2"><input aria-label="Existing thread ID" value={threadId} onChange={event => setThreadId(event.target.value)} placeholder="Existing thread ID" className="min-w-0 flex-1 rounded bg-zinc-900 p-2" />
         <button disabled={busy || !threadId} className="rounded bg-zinc-700 px-3 disabled:opacity-40" onClick={() => void run(async () => { await post('/api/managed/resume', { threadId: threadId.trim() }); setThreadId(''); })}>Resume</button></div>
       <p className="text-xs text-zinc-400">Before resuming, stop using that thread in other Codex clients. Active turns cannot be attached safely.</p>
-      <p className="text-xs text-zinc-400">Command approvals are supported. Other approval requests and questions interrupt the turn.</p>
+      <p className="text-xs text-zinc-400">Command approvals and supported blocking questions are available. Other requests interrupt the turn.</p>
       {snapshot.threads.map(thread => <div key={thread.id} className="space-y-2 rounded border border-zinc-700 p-3">
         <p className="break-all font-mono text-xs text-zinc-400">{thread.cwd} · {thread.id} · {thread.status}{thread.result ? ` · ${thread.result}` : ''}</p>
         {thread.notice && <p className="text-amber-300">{thread.notice}</p>}
@@ -69,6 +70,12 @@ export function ManagedCodex({ token, onConnectionChange }: { token: string; onC
           {!approval.view.contextComplete && <p>Approval is unavailable because the full context is missing.</p>}
           <div className="flex flex-wrap gap-2">{approval.view.available.filter(choice => !['accept', 'acceptForSession'].includes(choice) || approval.view.contextComplete).map(choice => <button key={choice} disabled={busy || approval.status !== 'pending'} className="rounded bg-zinc-700 px-3 py-1 disabled:opacity-40" onClick={() => void run(() => post(`/api/managed/threads/${thread.id}/approvals/${approval.id}`, { decision: choice }))}>{({ accept: 'Allow once', acceptForSession: 'Allow for session', decline: 'Deny', cancel: 'Cancel' } as Record<string, string>)[choice]}</button>)}</div>
         </div>)}
+        {snapshot.inputs.filter(input => input.threadId === thread.id).map(input => <ManagedQuestions key={input.id} request={input} busy={busy} onAnswer={async answers => {
+          setBusy(true);
+          try { await post(`/api/managed/threads/${thread.id}/questions/${input.id}`, { answers }); }
+          catch (err) { setError(err instanceof Error ? err.message : 'Request failed.'); throw err; }
+          finally { setBusy(false); }
+        }} />)}
         {thread.status === 'running' && <button disabled={busy} className="rounded bg-zinc-700 px-3 py-1 disabled:opacity-40" onClick={() => void run(() => post(`/api/managed/threads/${thread.id}/interrupt`, {}))}>Stop</button>}
         <div className="flex gap-2"><textarea aria-label={`Message for ${thread.id}`} value={drafts[thread.id] ?? ''} onChange={event => setDrafts(previous => ({ ...previous, [thread.id]: event.target.value }))} className="min-w-0 flex-1 rounded bg-zinc-900 p-2" rows={2} />
           <button disabled={busy || thread.status !== 'open' || !drafts[thread.id]?.trim()} className="rounded bg-emerald-800 px-3 disabled:opacity-40" onClick={() => void run(async () => { await post(`/api/managed/threads/${thread.id}/messages`, { text: drafts[thread.id] }); setDrafts(previous => ({ ...previous, [thread.id]: '' })); })}>Send</button></div>

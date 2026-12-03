@@ -1,12 +1,14 @@
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { parseCommandApproval, commandDecision, type CommandReview } from './approval-context.js';
+import { parseCodexQuestions, codexAnswers, type CodexQuestion } from './user-input.js';
 import { RequestLifecycle } from './request-lifecycle.js';
 import { isAbsolute, join, resolve } from 'node:path';
 import { CodexAppServer } from './app-server.js';
 
 type Thread = { id: string; cwd: string; status: 'open' | 'running' | 'disconnected'; turnId?: string; notice?: string; messages: Array<{ role: 'user' | 'assistant'; text: string }>; result?: string };
 type Approval = { id: string; threadId: string; view: CommandReview; status: 'pending' | 'submitting' | 'expiring' };
+type Input = { id: string; threadId: string; questions: CodexQuestion[]; status: 'pending' | 'submitting' | 'expiring' };
 type Listener = () => void;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -23,6 +25,8 @@ export class SharedSessions {
   private creating = 0;
   private generation = '';
   private webCount = 0;
+  private inputWebCount = 0;
+  private readonly inputs = new Map<string, Input>();
   private readonly approvals = new Map<string, Approval>();
   private readonly lifecycle = new RequestLifecycle({
     reconnectMs: 5000, settleMs: 5000,
@@ -30,7 +34,19 @@ export class SharedSessions {
     recycle: generation => { if (generation === this.generation) this.server?.close(); },
     changed: (id, phase) => {
       const approval = this.approvals.get(id);
-      if (!approval) return;
+      if (!approval) {
+        const input = this.inputs.get(id);
+        if (!input) return;
+        if (phase === 'pending' || phase === 'submitting' || phase === 'expiring') input.status = phase;
+        else {
+          this.inputs.delete(id);
+          const thread = this.threads.get(input.threadId);
+          if (thread && phase === 'expired') thread.result = 'Question expired; turn interrupted';
+          if (thread && phase === 'unknown') thread.result = 'Question result unknown';
+        }
+        this.changed();
+        return;
+      }
       if (phase === 'pending' || phase === 'submitting' || phase === 'expiring') approval.status = phase;
       else {
         this.approvals.delete(id);
@@ -44,8 +60,8 @@ export class SharedSessions {
 
   constructor(private readonly executable?: string, private readonly home = resolve(process.env.CODEX_HOME || join(homedir(), '.codex'))) {}
 
-  snapshot(): { threads: Thread[]; approvals: Approval[] } {
-    return { threads: [...this.threads.values()].map(thread => ({ ...thread, messages: thread.messages.map(message => ({ ...message })) })), approvals: [...this.approvals.values()].map(approval => ({ ...approval, view: { ...approval.view, available: [...approval.view.available] } })) };
+  snapshot(): { threads: Thread[]; approvals: Approval[]; inputs: Input[] } {
+    return { threads: [...this.threads.values()].map(thread => ({ ...thread, messages: thread.messages.map(message => ({ ...message })) })), approvals: [...this.approvals.values()].map(approval => ({ ...approval, view: { ...approval.view, available: [...approval.view.available] } })), inputs: [...this.inputs.values()].map(input => ({ ...input, questions: input.questions.map(question => ({ ...question, options: question.options?.map(option => ({ ...option })) ?? null })) })) };
   }
   suppressCodexHook(threadId: string): boolean { return this.creating > 0 || this.threads.has(threadId) || this.hookIds.has(threadId)
     || [...this.threads.values()].some(thread => thread.status === 'running'); }
@@ -112,6 +128,11 @@ export class SharedSessions {
     for (const id of this.approvals.keys()) this.lifecycle.setChannel(id, 'web', this.webCount > 0);
   }
 
+  setInputWebAvailable(available: boolean): void {
+    this.inputWebCount = Math.max(0, this.inputWebCount + (available ? 1 : -1));
+    for (const id of this.inputs.keys()) this.lifecycle.setChannel(id, 'web-input', this.inputWebCount > 0);
+  }
+
   async send(threadId: string, text: string): Promise<void> {
     const thread = this.threads.get(threadId);
     if (!thread || thread.status !== 'open' || !this.server) throw new Error('Session is not available');
@@ -155,6 +176,15 @@ export class SharedSessions {
     if (!result) return 'invalid';
     const server = this.server;
     return this.lifecycle.submit(id, req => server.respond(req.requestId, result));
+  }
+
+  answer(threadId: string, id: string, answers: unknown): string {
+    const input = this.inputs.get(id);
+    if (!input || input.threadId !== threadId || !this.server || !this.inputWebCount) return 'not_found';
+    const response = codexAnswers(input.questions, answers);
+    if (!response) return 'invalid';
+    const server = this.server;
+    return this.lifecycle.submit(id, req => server.respond(req.requestId, response));
   }
 
   private async interrupt(threadId: string, turnId: string): Promise<void> {
@@ -210,6 +240,15 @@ export class SharedSessions {
     const thread = typeof p?.threadId === 'string' ? this.threads.get(p.threadId) : undefined;
     if (!thread || thread.status !== 'running' || typeof p?.turnId !== 'string' || (thread.turnId && thread.turnId !== p.turnId)) { this.server?.close(); return; }
     thread.turnId = p.turnId;
+    if (method === 'item/tool/requestUserInput' && this.server?.supportsBlockingQuestions) {
+      const questions = parseCodexQuestions(params);
+      if (questions) {
+        const inputId = this.lifecycle.create({ generation: this.generation, requestId: id, threadId: thread.id, turnId: p.turnId }, 120_000, this.inputWebCount ? ['web-input'] : []);
+        this.inputs.set(inputId, { id: inputId, threadId: thread.id, questions, status: 'pending' });
+        this.changed();
+        return;
+      }
+    }
     // Unsupported request types are interrupted, never silently approved or answered.
     if (method !== 'item/commandExecution/requestApproval') {
       const server = this.server;
@@ -239,7 +278,7 @@ export class SharedSessions {
   private async getServer(): Promise<CodexAppServer> {
     if (this.server) return this.server;
     if (!this.starting) {
-      const starting = CodexAppServer.start({ executable: this.executable, codexHome: this.home }).then(server => {
+      const starting = CodexAppServer.start({ executable: this.executable, codexHome: this.home, experimental: true }).then(server => {
         this.server = server;
         this.generation = randomUUID();
         server.setHandlers({ request: req => this.request(req.id, req.method, req.params), notification: (method, params) => this.notification(method, params) });

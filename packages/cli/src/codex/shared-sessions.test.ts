@@ -29,7 +29,7 @@ readline.createInterface({input: process.stdin}).on('line', line => {
   try {
     await expect(manager.create('relative')).rejects.toThrow('working directory');
     expect(await manager.create('/workspace')).toEqual({ id, cwd: '/workspace', status: 'open', messages: [] });
-    expect(manager.snapshot()).toEqual({ threads: [{ id, cwd: '/workspace', status: 'open', messages: [] }], approvals: [] });
+    expect(manager.snapshot()).toEqual({ threads: [{ id, cwd: '/workspace', status: 'open', messages: [] }], approvals: [], inputs: [] });
     expect(changed).toHaveBeenCalled();
   } finally { await manager.close(); }
   expect(manager.snapshot().threads[0].status).toBe('disconnected');
@@ -146,3 +146,57 @@ if(m.method==='turn/interrupt'){send({id:m.id,result:{}});send({method:'turn/com
     await expect(manager.stop(id)).rejects.toThrow('No interruptible turn');
   } finally { await manager.close(); }
 });
+
+it('routes blocking questions by ID without retaining secret answers', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentmast-shared-question-'));
+  dirs.push(dir);
+  const executable = join(dir, 'codex');
+  writeFileSync(executable, `#!${process.execPath}\n
+const readline=require('node:readline');const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');
+readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);
+if(m.method==='initialize'){if(m.params.capabilities?.experimentalApi!==true)process.exit(2);send({id:m.id,result:{codexHome:process.env.CODEX_HOME,userAgent:'Codex 0.171.0-alpha.13.2'}});}
+if(m.method==='thread/start')send({id:m.id,result:{thread:{id:'${id}',cwd:m.params.cwd,ephemeral:false}}});
+if(m.method==='turn/start'){send({method:'turn/started',params:{threadId:'${id}',turn:{id:'turn'}}});send({id:m.id,result:{turn:{id:'turn'}}});send({id:'question',method:'item/tool/requestUserInput',params:{threadId:'${id}',turnId:'turn',itemId:'item',isBlocking:true,questions:[{id:'choice',header:'Choice',question:'Choose',isOther:false,isSecret:false,options:[{label:'A',description:'Option A'}]},{id:'secret',header:'Secret',question:'Enter value',isOther:true,isSecret:true,options:null}]}});}
+if(m.id==='question'){const a=m.result?.answers;if(a?.choice?.answers?.[0]!=='A'||a?.secret?.answers?.[0]!=='synthetic-secret')process.exit(3);send({method:'serverRequest/resolved',params:{threadId:'${id}',requestId:'question'}});send({method:'turn/completed',params:{threadId:'${id}',turn:{id:'turn',status:'completed'}}});}
+});`);
+  chmodSync(executable, 0o700);
+  const manager = new SharedSessions(executable, dir);
+  manager.setInputWebAvailable(true);
+  try {
+    await manager.create('/workspace');
+    await manager.send(id, 'start');
+    await vi.waitFor(() => expect(manager.snapshot().inputs).toHaveLength(1));
+    const request = manager.snapshot().inputs[0];
+    expect(manager.answer('wrong-thread', request.id, { choice:'A', secret:'synthetic-secret' })).toBe('not_found');
+    expect(manager.answer(id, request.id, { choice:'wrong', secret:'synthetic-secret' })).toBe('invalid');
+    expect(manager.answer(id, request.id, { choice:'A', secret:'synthetic-secret' })).toBe('submitted');
+    expect(manager.answer(id, request.id, { choice:'A', secret:'synthetic-secret' })).toBe('submitting');
+    expect(JSON.stringify(manager.snapshot())).not.toContain('synthetic-secret');
+    await vi.waitFor(() => expect(manager.snapshot().threads[0].status).toBe('open'));
+    expect(manager.snapshot().inputs).toEqual([]);
+    expect(JSON.stringify(manager.snapshot())).not.toContain('synthetic-secret');
+  } finally { await manager.close(); }
+});
+
+it('interrupts a blocking question when no capable webpage is connected', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentmast-shared-offline-question-'));
+  dirs.push(dir);
+  const executable = join(dir, 'codex');
+  writeFileSync(executable, `#!${process.execPath}\n
+const readline=require('node:readline');const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');
+readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);
+if(m.method==='initialize')send({id:m.id,result:{codexHome:process.env.CODEX_HOME,userAgent:'Codex 0.171.0-alpha.13.2'}});
+if(m.method==='thread/start')send({id:m.id,result:{thread:{id:'${id}',cwd:m.params.cwd,ephemeral:false}}});
+if(m.method==='turn/start'){send({method:'turn/started',params:{threadId:'${id}',turn:{id:'turn'}}});send({id:m.id,result:{turn:{id:'turn'}}});send({id:'question',method:'item/tool/requestUserInput',params:{threadId:'${id}',turnId:'turn',itemId:'item',isBlocking:true,questions:[{id:'q',header:'',question:'Question?',isOther:true,isSecret:false,options:null}]}});}
+if(m.method==='turn/interrupt'){send({id:m.id,result:{}});send({method:'turn/completed',params:{threadId:'${id}',turn:{id:'turn',status:'interrupted'}}});}
+});`);
+  chmodSync(executable, 0o700);
+  const manager = new SharedSessions(executable, dir);
+  try {
+    await manager.create('/workspace');
+    await manager.send(id, 'start');
+    await vi.waitFor(() => expect(manager.snapshot().threads[0].result).toContain('Question expired'), { timeout: 8000, interval: 100 });
+    expect(manager.snapshot().threads[0].status).toBe('open');
+    expect(manager.snapshot().inputs).toEqual([]);
+  } finally { await manager.close(); }
+}, 12_000);

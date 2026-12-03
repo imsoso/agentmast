@@ -102,7 +102,10 @@ export function startServer(opts: ServerOptions) {
   let inputDisconnectTimer: NodeJS.Timeout | undefined;
   const inputHooks = new Map<string, { id: string; fingerprint: string; result: Promise<string[] | undefined>; waiters: number }>();
   const completedInputHooks = new Map<string, number>();
-  const transcripts = bus.mode === 'live' ? new TranscriptUsage(event => bus.ingest(event)) : undefined;
+  const transcripts = bus.mode === 'live' ? new TranscriptUsage(event => {
+    if (event.kind === 'codex' && opts.sharedSessions?.suppressCodexHook(event.sessionId)) return;
+    bus.ingest(event);
+  }) : undefined;
   const zcodeApprovals = bus.mode === 'live' ? new ZCodeApprovals() : undefined;
   const approvalTimeoutSec = opts.approvalTimeoutSec ?? DEFAULT_APPROVAL_TIMEOUT_SEC;
   if (!Number.isFinite(approvalTimeoutSec) || approvalTimeoutSec <= 0 || approvalTimeoutSec > MAX_APPROVAL_TIMEOUT_SEC) {
@@ -153,7 +156,13 @@ export function startServer(opts: ServerOptions) {
       if (path === '/api/managed' || path.startsWith('/api/managed/')) {
         res.setHeader('cache-control', 'no-store');
         if (!opts.operatorCredentials?.verify(req.headers['x-agentmast-operator-token'])) return send(res, 403, { error: 'authentication required' });
-        if (req.method === 'GET' && path === '/api/managed/state') return send(res, 200, opts.sharedSessions?.snapshot() ?? { threads: [], approvals: [] });
+        if (req.method === 'GET' && path === '/api/managed/state') {
+          const snapshot = opts.sharedSessions?.snapshot();
+          if (!snapshot) return send(res, 200, { threads: [], approvals: [] });
+          // Secret questions are available only to the authenticated local web channel.
+          if (!originAuth) snapshot.inputs = snapshot.inputs.filter(input => input.questions.every(question => !question.isSecret));
+          return send(res, 200, snapshot);
+        }
         if (req.method === 'POST' && path === '/api/managed/threads' && opts.sharedSessions) {
           if (!originAuth) return send(res, 403, { error: 'origin required' });
           if (!(req.headers['content-type'] ?? '').includes('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
@@ -186,6 +195,17 @@ export function startServer(opts: ServerOptions) {
             await opts.sharedSessions.stop(interruptRoute[1]);
             return send(res, 202, { ok: true });
           } catch { return send(res, 400, { error: 'could not interrupt turn' }); }
+        }
+        const inputRoute = path.match(/^\/api\/managed\/threads\/([\w-]+)\/questions\/([\w-]+)$/);
+        if (req.method === 'POST' && inputRoute && opts.sharedSessions) {
+          if (!originAuth) return send(res, 403, { error: 'origin required' });
+          if (!(req.headers['content-type'] ?? '').includes('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
+          try {
+            const value = await readJson<unknown>(req, 65_536);
+            if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1 || !Object.hasOwn(value, 'answers')) return send(res, 400, { error: 'invalid request' });
+            const result = opts.sharedSessions.answer(inputRoute[1], inputRoute[2], (value as { answers: unknown }).answers);
+            return send(res, result === 'submitted' ? 202 : 409, { result });
+          } catch { return send(res, 400, { error: 'request could not be completed' }); }
         }
         const messageRoute = path.match(/^\/api\/managed\/threads\/([\w-]+)\/messages$/);
         const decisionRoute = path.match(/^\/api\/managed\/threads\/([\w-]+)\/approvals\/([\w-]+)$/);
@@ -385,6 +405,7 @@ export function startServer(opts: ServerOptions) {
   managedWss.on('connection', (ws: WebSocket) => {
     let credential: string | undefined;
     let approvalCapable = false;
+    let inputCapable = false;
     const unsubscribe = opts.sharedSessions?.subscribe(() => {
       if (!credential || ws.readyState !== ws.OPEN) return;
       if (!opts.operatorCredentials?.verify(credential)) { ws.terminate(); return; }
@@ -403,16 +424,17 @@ export function startServer(opts: ServerOptions) {
       let message: unknown;
       try { message = JSON.parse(String(raw)); } catch { ws.terminate(); return; }
       if (!message || typeof message !== 'object' || Array.isArray(message)
-        || Object.keys(message).some(key => !['type', 'token', 'supportsApprovals'].includes(key)) || (message as Record<string, unknown>).type !== 'authenticate'
+        || Object.keys(message).some(key => !['type', 'token', 'supportsApprovals', 'supportsInput'].includes(key)) || (message as Record<string, unknown>).type !== 'authenticate'
         || !opts.operatorCredentials?.verify((message as Record<string, unknown>).token)) {
         ws.terminate(); return;
       }
       credential = (message as { token: string }).token;
       clearTimeout(authenticationDeadline);
       if ((message as Record<string, unknown>).supportsApprovals === true) { approvalCapable = true; opts.sharedSessions?.setWebAvailable(true); }
+      if ((message as Record<string, unknown>).supportsInput === true) { inputCapable = true; opts.sharedSessions?.setInputWebAvailable(true); }
       ws.send(JSON.stringify({ type: 'snapshot', ...(opts.sharedSessions?.snapshot() ?? { threads: [], approvals: [] }) }));
     });
-    ws.on('close', () => { clearTimeout(authenticationDeadline); clearInterval(revalidate); unsubscribe?.(); if (approvalCapable) opts.sharedSessions?.setWebAvailable(false); credential = undefined; });
+    ws.on('close', () => { clearTimeout(authenticationDeadline); clearInterval(revalidate); unsubscribe?.(); if (approvalCapable) opts.sharedSessions?.setWebAvailable(false); if (inputCapable) opts.sharedSessions?.setInputWebAvailable(false); credential = undefined; });
   });
 
   wss.on('connection', (ws: WebSocket, _req: IncomingMessage, role: 'web' | 'pty') => {

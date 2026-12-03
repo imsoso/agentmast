@@ -63,3 +63,15 @@ describe('Codex app-server transport', () => {
     await expect(client.request('test', {})).rejects.toThrow('exited');
   });
 });
+
+describe('blocking question capability', () => {
+  it('enables only the explicitly tested server version when experimental support is requested', async () => {
+    const known = fixture(server.replace('result: {codexHome: process.env.CODEX_HOME}', "result: {codexHome: process.env.CODEX_HOME, userAgent: 'Codex 0.171.0-alpha.13.2'}"));
+    const client = await CodexAppServer.start({ ...known, experimental:true });
+    expect(client.supportsBlockingQuestions).toBe(true);
+    await client.shutdown();
+    const unknown = await CodexAppServer.start({ ...fixture(server), experimental:true });
+    expect(unknown.supportsBlockingQuestions).toBe(false);
+    await unknown.shutdown();
+  });
+});
