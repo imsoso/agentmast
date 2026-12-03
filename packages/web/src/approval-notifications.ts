@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ApprovalRequest, Session } from '@agentdeck/shared';
-import { KIND_LABEL } from './format';
+import { KIND_LABEL, sessionSection } from './format';
 import type { DeckState } from './ws';
 
 const preferenceKey = 'agentmast.approval-notifications';
@@ -13,10 +13,12 @@ function readPreference() {
 export class ApprovalNotifications {
   private shown = new Map<string, Notification>();
   private seen = new Map<string, number>();
+  private inputShown = new Map<string, Notification>();
+  private inputSeen = new Map<string, number>();
 
   constructor(private notify = (title: string, options: NotificationOptions) => new Notification(title, options)) {}
 
-  sync(approvals: Record<string, ApprovalRequest>, sessions: Record<string, Session>, now: number, connected: boolean, open: (id: string) => void) {
+  sync(approvals: Record<string, ApprovalRequest>, sessions: Record<string, Session>, now: number, connected: boolean, open: (id: string) => void, openSession: (id: string) => void) {
     for (const [id, notification] of this.shown) {
       if (!approvals[id] || approvals[id].expiresAt <= now) {
         this.shown.delete(id);
@@ -24,6 +26,14 @@ export class ApprovalNotifications {
       }
     }
     for (const [id, expiresAt] of this.seen) if (expiresAt <= now) this.seen.delete(id);
+    for (const [id, notification] of this.inputShown) {
+      const session = sessions[id];
+      if (!session?.pendingInputCount || sessionSection(session, now) !== 'active') {
+        this.inputShown.delete(id);
+        notification.close();
+      }
+    }
+    for (const id of this.inputSeen.keys()) if (!sessions[id]?.pendingInputCount) this.inputSeen.delete(id);
     if (!connected) return;
 
     for (const approval of Object.values(approvals)) {
@@ -51,6 +61,31 @@ export class ApprovalNotifications {
         return false;
       }
     }
+    for (const session of Object.values(sessions)) {
+      const count = session.pendingInputCount ?? 0;
+      if (!count || sessionSection(session, now) !== 'active') continue;
+      const previous = this.inputSeen.get(session.id) ?? 0;
+      if (count <= previous) {
+        this.inputSeen.set(session.id, count);
+        continue;
+      }
+      const project = session.cwd.split(/[/\\]+/).filter(Boolean).at(-1);
+      try {
+        const notification = this.notify('AgentMast · Input needed', {
+          body: project ? `${KIND_LABEL[session.kind]} · ${project}` : KIND_LABEL[session.kind],
+          tag: `agentmast-input-${session.id}`,
+        });
+        this.inputShown.get(session.id)?.close();
+        this.inputSeen.set(session.id, count);
+        this.inputShown.set(session.id, notification);
+        notification.onclick = () => { openSession(session.id); notification.close(); };
+        notification.onclose = () => {
+          if (this.inputShown.get(session.id) === notification) this.inputShown.delete(session.id);
+        };
+      } catch {
+        return false;
+      }
+    }
     return true;
   }
 
@@ -58,10 +93,13 @@ export class ApprovalNotifications {
     for (const notification of this.shown.values()) notification.close();
     this.shown.clear();
     this.seen.clear();
+    for (const notification of this.inputShown.values()) notification.close();
+    this.inputShown.clear();
+    this.inputSeen.clear();
   }
 }
 
-export function useApprovalNotifications({ mode, connected, approvals, sessions }: DeckState, now: number, openApproval: (id: string) => void) {
+export function useApprovalNotifications({ mode, connected, approvals, sessions }: DeckState, now: number, openApproval: (id: string) => void, openSession: (id: string) => void) {
   const supported = typeof window !== 'undefined' && window.isSecureContext && typeof Notification === 'function';
   const [permission, setPermission] = useState<NotificationPermission>(() => supported ? Notification.permission : 'denied');
   const [enabled, setEnabled] = useState(readPreference);
@@ -90,8 +128,8 @@ export function useApprovalNotifications({ mode, connected, approvals, sessions 
       notifications.close();
       return;
     }
-    if (notifications.sync(approvals, sessions, now, connected, openApproval) === false) setFailed(true);
-  }, [active, mode, connected, approvals, sessions, now, openApproval, notifications]);
+    if (notifications.sync(approvals, sessions, now, connected, openApproval, openSession) === false) setFailed(true);
+  }, [active, mode, connected, approvals, sessions, now, openApproval, openSession, notifications]);
 
   const toggle = async () => {
     if (!supported || requesting) return;

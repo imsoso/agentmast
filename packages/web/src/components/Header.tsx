@@ -41,10 +41,10 @@ export function Header({ mode, connected, sessions, showPhone, onTogglePhone, on
             {connected ? 'Connected' : 'Offline'}
           </span>
           {mode === 'live' && notifications.supported && (
-            <button type="button" className="deck-button" aria-pressed={notifications.active} aria-label="Approval notifications"
+            <button type="button" className="deck-button" aria-pressed={notifications.active} aria-label="Desktop notifications"
               disabled={notifications.blocked || notifications.requesting} onClick={() => void notifications.toggle()}
               title={notifications.blocked ? 'Allow notifications in your browser’s site settings.'
-                : notifications.active ? 'Turn off approval notifications' : 'Turn on approval notifications'}>
+                : notifications.active ? 'Turn off desktop notifications' : 'Turn on desktop notifications'}>
               <Icon name="bell" className={`size-3.5 ${notifications.active ? 'text-emerald-300' : ''}`} />
               {notifications.blocked ? 'Notifications blocked' : notifications.requesting ? 'Checking permission…'
                 : notifications.failed ? 'Retry notifications' : notifications.active ? 'Notifications on' : 'Notifications off'}

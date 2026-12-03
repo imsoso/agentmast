@@ -31,6 +31,8 @@ export function SessionCard({ session, approvals, connected, now, compact, onDec
 
   return (
     <motion.article
+      id={`session-${session.id}`}
+      tabIndex={-1}
       layout="position"
       initial={{ opacity: 0, y: 12 }}
       animate={waiting && !stale && !reduceMotion ? { opacity: 1, y: 0, x: [0, -5, 5, -3, 3, 0] } : { opacity: 1, y: 0, x: 0 }}

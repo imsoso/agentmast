@@ -21,8 +21,14 @@ export function App() {
     window.focus();
     setFocusedApproval(id);
   }, []);
+  const openSession = useCallback((id: string) => {
+    window.focus();
+    const card = document.getElementById(`session-${id}`);
+    card?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    card?.focus({ preventScroll: true });
+  }, []);
   const clearApprovalFocus = useCallback(() => setFocusedApproval(undefined), []);
-  const notifications = useApprovalNotifications(state, now, openApproval);
+  const notifications = useApprovalNotifications(state, now, openApproval, openSession);
   const demo = state.mode === 'demo';
   const togglePhone = useCallback(() => setShowPhone(value => !value), []);
   const restart = useCallback(() => send({ type: 'demo_restart' }), [send]);

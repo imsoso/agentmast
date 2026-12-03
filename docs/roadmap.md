@@ -28,14 +28,14 @@
 
 ### Bug 待办
 
-- [ ] **AgentMast 系统通知未弹出**（2026-12-03）。用户反馈审批或提问提醒不弹。现场只读检查：Live 看板已连接、审批通知开关已开启，存在 `Needs input` 会话；浏览器站点权限和系统通知设置尚未核实。源码确认当前通知只针对 AgentMast 接管的审批，不覆盖 `Needs input` 或原生权限提示；审批通知未弹的具体原因仍待复现。验收：分别核对浏览器及系统权限、标签页状态和审批事件，复现并修复审批通知；明确提问及原生权限提示的通知范围并覆盖去重、关闭和隐私边界。
+- [ ] **AgentMast 系统通知未弹出**（2026-12-03）。用户反馈审批或提问提醒不弹。现场只读检查：Live 看板已连接、应用内通知开关及 Chrome 站点权限已开启；macOS 的 Chrome 桌面通知已开启，但屏幕镜像或共享时通知被关闭。源码已为 `Needs input` 增加通知，并覆盖去重、关闭、点击定位和隐私；原生权限提示仍不发送系统通知。审批通知未弹的具体原因仍待以真实请求和系统横幅复现；新提问提醒也待真实客户端验收。
 
 - [x] **ZCode 切换旧对话**（2026-12-02）。用户在桌面端完成验收。切换只触发 `SessionStart` 时不会新增卡片，已跟踪会话的状态和用量继续保留。两个历史 ID 的隔离回放也验证了独立对话开始工作时分别建卡。
 - [x] **Live 看板会话分组**。完成的会话立即移入默认折叠的 `Completed sessions`。未完成且连续 10 分钟无活动的会话移入 `Inactive sessions`，等待审批的会话保留在主列表。会话由当前 daemon 持有，重启时清空看板内存，刷新页面会读取当前快照。
 
 ### Agent 接入待办
 
-- [ ] **在网页或 Telegram 回答 `Needs input`**（2026-12-03）。当前看板只显示待答提示，网页没有问题选项或输入入口，需回原客户端回答；Telegram 的实际表现尚未验收。先分别确认 Codex、Claude Code、ZCode 和 Antigravity 是否提供受支持的答复接口及其生命周期，再按可用能力实现并验证网页、Telegram 处理和原客户端回退；不得把审批反馈当作问题答案。
+- [ ] **在网页或 Telegram 回答 `Needs input`**（2026-12-03）。当前看板只显示待答提示，网页没有问题选项或输入入口，需回原客户端回答；Telegram 的实际表现尚未验收。先分别确认 Codex、Claude Code、ZCode 和 Antigravity 是否提供受支持的答复接口及其生命周期，再按可用能力实现并验证网页、Telegram 处理和原客户端回退；不得把审批反馈当作问题答案。 已查：本机 Codex app-server 有实验性的 `item/tool/requestUserInput` 请求及回答类型，尚未证明能接入现有 Desktop 会话的异步提问；[Claude Code Hook 文档](https://code.claude.com/docs/en/hooks)允许在 `PreToolUse` 通过 `updatedInput` 回答 `AskUserQuestion`，但需设计阻塞超时及原生回退；[ZCode Hook 文档](https://zcode.z.ai/en/docs/hooks)支持重写输入，尚未验证提问工具接受答案；[Antigravity SDK](https://antigravity.google/docs/sdk/lifecycle)支持 SDK 会话交互回调，尚未证明能控制已有桌面会话。
 
 - [ ] **接入 Grok**。先确认支持本地编码会话的客户端及其扩展接口。验证会话状态上报，再评估 Token 用量和权限请求的接入范围。
 - [ ] **接入 OpenCode**。验证插件能否上报会话状态、Token 用量和权限请求。若支持远程处理权限请求，同时验证交回原生审批的流程。
@@ -74,7 +74,7 @@ GitHub 仓库描述草案：`Local dashboard for Claude Code, Codex, ZCode, and 
 | 裁剪策略增强 | UserPromptSubmit 时注入预取的相关文件摘要，作为 bench 的第三组对照 |
 | 会话详情抽屉 | 最近 50 条事件 + diff 预览；PTY 会话用 xterm.js 只读回放 |
 | Docker | `docker run -p 7788:7788 agentmast demo` 可用 |
-| 浏览器审批通知 | 已实现。用户在 Live 看板开启并授予权限后，待审批请求同步显示系统通知。按审批 ID 去重，点击定位对应审批，处理或过期后关闭。通知只展示 Agent 和项目名。 |
+| 浏览器审批通知 | 已实现。用户在 Live 看板开启并授予权限后，待审批请求和 `Needs input` 会触发系统通知。审批按 ID 去重；提问按会话和数量变化去重，回答后或闲置时关闭。点击定位对应审批或会话，通知只展示 Agent 和项目名。 |
 | 审批通道回退 | Live 模式下，只有看板已连接或 Telegram 能交付审批按钮时才继续远程审批。最后一个看板断开时给刷新留 3 秒，仍无可用通道就交回原生审批。 |
 | 通知降噪 | `low` 风险自动放行，每日汇总；按会话设置免打扰 |
 | hook 极速通道（评估） | 非阻塞事件改用 `curl` 上报，对比延迟收益和 Windows 兼容成本 |
