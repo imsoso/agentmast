@@ -34,6 +34,8 @@ flowchart LR
 
 管理器负责子进程生命周期、初始化协商、JSON-RPC 编解码、请求关联、会话订阅与错误转换。现有 Bus 向网页和 Telegram 发布视图。每个 server request 使用 `(进程代次, requestId, threadId, turnId)` 关联。Hook 与 App Server 同时报告同一线程时，以 App Server 为受控交互来源，按已验证的线程标识去重。
 
+**Antigravity 接入边界。** 首期仅交付 Codex。网页审批阶段的待办状态改造只覆盖审批，结构化答题继续后置。daemon 负责操作者鉴权、会话归属、待办管理、重复提交、过期和敏感内容隔离。各协议适配器处理原生消息和可选决定，并根据各自协议的事件更新待办状态，包括取消和结束。`codex app-server` 与 `agy acp` 都使用 stdio JSON-RPC，可复用子进程管理，通用接口待第二个适配器验证后再定。Antigravity 先支持新建托管会话和网页单次允许或拒绝。官方 ACP 支持人工审批和 diff 展示，并沿用原生权限规则。现有实测覆盖已登录环境下的活动上报，开放审批前须验证隔离环境中的登录、有效权限规则与 Auto，以及原生请求能否提供完整审阅上下文和可观测的收尾结果。两项验证通过后，网页单次审批预计为中等增量。同类授权、Telegram 答题和附加已有会话各自验收。[Antigravity ACP 文档](https://antigravity.google/docs/ide/extensions/acp) · [ACP 工具调用协议](https://agentclientprotocol.com/protocol/v1/tool-calls) · [现有验证记录](roadmap.md#原生客户端验收)
+
 ### 操作者鉴权
 
 现有 `GET /api/state` 无需令牌，网页 WebSocket 可通过 Origin 校验接入。受控会话的快照、事件订阅、审批或题目正文，以及创建或恢复线程、启动或中断 turn、提交审批或答案等操作，都须验证操作者凭据。HTTP 和 WebSocket 都保留 Host / Origin 校验。现有未鉴权的快照及事件流不得携带受控内容。Telegram 须校验已配对的操作者和回调所属的原消息。
