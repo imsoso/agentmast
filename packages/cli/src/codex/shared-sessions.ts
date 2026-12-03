@@ -1,8 +1,12 @@
 import { homedir } from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { parseCommandApproval, commandDecision, type CommandReview } from './approval-context.js';
+import { RequestLifecycle } from './request-lifecycle.js';
 import { isAbsolute, join, resolve } from 'node:path';
 import { CodexAppServer } from './app-server.js';
 
-type Thread = { id: string; cwd: string; status: 'open' | 'disconnected' };
+type Thread = { id: string; cwd: string; status: 'open' | 'running' | 'disconnected'; turnId?: string; messages: Array<{ role: 'user' | 'assistant'; text: string }>; result?: string };
+type Approval = { id: string; threadId: string; view: CommandReview; status: 'pending' | 'submitting' | 'expiring' };
 type Listener = () => void;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -11,44 +15,185 @@ export class SharedSessions {
   private server?: CodexAppServer;
   private starting?: Promise<CodexAppServer>;
   private readonly threads = new Map<string, Thread>();
+  private readonly hookIds = new Set<string>();
   private readonly listeners = new Set<Listener>();
   private closed = false;
   private creating = 0;
+  private generation = '';
+  private webCount = 0;
+  private readonly approvals = new Map<string, Approval>();
+  private readonly lifecycle = new RequestLifecycle({
+    reconnectMs: 5000, settleMs: 5000,
+    expire: req => this.interrupt(req.threadId, req.turnId),
+    recycle: generation => { if (generation === this.generation) this.server?.close(); },
+    changed: (id, phase) => {
+      const approval = this.approvals.get(id);
+      if (!approval) return;
+      if (phase === 'pending' || phase === 'submitting' || phase === 'expiring') approval.status = phase;
+      else {
+        this.approvals.delete(id);
+        const thread = this.threads.get(approval.threadId);
+        if (thread && phase === 'expired') thread.result = 'Approval expired; turn interrupted';
+        if (thread && phase === 'unknown') thread.result = 'Approval result unknown';
+      }
+      this.changed();
+    },
+  });
 
   constructor(private readonly executable?: string, private readonly home = resolve(process.env.CODEX_HOME || join(homedir(), '.codex'))) {}
 
-  snapshot(): { threads: Thread[]; approvals: never[] } {
-    return { threads: [...this.threads.values()].map(thread => ({ ...thread })), approvals: [] };
+  snapshot(): { threads: Thread[]; approvals: Approval[] } {
+    return { threads: [...this.threads.values()].map(thread => ({ ...thread, messages: thread.messages.map(message => ({ ...message })) })), approvals: [...this.approvals.values()].map(approval => ({ ...approval, view: { ...approval.view, available: [...approval.view.available] } })) };
   }
+  suppressCodexHook(threadId: string): boolean { return this.creating > 0 || this.threads.has(threadId) || this.hookIds.has(threadId)
+    || [...this.threads.values()].some(thread => thread.status === 'running'); }
   subscribe(listener: Listener): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   private changed(): void { for (const listener of this.listeners) { try { listener(); } catch { /* isolate subscribers */ } } }
 
   async create(cwd: string): Promise<Thread> {
     if (this.closed) throw new Error('Session manager is closed');
     if (!isAbsolute(cwd) || cwd.length > 4096 || cwd.includes('\0')) throw new Error('Invalid working directory');
-    if (this.threads.size + this.creating >= 128) throw new Error('Session limit reached');
+    if (this.threads.size + this.creating >= 32) throw new Error('Session limit reached');
     this.creating++;
     try {
       const server = await this.getServer();
       if (this.closed) throw new Error('Session manager is closed');
       const result = await server.request('thread/start', { cwd });
-      const thread = result && typeof result === 'object' ? (result as { thread?: { id?: unknown; cwd?: unknown; ephemeral?: unknown } }).thread : undefined;
+      const thread = result && typeof result === 'object' ? (result as { thread?: { id?: unknown; sessionId?: unknown; cwd?: unknown; ephemeral?: unknown } }).thread : undefined;
       if (!thread || typeof thread.id !== 'string' || !uuid.test(thread.id) || typeof thread.cwd !== 'string'
         || !isAbsolute(thread.cwd) || thread.ephemeral !== false || this.threads.has(thread.id)) {
         server.close();
         throw new Error('Invalid thread/start response');
       }
       if (this.closed || this.server !== server) throw new Error('Codex app-server exited');
-      const session: Thread = { id: thread.id, cwd: thread.cwd, status: 'open' };
+      const session: Thread = { id: thread.id, cwd: thread.cwd, status: 'open', messages: [] };
+      if (typeof thread.sessionId === 'string' && thread.sessionId.length <= 512) this.hookIds.add(thread.sessionId);
       this.threads.set(thread.id, session);
       this.changed();
       return { ...session };
     } finally { this.creating--; }
   }
 
+  async resume(threadId: string): Promise<Thread> {
+    if (this.closed || !uuid.test(threadId) || this.threads.has(threadId)) throw new Error('Session cannot be resumed');
+    if (this.threads.size + this.creating >= 32) throw new Error('Session limit reached');
+    this.creating++;
+    try {
+      const server = await this.getServer();
+      const read = await server.request('thread/read', { threadId, includeTurns: true }) as { thread?: Record<string, any> };
+      const previous = read?.thread;
+      if (!previous || previous.id !== threadId || !['notLoaded', 'idle'].includes(previous.status?.type)) throw new Error('Session is active or unavailable');
+      const response = await server.request('thread/resume', { threadId }) as { thread?: Record<string, any> };
+      const thread = response?.thread;
+      if (!thread || thread.id !== threadId || typeof thread.cwd !== 'string' || !isAbsolute(thread.cwd) || thread.ephemeral !== false
+        || thread.status?.type === 'active' || this.closed || this.server !== server) throw new Error('Session cannot be resumed');
+      const messages: Thread['messages'] = [];
+      for (const turn of Array.isArray(previous.turns) ? previous.turns : []) {
+        for (const item of Array.isArray(turn?.items) ? turn.items : []) {
+          if (item?.type === 'agentMessage' && typeof item.text === 'string') messages.push({ role: 'assistant', text: item.text.slice(0, 16_000) });
+          if (item?.type === 'userMessage' && Array.isArray(item.content)) {
+            const text = item.content.filter((v: any) => v?.type === 'text' && typeof v.text === 'string').map((v: any) => v.text).join('\n').slice(0, 16_000);
+            if (text) messages.push({ role: 'user', text });
+          }
+        }
+      }
+      const session: Thread = { id: threadId, cwd: thread.cwd, status: 'open', messages: messages.slice(-40) };
+      if (typeof thread.sessionId === 'string' && thread.sessionId.length <= 512) this.hookIds.add(thread.sessionId);
+      this.threads.set(threadId, session);
+      this.changed();
+      return { ...session, messages: [...session.messages] };
+    } finally { this.creating--; }
+  }
+
+  setWebAvailable(available: boolean): void {
+    this.webCount = Math.max(0, this.webCount + (available ? 1 : -1));
+    for (const id of this.approvals.keys()) this.lifecycle.setChannel(id, 'web', this.webCount > 0);
+  }
+
+  async send(threadId: string, text: string): Promise<void> {
+    const thread = this.threads.get(threadId);
+    if (!thread || thread.status !== 'open' || !this.server) throw new Error('Session is not available');
+    if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 32_768) throw new Error('Invalid message');
+    const server = this.server;
+    thread.status = 'running';
+    thread.result = undefined;
+    thread.messages.push({ role: 'user', text });
+    if (thread.messages.length > 40) thread.messages.shift();
+    this.changed();
+    try {
+      const result = await server.request('turn/start', { threadId, input: [{ type: 'text', text, text_elements: [] }] });
+      const turn = (result as { turn?: { id?: unknown } })?.turn;
+      if (typeof turn?.id !== 'string' || !turn.id) throw new Error('Invalid turn response');
+      // A terminal notification may have arrived before the response.
+      if (thread.status === 'running' && !thread.turnId) thread.turnId = turn.id;
+    } catch (error) {
+      // A failed write may have started a turn: do not replay or mark it idle.
+      server.close();
+      throw error;
+    }
+  }
+
+  decide(threadId: string, id: string, decision: unknown): string {
+    const approval = this.approvals.get(id);
+    if (!approval || approval.threadId !== threadId || !this.server || !this.webCount) return 'not_found';
+    const result = commandDecision(approval.view, decision, { complete: true, sessionScope: true });
+    if (!result) return 'invalid';
+    const server = this.server;
+    return this.lifecycle.submit(id, req => server.respond(req.requestId, result));
+  }
+
+  private async interrupt(threadId: string, turnId: string): Promise<void> {
+    if (!this.server) return;
+    await this.server.request('turn/interrupt', { threadId, turnId });
+  }
+
+  private notification(method: string, params: unknown): void {
+    if (!params || typeof params !== 'object') return;
+    const p = params as Record<string, any>;
+    const thread = typeof p.threadId === 'string' ? this.threads.get(p.threadId) : undefined;
+    if (!thread) return;
+    if (method === 'turn/started' && thread.status === 'running' && typeof p.turn?.id === 'string') thread.turnId = p.turn.id;
+    if (method === 'serverRequest/resolved' && (typeof p.requestId === 'string' || typeof p.requestId === 'number')) this.lifecycle.resolved(this.generation, p.requestId, thread.id);
+    if (method === 'item/completed' && p.turnId === thread.turnId && p.item?.type === 'agentMessage' && typeof p.item.text === 'string') {
+      thread.messages.push({ role: 'assistant', text: p.item.text.length > 16_000 ? `${p.item.text.slice(0, 16_000)}\n[Message truncated]` : p.item.text });
+      if (thread.messages.length > 40) thread.messages.shift();
+      this.changed();
+    }
+    if (method === 'turn/completed' && p.turn?.id === thread.turnId) {
+      this.lifecycle.turnCompleted(this.generation, thread.id, thread.turnId!);
+      thread.turnId = undefined;
+      thread.status = 'open';
+      const result = typeof p.turn.status === 'string' ? p.turn.status : 'unknown';
+      thread.result = thread.result ? `${thread.result} (${result})` : result;
+      this.changed();
+    }
+  }
+
+  private request(id: string | number, method: string, params: unknown): void {
+    const p = params && typeof params === 'object' ? params as Record<string, unknown> : undefined;
+    const thread = typeof p?.threadId === 'string' ? this.threads.get(p.threadId) : undefined;
+    if (!thread || thread.status !== 'running' || typeof p?.turnId !== 'string' || (thread.turnId && thread.turnId !== p.turnId)) { this.server?.close(); return; }
+    thread.turnId = p.turnId;
+    // Unsupported request types are interrupted, never silently approved or answered.
+    if (method !== 'item/commandExecution/requestApproval') {
+      const server = this.server;
+      thread.result = 'Unsupported approval or question; interrupting turn';
+      this.changed();
+      void this.interrupt(thread.id, p.turnId).catch(() => server?.close());
+      setTimeout(() => { if (thread.turnId === p.turnId) server?.close(); }, 5000).unref();
+      return;
+    }
+    let view: CommandReview;
+    try { view = parseCommandApproval(params); } catch { this.server?.close(); return; }
+    const approvalId = this.lifecycle.create({ generation: this.generation, requestId: id, threadId: thread.id, turnId: p.turnId }, 120_000, this.webCount ? ['web'] : []);
+    this.approvals.set(approvalId, { id: approvalId, threadId: thread.id, view, status: 'pending' });
+    this.changed();
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    this.lifecycle.close();
     const starting = this.starting;
     const server = this.server ?? (starting ? await starting.catch(() => undefined) : undefined);
     if (server) await server.shutdown();
@@ -60,9 +205,8 @@ export class SharedSessions {
     if (!this.starting) {
       const starting = CodexAppServer.start({ executable: this.executable, codexHome: this.home }).then(server => {
         this.server = server;
-        // Turns and interactive requests are not enabled yet. If one arrives,
-        // terminate our own server rather than leave a request unanswered.
-        server.setHandlers({ request: () => server.close(), notification: () => {} });
+        this.generation = randomUUID();
+        server.setHandlers({ request: req => this.request(req.id, req.method, req.params), notification: (method, params) => this.notification(method, params) });
         server.onExit(() => this.disconnect(server));
         return server;
       });
@@ -75,8 +219,9 @@ export class SharedSessions {
   private disconnect(server?: CodexAppServer): void {
     if (server && this.server !== server) return;
     this.server = undefined;
+    if (this.generation) this.lifecycle.invalidate(this.generation);
     let changed = false;
-    for (const thread of this.threads.values()) if (thread.status === 'open') { thread.status = 'disconnected'; changed = true; }
+    for (const thread of this.threads.values()) if (thread.status !== 'disconnected') { thread.status = 'disconnected'; changed = true; }
     if (changed) this.changed();
   }
 }

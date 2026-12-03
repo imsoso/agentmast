@@ -135,6 +135,37 @@ export function startServer(opts: ServerOptions) {
             return send(res, 201, { thread });
           } catch { return send(res, 400, { error: 'could not create session' }); }
         }
+        if (req.method === 'POST' && path === '/api/managed/resume' && opts.sharedSessions) {
+          if (!originAuth) return send(res, 403, { error: 'origin required' });
+          if (!(req.headers['content-type'] ?? '').includes('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
+          try {
+            const value = await readJson<unknown>(req, 8192);
+            if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1
+              || typeof (value as Record<string, unknown>).threadId !== 'string') return send(res, 400, { error: 'invalid session request' });
+            const thread = await opts.sharedSessions.resume((value as { threadId: string }).threadId);
+            return send(res, 200, { thread });
+          } catch { return send(res, 400, { error: 'could not resume session' }); }
+        }
+        const messageRoute = path.match(/^\/api\/managed\/threads\/([\w-]+)\/messages$/);
+        const decisionRoute = path.match(/^\/api\/managed\/threads\/([\w-]+)\/approvals\/([\w-]+)$/);
+        if (req.method === 'POST' && (messageRoute || decisionRoute) && opts.sharedSessions) {
+          if (!originAuth) return send(res, 403, { error: 'origin required' });
+          if (!(req.headers['content-type'] ?? '').includes('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
+          try {
+            const value = await readJson<unknown>(req, 40_000);
+            if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1) return send(res, 400, { error: 'invalid request' });
+            const data = value as Record<string, unknown>;
+            if (messageRoute && typeof data.text === 'string') {
+              await opts.sharedSessions.send(messageRoute[1], data.text);
+              return send(res, 202, { ok: true });
+            }
+            if (decisionRoute && typeof data.decision === 'string') {
+              const result = opts.sharedSessions.decide(decisionRoute[1], decisionRoute[2], data.decision);
+              return send(res, result === 'submitted' ? 202 : 409, { result });
+            }
+          } catch { return send(res, 400, { error: 'request could not be completed' }); }
+          return send(res, 400, { error: 'invalid request' });
+        }
         return send(res, 404, { error: 'not found' });
       }
       if (req.method === 'POST' && (path === '/api/events' || path === '/api/approvals' || path === '/api/input-requests' ? !tokenAuth : !originAuth)) return send(res, 403, { error: 'authentication required' });
@@ -159,6 +190,7 @@ export function startServer(opts: ServerOptions) {
       const { transcriptPath, ...ev } = await readJson<AgentEvent & { transcriptPath?: unknown }>(req);
       if (!ev.sessionId || !ev.type) return send(res, 400, { error: 'sessionId and type are required' });
       const event = { ...ev, kind: ev.kind ?? 'generic', ts: ev.ts ?? Date.now() };
+      if (event.kind === 'codex' && opts.sharedSessions?.suppressCodexHook(event.sessionId)) return send(res, 202, { ok: true });
       // ZCode can emit SessionStart when a user opens an existing conversation without running a turn.
       if (bus.mode === 'live' && event.kind === 'zcode' && event.type === 'session_start') return send(res, 202, { ok: true });
       bus.ingest(event);
@@ -216,6 +248,7 @@ export function startServer(opts: ServerOptions) {
       if (!body || typeof body.sessionId !== 'string' || !body.sessionId || typeof body.summary !== 'string' || !body.summary
         || typeof body.detail?.tool !== 'string' || !body.detail.tool) return send(res, 400, { error: 'invalid approval request' });
       const { sessionId, summary, detail, tool } = body;
+      if (body.origin === 'codex' && opts.sharedSessions?.suppressCodexHook(sessionId)) return send(res, 204);
       const title = typeof body.title === 'string' ? body.title : undefined;
       const cwd = typeof body.cwd === 'string' ? body.cwd : undefined;
       const origin = body.origin === 'codex' || body.origin === 'zcode' || body.origin === 'claude-code' ? body.origin : undefined;
@@ -310,6 +343,7 @@ export function startServer(opts: ServerOptions) {
 
   managedWss.on('connection', (ws: WebSocket) => {
     let credential: string | undefined;
+    let approvalCapable = false;
     const unsubscribe = opts.sharedSessions?.subscribe(() => {
       if (!credential || ws.readyState !== ws.OPEN) return;
       if (!opts.operatorCredentials?.verify(credential)) { ws.terminate(); return; }
@@ -328,15 +362,16 @@ export function startServer(opts: ServerOptions) {
       let message: unknown;
       try { message = JSON.parse(String(raw)); } catch { ws.terminate(); return; }
       if (!message || typeof message !== 'object' || Array.isArray(message)
-        || Object.keys(message).length !== 2 || (message as Record<string, unknown>).type !== 'authenticate'
+        || Object.keys(message).some(key => !['type', 'token', 'supportsApprovals'].includes(key)) || (message as Record<string, unknown>).type !== 'authenticate'
         || !opts.operatorCredentials?.verify((message as Record<string, unknown>).token)) {
         ws.terminate(); return;
       }
       credential = (message as { token: string }).token;
       clearTimeout(authenticationDeadline);
+      if ((message as Record<string, unknown>).supportsApprovals === true) { approvalCapable = true; opts.sharedSessions?.setWebAvailable(true); }
       ws.send(JSON.stringify({ type: 'snapshot', ...(opts.sharedSessions?.snapshot() ?? { threads: [], approvals: [] }) }));
     });
-    ws.on('close', () => { clearTimeout(authenticationDeadline); clearInterval(revalidate); unsubscribe?.(); credential = undefined; });
+    ws.on('close', () => { clearTimeout(authenticationDeadline); clearInterval(revalidate); unsubscribe?.(); if (approvalCapable) opts.sharedSessions?.setWebAvailable(false); credential = undefined; });
   });
 
   wss.on('connection', (ws: WebSocket, _req: IncomingMessage, role: 'web' | 'pty') => {

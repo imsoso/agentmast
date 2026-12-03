@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { get as httpGet } from 'node:http';
 import WebSocket from 'ws';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { OperatorCredentials } from '../codex/operator-credentials.js';
 import { Bus } from './bus.js';
 import { startServer } from './server.js';
@@ -99,3 +99,51 @@ it('only accepts authenticated session creation with the cwd field', async ({ sk
     expect(created).toEqual(['/tmp']);
   } finally { server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true }); }
 }, 10_000);
+
+it('keeps conversation and approval content on the authenticated channel', async ({ skip }) => {
+  const directory = mkdtempSync(join(tmpdir(), 'agentmast-managed-flow-'));
+  const credentials = new OperatorCredentials(directory);
+  const token = credentials.issue();
+  const bus = new Bus({ mode: 'live' });
+  const { SharedSessions } = await import('../codex/shared-sessions.js');
+  const { chmodSync, writeFileSync } = await import('node:fs');
+  const executable = join(directory, 'codex');
+  const id = '018fedcb-1234-7890-abcd-0123456789ab';
+  writeFileSync(executable, `#!${process.execPath}\n
+const readline=require('node:readline');const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');
+readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);
+if(m.method==='initialize')send({id:m.id,result:{codexHome:process.env.CODEX_HOME}});
+if(m.method==='thread/start')send({id:m.id,result:{thread:{id:'${id}',cwd:m.params.cwd,ephemeral:false}}});
+if(m.method==='turn/start'){send({method:'turn/started',params:{threadId:'${id}',turn:{id:'turn'}}});send({id:m.id,result:{turn:{id:'turn'}}});send({id:'approval',method:'item/commandExecution/requestApproval',params:{threadId:'${id}',turnId:'turn',itemId:'item',kind:'command',cwd:'/tmp',command:'private-command',availableDecisions:['accept','decline']}});}
+if(m.id==='approval'){send({method:'serverRequest/resolved',params:{threadId:'${id}',requestId:'approval'}});send({method:'item/completed',params:{threadId:'${id}',turnId:'turn',item:{type:'agentMessage',text:'private-answer'}}});send({method:'turn/completed',params:{threadId:'${id}',turn:{id:'turn',status:'completed'}}});}
+});`);
+  chmodSync(executable, 0o700);
+  const sessions = new SharedSessions(executable, directory);
+  let server: Awaited<ReturnType<typeof startServer>>;
+  try { server = await startServer({ bus, port: 0, operatorCredentials: credentials, sharedSessions: sessions }); }
+  catch (error) {
+    rmSync(directory, { recursive: true, force: true });
+    if ((error as NodeJS.ErrnoException).code === 'EPERM') return skip();
+    throw error;
+  }
+  const ws = new WebSocket(`ws://${new URL(server.url).host}/managed/ws`, { origin: server.url });
+  const snapshots: any[] = [];
+  try {
+    ws.on('message', data => snapshots.push(JSON.parse(data.toString())));
+    await new Promise<void>(resolve => ws.once('open', () => resolve()));
+    ws.send(JSON.stringify({ type:'authenticate', token, supportsApprovals:true }));
+    await new Promise<void>(resolve => ws.once('message', () => resolve()));
+    const post = (path: string, body: unknown) => fetch(`${server.url}${path}`, { method:'POST', headers:{'content-type':'application/json',origin:server.url,'x-agentmast-operator-token':token},body:JSON.stringify(body) });
+    expect((await post('/api/managed/threads',{cwd:'/tmp'})).status).toBe(201);
+    expect((await post(`/api/managed/threads/${id}/messages`,{text:'private-message'})).status).toBe(202);
+    await vi.waitFor(() => expect(snapshots.at(-1)?.approvals).toHaveLength(1));
+    const approval = snapshots.at(-1).approvals[0];
+    expect(approval.view.command).toBe('private-command');
+    expect((await post(`/api/managed/threads/${id}/approvals/${approval.id}`,{decision:'accept'})).status).toBe(202);
+    await vi.waitFor(() => expect(snapshots.at(-1)?.threads[0]?.result).toBe('completed'));
+    expect(JSON.stringify(snapshots.at(-1))).toContain('private-answer');
+    const publicState = await (await fetch(`${server.url}/api/state`)).text();
+    expect(publicState).not.toContain('private-');
+    expect(publicState).not.toContain(id);
+  } finally { ws.terminate(); await sessions.close(); server.close(); bus.reset(); rmSync(directory,{recursive:true,force:true}); }
+}, 15_000);

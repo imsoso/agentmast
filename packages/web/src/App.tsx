@@ -2,6 +2,7 @@ import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import { useCallback, useEffect, useState } from 'react';
 import type { DecisionAction, Session } from '@agentdeck/shared';
 import type { OnDecide } from './components/ApprovalList';
+import { ManagedCodex } from './components/ManagedCodex';
 import { Header } from './components/Header';
 import { Icon } from './components/Icon';
 import { PhoneMock } from './components/PhoneMock';
@@ -87,6 +88,7 @@ export function App() {
         onTogglePhone={togglePhone} onRestart={restart} notifications={notifications} />
       <main className="deck-grid" data-mode={state.mode}>
         <section aria-labelledby="sessions-title" className="min-w-0">
+          {!demo && <ManagedCodex />}
           <div className="mb-4 flex items-baseline justify-between gap-3 border-b border-zinc-800/80 pb-3.5">
             <h2 id="sessions-title" className="text-2xl font-semibold tracking-tight">Sessions</h2>
             <span className="tabular font-mono text-xs text-zinc-400">{sessions.length} total</span>

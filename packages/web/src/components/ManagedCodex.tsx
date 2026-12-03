@@ -1,0 +1,82 @@
+import { useEffect, useState } from 'react';
+
+type Message = { role: 'user' | 'assistant'; text: string };
+type Thread = { id: string; cwd: string; status: 'open' | 'running' | 'disconnected'; result?: string; messages: Message[] };
+type Approval = { id: string; threadId: string; status: 'pending' | 'submitting' | 'expiring'; view: { command?: string; cwd?: string; reason?: string; contextComplete: boolean; network?: { host: string; protocol: string }; available: string[] } };
+type Snapshot = { threads: Thread[]; approvals: Approval[] };
+
+export function ManagedCodex() {
+  const [inputToken, setInputToken] = useState('');
+  const [token, setToken] = useState('');
+  const [connected, setConnected] = useState(false);
+  const [snapshot, setSnapshot] = useState<Snapshot>({ threads: [], approvals: [] });
+  const [cwd, setCwd] = useState('');
+  const [threadId, setThreadId] = useState('');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!token) return;
+    let disposed = false;
+    const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${protocol}://${location.host}/managed/ws`);
+    ws.onopen = () => ws.send(JSON.stringify({ type: 'authenticate', token, supportsApprovals: true }));
+    ws.onmessage = event => {
+      try {
+        const message = JSON.parse(event.data);
+        if (!disposed && message.type === 'snapshot' && Array.isArray(message.threads) && Array.isArray(message.approvals)) {
+          setSnapshot({ threads: message.threads, approvals: message.approvals });
+          setConnected(true);
+          setError('');
+        }
+      } catch { if (!disposed) setError('Invalid response from daemon.'); }
+    };
+    ws.onclose = () => { if (!disposed) { setConnected(false); setSnapshot({ threads: [], approvals: [] }); setError('Connection closed. Check the operator credential and reconnect.'); } };
+    return () => { disposed = true; ws.close(); };
+  }, [token]);
+
+  async function post(path: string, body: unknown) {
+    setError('');
+    const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-agentmast-operator-token': token }, body: JSON.stringify(body) });
+    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Request failed.');
+  }
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    try { await action(); } catch (err) { setError(err instanceof Error ? err.message : 'Request failed.'); }
+    finally { setBusy(false); }
+  }
+
+  return <details className="panel mb-4 rounded-xl p-4">
+    <summary className="cursor-pointer text-sm font-semibold text-zinc-100">Codex conversation</summary>
+    {!connected ? <div className="mt-3 space-y-2 text-sm">
+      <p className="text-zinc-400">Enter the local operator credential to access Codex conversations.</p>
+      <div className="flex gap-2"><input type="password" autoComplete="off" aria-label="Operator credential" value={inputToken} onChange={event => setInputToken(event.target.value)} className="min-w-0 flex-1 rounded bg-zinc-900 p-2" />
+        <button className="rounded bg-zinc-700 px-3" onClick={() => { setToken(''); setTimeout(() => setToken(inputToken.trim()), 0); }}>Connect</button></div>
+      <p className="text-xs text-zinc-500">Create or rotate a credential with <code>agentmast operator-token issue</code>.</p>
+    </div> : <div className="mt-3 space-y-4 text-sm">
+      <div className="flex gap-2"><input aria-label="Working directory" value={cwd} onChange={event => setCwd(event.target.value)} placeholder="Absolute working directory" className="min-w-0 flex-1 rounded bg-zinc-900 p-2" />
+        <button disabled={busy || !cwd} className="rounded bg-zinc-700 px-3 disabled:opacity-40" onClick={() => void run(async () => { await post('/api/managed/threads', { cwd }); setCwd(''); })}>New</button></div>
+      <div className="flex gap-2"><input aria-label="Existing thread ID" value={threadId} onChange={event => setThreadId(event.target.value)} placeholder="Existing thread ID" className="min-w-0 flex-1 rounded bg-zinc-900 p-2" />
+        <button disabled={busy || !threadId} className="rounded bg-zinc-700 px-3 disabled:opacity-40" onClick={() => void run(async () => { await post('/api/managed/resume', { threadId: threadId.trim() }); setThreadId(''); })}>Resume</button></div>
+      <p className="text-xs text-zinc-400">Before resuming, stop using that thread in other Codex clients. Active turns cannot be attached safely.</p>
+      <p className="text-xs text-zinc-400">Command approvals are supported. Other approval requests and questions interrupt the turn.</p>
+      {snapshot.threads.map(thread => <div key={thread.id} className="space-y-2 rounded border border-zinc-700 p-3">
+        <p className="break-all font-mono text-xs text-zinc-400">{thread.cwd} · {thread.id} · {thread.status}{thread.result ? ` · ${thread.result}` : ''}</p>
+        <div className="max-h-80 space-y-2 overflow-auto">{thread.messages.map((message, index) => <div key={index}><strong>{message.role === 'user' ? 'You' : 'Codex'}</strong><pre className="whitespace-pre-wrap break-words font-sans">{message.text}</pre></div>)}</div>
+        {snapshot.approvals.filter(approval => approval.threadId === thread.id).map(approval => <div key={approval.id} className="space-y-2 rounded border border-amber-500 p-3">
+          <strong>Command approval · {approval.status}</strong>
+          {approval.view.cwd && <p>Working directory: <code className="break-all">{approval.view.cwd}</code></p>}
+          {approval.view.reason && <p className="whitespace-pre-wrap break-words">{approval.view.reason}</p>}
+          {approval.view.command && <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-zinc-950 p-2">{approval.view.command}</pre>}
+          {approval.view.network && <p className="break-all">Network: {approval.view.network.protocol} · {approval.view.network.host}</p>}
+          {!approval.view.contextComplete && <p>Approval is unavailable because the full context is missing.</p>}
+          <div className="flex flex-wrap gap-2">{approval.view.available.filter(choice => !['accept', 'acceptForSession'].includes(choice) || approval.view.contextComplete).map(choice => <button key={choice} disabled={busy || approval.status !== 'pending'} className="rounded bg-zinc-700 px-3 py-1 disabled:opacity-40" onClick={() => void run(() => post(`/api/managed/threads/${thread.id}/approvals/${approval.id}`, { decision: choice }))}>{({ accept: 'Allow once', acceptForSession: 'Allow for session', decline: 'Deny', cancel: 'Cancel' } as Record<string, string>)[choice]}</button>)}</div>
+        </div>)}
+        <div className="flex gap-2"><textarea aria-label={`Message for ${thread.id}`} value={drafts[thread.id] ?? ''} onChange={event => setDrafts(previous => ({ ...previous, [thread.id]: event.target.value }))} className="min-w-0 flex-1 rounded bg-zinc-900 p-2" rows={2} />
+          <button disabled={busy || thread.status !== 'open' || !drafts[thread.id]?.trim()} className="rounded bg-emerald-800 px-3 disabled:opacity-40" onClick={() => void run(async () => { await post(`/api/managed/threads/${thread.id}/messages`, { text: drafts[thread.id] }); setDrafts(previous => ({ ...previous, [thread.id]: '' })); })}>Send</button></div>
+      </div>)}
+    </div>}
+    {error && <p role="alert" className="mt-2 text-sm text-amber-300">{error}</p>}
+  </details>;
+}
