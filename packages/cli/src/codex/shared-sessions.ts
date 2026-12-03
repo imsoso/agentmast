@@ -176,7 +176,8 @@ export class SharedSessions {
     const result = approval.view.kind === 'command'
       ? commandDecision(approval.view, decision, { complete: true, sessionScope: true })
       : decision === 'decline' && approval.view.available.includes('decline') ? { decision: 'decline' }
-        : decision === 'accept' && approval.view.available.includes('accept') && approval.view.contextComplete && typeof contextHash === 'string' && /^[a-f0-9]{64}$/.test(contextHash) && contextHash === approval.contextHash ? { decision: 'accept' } : undefined;
+        : (decision === 'accept' || decision === 'acceptForSession') && approval.view.available.includes(decision) && approval.view.contextComplete
+          && typeof contextHash === 'string' && /^[a-f0-9]{64}$/.test(contextHash) && contextHash === approval.contextHash ? { decision } : undefined;
     if (!result) return 'invalid';
     const server = this.server;
     return this.lifecycle.submit(id, req => server.respond(req.requestId, result));

@@ -43,7 +43,7 @@ describe('Codex approval context', () => {
     const change = { path:'a.txt', kind:{ type:'update', move_path:null }, diff:'@@ -1,2 +1,2 @@\n-old\n+new\n context\n' };
     const event = { threadId:'thread', turnId:'turn', item:{ type:'fileChange', id:'item', status:'inProgress', changes:[change] } };
     expect(parseFileApproval(params, event).contextComplete).toBe(false);
-    expect(parseFileApproval(params, event, true)).toMatchObject({ contextComplete:true, available:['accept','decline'], changes:[{path:'a.txt',diff:change.diff}] });
+    expect(parseFileApproval(params, event, true)).toMatchObject({ contextComplete:true, available:['accept','acceptForSession','decline'], changes:[{path:'a.txt',diff:change.diff}] });
     expect(parseFileApproval(params, { ...event, turnId:'other' }, true).contextComplete).toBe(false);
     expect(parseFileApproval({ ...params, grantRoot:'/workspace' }, event, true).contextComplete).toBe(false);
     expect(parseFileApproval(params, { ...event, item:{ ...event.item, changes:[{ ...change, diff:'@@ -1,2 +1,2 @@\n-old\n+new\n' }] } }, true).contextComplete).toBe(false);

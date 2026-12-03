@@ -23,7 +23,7 @@ export type FileReview = Identity & {
   kind: 'file';
   changes: Array<{ path: string; operation: 'add' | 'delete' | 'update'; movePath?: string; diff: string }>;
   contextComplete: boolean;
-  available: Array<'accept' | 'decline'>;
+  available: Array<'accept' | 'acceptForSession' | 'decline'>;
   reason?: string;
 };
 
@@ -135,6 +135,6 @@ export function parseFileApproval(params: unknown, itemEvent: unknown, verified 
     view.changes.push({ path: change.path, operation: 'update', diff: change.diff });
   }
   view.contextComplete = true;
-  view.available = ['accept', 'decline'];
+  view.available = ['accept', 'acceptForSession', 'decline'];
   return view;
 }

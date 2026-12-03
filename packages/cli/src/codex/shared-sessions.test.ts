@@ -225,8 +225,8 @@ if(m.id==='file'){send({method:'serverRequest/resolved',params:{threadId:'${id}'
     expect(approval.view.contextComplete).toBe(true);
     expect(manager.decide(id, approval.id, 'accept')).toBe('invalid');
     expect(manager.decide(id, approval.id, 'accept', 'a'.repeat(64))).toBe('invalid');
-    expect(manager.decide(id, approval.id, 'accept', approval.contextHash)).toBe('submitted');
-    expect(manager.decide(id, approval.id, 'accept', approval.contextHash)).toBe('submitting');
+    expect(manager.decide(id, approval.id, 'acceptForSession', approval.contextHash)).toBe('submitted');
+    expect(manager.decide(id, approval.id, 'acceptForSession', approval.contextHash)).toBe('submitting');
     await vi.waitFor(() => expect(manager.snapshot().threads[0].status).toBe('open'));
   } finally { await manager.close(); }
 });

@@ -1,6 +1,6 @@
 # Codex App Server 接入设计
 
-设计已评审，正在分阶段实现。用户已明确要求使用当前 Codex 存储，不再使用隔离环境。daemon 通过鉴权的网页通道新建和恢复线程、发送文本并处理部分命令审批，沿用 Codex 当前配置。已支持经验证版本的阻塞式结构化答题，以及具有完整 diff 的普通文件更新的单次审批；新建、删除、移动、目录授权、权限请求和非阻塞答题尚未开放批准。恢复前须确保其他客户端未使用同一线程；跨进程活跃状态尚无法可靠验证。下文关于隔离存储和隔离前后配置比较的要求由这一决定替代，其余鉴权和审批收尾要求继续适用。目标是沿用 Codex 的有效权限策略，让 AgentMast 管理的会话支持网页和 Telegram 审批、会话授权及结构化答题。
+设计已评审，正在分阶段实现。用户已明确要求使用当前 Codex 存储，不再使用隔离环境。daemon 通过鉴权的网页通道新建和恢复线程、发送文本并处理部分命令审批，沿用 Codex 当前配置。已支持经验证版本的阻塞式结构化答题，以及具有完整 diff 的普通文件更新的单次与会话级审批；新建、删除、移动、目录授权、权限请求和非阻塞答题尚未开放批准。恢复前须确保其他客户端未使用同一线程；跨进程活跃状态尚无法可靠验证。下文关于隔离存储和隔离前后配置比较的要求由这一决定替代，其余鉴权和审批收尾要求继续适用。目标是沿用 Codex 的有效权限策略，让 AgentMast 管理的会话支持网页和 Telegram 审批、会话授权及结构化答题。
 
 ## 首期范围
 
@@ -59,7 +59,7 @@ flowchart LR
 
 ### 文件更新验证与限制
 
-在 `codex-cli 0.171.0-alpha.13.2` 上，临时只读沙箱中的人工审批实验覆盖了单行和 60 行更新：`item/started` 与请求的线程、turn、item ID 匹配，diff 包含测试变更首尾；拒绝后文件未变，单次允许后临时文件按预期修改并收到 `serverRequest/resolved`。上游 [file change 映射源码](https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/src/protocol/item_builders.rs) 将 update 的 unified diff 放入 item。当前仅允许经版本门控、完整 hunk 校验且与网页展示摘要一致的普通更新；未知版本、超限、缺失或不完整 diff 关闭批准。新建、删除、移动、`grantRoot` 和会话级文件授权仍待单独验证。
+在 `codex-cli 0.171.0-alpha.13.2` 上，临时只读沙箱中的人工审批实验覆盖了单行和 60 行更新：`item/started` 与请求的线程、turn、item ID 匹配，diff 包含测试变更首尾；拒绝后文件未变，单次允许后临时文件按预期修改并收到 `serverRequest/resolved`。上游 [file change 映射源码](https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/src/protocol/item_builders.rs) 将 update 的 unified diff 放入 item。当前仅允许经版本门控、完整 hunk 校验且与网页展示摘要一致的普通更新；未知版本、超限、缺失或不完整 diff 关闭批准。新建、删除、移动和 `grantRoot` 仍待单独验证。会话级实验中，同一文件的下一次更新未再次请求审批，另一文件仍触发审批；界面明确标识授权范围为本会话内展示的文件。
 
 ## 生命周期、隐私与故障
 
