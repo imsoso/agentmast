@@ -40,7 +40,7 @@ Codex 需要审核并信任 AgentMast 的 Hook，才会开始上报会话。
 
 ## 配对 Telegram
 
-在 BotFather 创建机器人，运行 `agentmast telegram setup`，按终端提示在私聊完成配对。配对后启动或重启 `agentmast up`。普通工具活动显示在看板上。Telegram 接收进入 AgentMast 审批流程的请求，预览可能包含命令或文件路径。超时或服务离线时，回客户端原生界面继续确认。
+在 BotFather 创建机器人，运行 `agentmast telegram setup`，按终端提示在私聊完成配对。配对后启动或重启 `agentmast up`。普通工具活动显示在看板上。Telegram 接收进入 AgentMast 审批流程的请求，预览可能包含命令或文件路径；无法远程回答的提问会发送回原客户端的提醒，不包含问题或答案正文。超时或服务离线时，回客户端原生界面继续确认。
 
 需要待审批和提问的桌面提醒时，在 Live 看板点 **Notifications** 并允许浏览器发送系统通知。看板标签页可以留在后台。可点 **Test notification** 检查；如果横幅未出现，请检查浏览器和系统通知权限、专注模式或勿扰模式，以及屏幕共享设置。点击通知会跳到对应的审批或会话。Claude Code 的问题可在网页或已配对的 Telegram 中回答，其他客户端的问题仍需回原客户端。
 

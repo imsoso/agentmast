@@ -1,0 +1,28 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { Session } from '@agentdeck/shared';
+import { expect, it } from 'vitest';
+import { SessionCard } from './SessionCard';
+
+const session: Session = {
+  id: 'test', kind: 'codex', status: 'running', title: 'Project', cwd: '/tmp/project',
+  startedAt: 1, lastEventAt: 1, pendingInputCount: 1, pendingApprovalIds: [], tokens: {},
+};
+const card = (value: Session) => renderToStaticMarkup(<SessionCard session={value} approvals={[]} inputRequests={[]} connected now={2} onDecide={() => {}} onAnswerInput={() => {}} />);
+
+it('explains where to answer unsupported questions without showing a misleading form', () => {
+  const html = card(session);
+  expect(html).toContain('Open this conversation in Codex to answer the question.');
+  expect(html).toContain('If the question is no longer visible');
+  expect(html).not.toContain('Send answer');
+  expect(card({ ...session, pendingInputCount: undefined })).not.toContain('Open this conversation');
+  expect(card({ ...session, kind: 'zcode' })).toContain('Open this conversation in ZCode');
+});
+
+
+it('does not show a native fallback hint while a web answer form is available', () => {
+  const html = renderToStaticMarkup(<SessionCard session={{ ...session, kind: 'claude-code' }} approvals={[]} connected now={2} onDecide={() => {}} onAnswerInput={() => {}}
+    inputRequests={[{ id: 'request', sessionId: 'test', origin: 'claude-code', expiresAt: 100, questions: [{ question: 'Example?', header: 'Example', options: [], multiSelect: false }] }]} />);
+  expect(html).toContain('Send answer');
+  expect(html).not.toContain('Open this conversation in Claude Code');
+});

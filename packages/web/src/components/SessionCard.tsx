@@ -113,6 +113,13 @@ export function SessionCard({ session, approvals, inputRequests, onAnswerInput, 
 
       {inputRequests.map(request => <InputRequestForm key={request.id} request={request} connected={connected} onAnswer={onAnswerInput} />)}
 
+      {pendingInput > 0 && inputRequests.length === 0 && (
+        <div className="mt-4 rounded-xl border border-sky-400/25 bg-sky-400/5 px-3.5 py-3 text-sm text-sky-100">
+          <p>Open this conversation in {KIND_LABEL[session.kind]} to answer the question.</p>
+          {session.kind === 'codex' && <p className="mt-1 text-xs text-sky-200/75">If the question is no longer visible, send a message there to continue.</p>}
+        </div>
+      )}
+
       {terminal && (
         <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-orange-500/25 bg-orange-400/5 px-3.5 py-3 text-sm text-orange-200">
           <Icon name="terminal" className="mt-0.5 size-4 shrink-0 text-orange-300" />

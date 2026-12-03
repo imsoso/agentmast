@@ -269,6 +269,18 @@ describe('Telegram question answers', () => {
     } finally { dispose(); inputs.close(); }
   });
 
+  it('delivers a pending remote question when the Telegram receiver starts', async () => {
+    const { bot, calls } = fixture();
+    const bus = new Bus({ mode: 'live' });
+    const inputs = new InputRequests(bus); inputs.setWebAvailable(true);
+    const { result } = inputs.create('session', [{ question: 'Pending example?', header: 'Example', options: [], multiSelect: false }], 10000);
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, undefined, undefined, inputs);
+    try {
+      await settled();
+      expect(calls.find(call => call.method === 'sendMessage')?.payload.text).toContain('Pending example?');
+    } finally { inputs.close(); await result; dispose(); }
+  });
+
   it('returns control to Claude Code from the matching Telegram button', async () => {
     const { bot, calls, tap } = fixture();
     const bus = new Bus({ mode: 'live' });

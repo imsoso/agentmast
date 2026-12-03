@@ -25,7 +25,7 @@ describe('input requests', () => {
     expect(broker.resolve(request.id, ['later'])).toBe(false);
     await expect(result).resolves.toEqual(['yes']);
     expect(broker.list()).toEqual([]);
-    expect(publish.mock.calls.at(-1)?.[0]).toEqual({ type: 'input_resolved', id: request.id });
+    expect(publish.mock.calls.at(-1)?.[0]).toEqual({ type: 'input_resolved', id: request.id, outcome: 'answered' });
     expect(JSON.stringify(publish.mock.calls)).not.toContain('later');
   });
 

@@ -40,7 +40,7 @@ Review workspace hooks where your agent requires trust. The `--project` flag sco
 
 ### Approve from your phone
 
-Create a bot with BotFather, then run `agentmast telegram setup` and follow the pairing instructions for a private chat. Start or restart `agentmast up` after pairing. Normal tool activity stays on the board. Telegram receives approval messages for requests that enter AgentMast's approval flow. If AgentMast is unavailable or times out, continue in the agent's native permission flow.
+Create a bot with BotFather, then run `agentmast telegram setup` and follow the pairing instructions for a private chat. Start or restart `agentmast up` after pairing. Normal tool activity stays on the board. Telegram receives approval messages for requests that enter AgentMast's approval flow, plus reminders to answer questions in their native client when no remote form is available. If AgentMast is unavailable or times out, continue in the agent's native permission flow.
 
 For desktop reminders about pending approvals and questions, turn on **Notifications** in the Live dashboard and allow the browser to show system notifications. Keep the dashboard tab open in the background. Use **Test notification** to check delivery; if no banner appears, check browser and system notification permissions, Focus or Do Not Disturb, and screen-sharing settings. Clicking a reminder brings the matching approval or session into view. Claude Code questions can be answered on the dashboard or in a paired Telegram chat; other questions are answered in their native client.
 
@@ -54,7 +54,7 @@ Session cards show tokens reported by supported agents. In a source build, Token
 
 ### Where data goes
 
-The dashboard listens on loopback. AgentMast stores local configuration and the normalized event log under `~/.agentdeck`. When Telegram is enabled, the bot sends supported permission previews and Claude Code questions to the paired chat. A preview may include a command or file path; questions and answers may contain sensitive information. [Architecture and security model](docs/architecture.md)
+The dashboard listens on loopback. AgentMast stores local configuration and the normalized event log under `~/.agentdeck`. When Telegram is enabled, the bot sends supported permission previews, Claude Code questions, and privacy-limited input reminders to the paired chat. A preview may include a command or file path; questions and answers may contain sensitive information. [Architecture and security model](docs/architecture.md)
 
 ## Build from source
 

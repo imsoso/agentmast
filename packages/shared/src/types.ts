@@ -147,7 +147,7 @@ export type ServerMessage =
   | { type: 'session_update'; session: Session }
   | { type: 'session_removed'; sessionId: string }
   | { type: 'input_request'; request: InputRequest }
-  | { type: 'input_resolved'; id: string }
+  | { type: 'input_resolved'; id: string; outcome: 'answered' | 'native' }
   | { type: 'approval_created'; approval: ApprovalRequest }
   | { type: 'approval_resolved'; decision: Decision }
   | { type: 'token_dataset'; dataset: TokenDataset }

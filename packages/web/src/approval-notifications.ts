@@ -81,8 +81,11 @@ export class ApprovalNotifications {
       }
       const project = session.cwd.split(/[/\\]+/).filter(Boolean).at(-1);
       try {
+        const agent = KIND_LABEL[session.kind];
+        const location = project ? `${agent} · ${project}` : agent;
+        const instruction = session.kind === 'claude-code' ? 'Check AgentMast or Claude Code.' : `Open ${agent} to answer.`;
         const notification = this.notify('AgentMast · Input needed', {
-          body: project ? `${KIND_LABEL[session.kind]} · ${project}` : KIND_LABEL[session.kind],
+          body: `${location} — ${instruction}`,
           tag: `agentmast-input-${session.id}`,
         });
         this.inputShown.get(session.id)?.close();

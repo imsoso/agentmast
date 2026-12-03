@@ -7,6 +7,7 @@ import type { ApprovalRouting } from '../daemon/approval-routing.js';
 import type { TelegramConfig } from './config.js';
 import { botApiSignal, createTelegramBot, pollTelegram, retryableTelegramError, telegramFailure } from './poll.js';
 import { approvalText, MESSAGE_BUDGET, renderApprovals, type TelegramApproval } from './render.js';
+import { installTelegramInputNotices } from './input-notices.js';
 
 type Group = {
   sessionId: string;
@@ -35,6 +36,7 @@ export function installTelegramApprovals(
   const pending = new Map<string, { item: TelegramApproval; group: Group }>();
   const replies = new Map<number, string>();
   const delivery = new AbortController();
+  const disposeInputNotices = installTelegramInputNotices(bot, chatId, bus, report, inputs);
   const questionMessages = new Map<string, number>();
   const questionRequests = new Map<string, InputRequest>();
 
@@ -230,9 +232,11 @@ export function installTelegramApprovals(
     if (msg.type === 'approval_resolved') resolved(msg.decision);
   });
   for (const approval of bus.snapshot().approvals) created(approval);
+  for (const request of inputs?.list() ?? []) void inputCreated(request);
 
   return () => {
     delivery.abort();
+    disposeInputNotices();
     unsubscribe();
     for (const group of groups) clearTimeout(group.retry);
   };

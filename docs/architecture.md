@@ -136,7 +136,7 @@ interface ApprovalRequest {
 }
 
 interface Decision {
-  approvalId: string; action: 'approve' | 'reject' | 'reply'; text?: string;
+  approvalId: string; action: 'approve' | 'reject' | 'reply' | 'defer'; text?: string;
   by: 'web' | 'telegram' | 'timeout' | 'session_end' | 'replay';
 }
 
@@ -158,9 +158,11 @@ Live 看板从 Codex 和 Antigravity 的本地 transcript、ZCode 的本地会�
 
 Codex 的异步提问与运行状态独立。看板从现有 Hook 提供的 transcript 读取已发布的问题，按原生问题 ID 匹配已提交的回答。仍有未答题时显示 `Needs input`，本轮完成后保留提示，会话按正常闲置规则收起。新的普通用户消息会清除上一批提问提示。问答在 Codex 内进行，看板只接收数量。
 
-Claude Code、ZCode 和 Antigravity 的交互式提问通过对应提问工具的 PreToolUse / PostToolUse Hook 跟踪，调用 ID 用于去重和匹配结束事件；Claude Code 与 ZCode 的失败事件也会清除对应提示。看板只显示未结束的提问调用数，问题和答案仍在原客户端。Stop、会话结束或中断会清除这些阻塞式提问提示；未收到结束事件时也遵循十分钟闲置规则。新增 Claude Code 失败 Hook 需重新安装其 Hook 配置。
+Claude Code、ZCode 和 Antigravity 的交互式提问通过对应提问工具的 PreToolUse / PostToolUse Hook 跟踪，调用 ID 用于去重和匹配结束事件；Claude Code 与 ZCode 的失败事件也会清除对应提示。未提供远程回答表单时，看板显示未结束的提问调用数，并提示在原客户端回答。Stop、会话结束或中断会清除这些阻塞式提问提示；未收到结束事件时也遵循十分钟闲置规则。新增 Claude Code 失败 Hook 需重新安装其 Hook 配置。
 
 Claude Code 的 `AskUserQuestion` 可在具备回答能力的网页或已配对 Telegram 接收：Hook 等待用户回答，按原问题文本组成 `updatedInput.answers` 后交还 Claude。问题和答案仅保存在 daemon 内存，事件日志不记录正文；启用 Telegram 时问题会发送到配对聊天。无可用接收端、格式不支持、发送失败、断线、超时或选择 `Use Claude Code` 时回退原生提问。客户端断线保留三秒重连窗口；同一调用的重复 Hook 共享结果，完成后不重放答案。需要更新 Claude Hook 的 PreToolUse 超时配置。
+
+没有可用远程表单的提问会在卡片上提示用户打开原客户端；桌面通知和配对 Telegram 也会给出相同去向，不包含问题或答案正文。Telegram 按会话及待答数量去重；处理后更新原提醒，临时发送失败时有限重试，远程表单可用时避免重复提醒。
 
 ### 4.1 会话状态机
 
@@ -203,6 +205,7 @@ stateDiagram-v2
 | GET | `/api/state` | Web | Host（有 Origin 时校验） | — | `snapshot` |
 | POST | `/api/events` | hook / pty | Host + Token | `AgentEvent`（`ts` 可省略），支持 Hook 附带 `transcriptPath` | `202` |
 | POST | `/api/approvals` | hook | Host + Token | `{ sessionId, summary, risk, ruleId, detail, tool }` | **长轮询**：拿到决定返回 `200 Decision`；超时或被取消返回 `204` |
+| POST | `/api/input-requests` | Claude Hook | Host + Token | `{ sessionId, callId, questions }` | **长轮询**：回答后返回 `200 { answers }`；回原客户端返回 `204` |
 | POST | `/api/approvals/:id/decide` | Web | Host + Origin | `{ action, text? }` | `200` / `404`（已处理或已过期） |
 | GET | `/api/tokens/datasets` | Web | Host（有 Origin 时校验） | — | `TokenDataset[]` |
 
@@ -211,13 +214,14 @@ stateDiagram-v2
 ### 5.2 WebSocket `/ws`
 
 服务端推送（`ServerMessage`）：
-`snapshot` · `session_update` · `session_removed` · `approval_created` · `approval_resolved` · `token_dataset` · `token_tick` · `toast`
+`snapshot` · `session_update` · `session_removed` · `approval_created` · `approval_resolved` · `input_request` · `input_resolved`（`outcome: answered | native`）· `token_dataset` · `token_tick` · `toast`
 
 客户端发送（`ClientMessage`）：
 
 ```ts
-| { type: 'hello'; role: 'web' | 'pty' }
-| { type: 'decide'; decision: { approvalId: string; action: 'approve' | 'reject' | 'reply'; text?: string } }
+| { type: 'hello'; role: 'web' | 'pty'; supportsInput?: boolean }
+| { type: 'answer_input'; id: string; answers?: string[] } // 无 answers 时回原客户端
+| { type: 'decide'; decision: { approvalId: string; action: 'approve' | 'reject' | 'reply' | 'defer'; text?: string } }
 | { type: 'demo_restart' }                                // 只在 demo 模式下生效
 | { type: 'pty_event'; event: AgentEvent }                 // 只接受 role=pty 的连接
 ```

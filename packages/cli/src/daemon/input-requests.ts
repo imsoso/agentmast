@@ -50,7 +50,7 @@ export class InputRequests {
     clearTimeout(entry.timer);
     clearTimeout(entry.deliveryTimer);
     entry.resolve(answers as string[] | undefined);
-    this.bus.broadcast({ type: 'input_resolved', id });
+    this.bus.broadcast({ type: 'input_resolved', id, outcome: answers === undefined ? 'native' : 'answered' });
     return true;
   }
 

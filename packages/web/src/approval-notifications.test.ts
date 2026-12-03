@@ -24,7 +24,7 @@ describe('desktop notifications', () => {
     const sync = (count: number, now = 200, connected = true) => notifications.sync({}, { s: session(count) }, now, connected, approvalClick, sessionClick);
     sync(1, 200, false); expect(notices).toHaveLength(0);
     sync(1); sync(1); expect(notices).toHaveLength(1);
-    expect(notices[0]).toMatchObject({ title: 'AgentMast · Input needed', options: { body: 'Codex · project' } });
+    expect(notices[0]).toMatchObject({ title: 'AgentMast · Input needed', options: { body: 'Codex · project — Open Codex to answer.' } });
     expect(JSON.stringify(notices[0].options)).not.toMatch(/Private question|\/private/);
     notices[0].onclick?.(); expect(sessionClick).toHaveBeenCalledWith('s');
     sync(2); expect(notices).toHaveLength(2);
