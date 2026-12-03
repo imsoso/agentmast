@@ -54,7 +54,8 @@ readline.createInterface({input: process.stdin}).on('line', line => {
  }
  if (msg.id === 'approval') {
    send({method:'serverRequest/resolved',params:{threadId:'${id}',requestId:'approval'}});
-   send({method:'item/completed',params:{threadId:'${id}',turnId:'turn',item:{type:'agentMessage',text:'finished'}}});
+   send({method:'item/agentMessage/delta',params:{threadId:'${id}',turnId:'turn',itemId:'message',delta:'finish'}});
+   send({method:'item/completed',params:{threadId:'${id}',turnId:'turn',item:{id:'message',type:'agentMessage',text:'finished'}}});
    send({method:'turn/completed',params:{threadId:'${id}',turn:{id:'turn',status:'completed'}}});
  }
 });
@@ -120,5 +121,28 @@ if(m.method==='turn/interrupt'){send({id:m.id,result:{}});send({method:'turn/com
     await vi.waitFor(() => expect(manager.snapshot().threads[0].status).toBe('open'));
     expect(manager.snapshot().threads[0].result).toContain('Unsupported approval');
     expect(manager.snapshot().approvals).toEqual([]);
+  } finally { await manager.close(); }
+});
+
+it('allows an active turn to be interrupted', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentmast-shared-stop-'));
+  dirs.push(dir);
+  const executable = join(dir, 'codex');
+  writeFileSync(executable, `#!${process.execPath}\n
+const readline=require('node:readline');const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');
+readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);
+if(m.method==='initialize')send({id:m.id,result:{codexHome:process.env.CODEX_HOME}});
+if(m.method==='thread/start')send({id:m.id,result:{thread:{id:'${id}',cwd:m.params.cwd,ephemeral:false}}});
+if(m.method==='turn/start'){send({method:'turn/started',params:{threadId:'${id}',turn:{id:'turn'}}});send({id:m.id,result:{turn:{id:'turn'}}});}
+if(m.method==='turn/interrupt'){send({id:m.id,result:{}});send({method:'turn/completed',params:{threadId:'${id}',turn:{id:'turn',status:'interrupted'}}});}
+});`);
+  chmodSync(executable, 0o700);
+  const manager = new SharedSessions(executable, dir);
+  try {
+    await manager.create('/workspace');
+    await manager.send(id, 'hello');
+    await manager.stop(id);
+    await vi.waitFor(() => expect(manager.snapshot().threads[0].result).toBe('interrupted'));
+    await expect(manager.stop(id)).rejects.toThrow('No interruptible turn');
   } finally { await manager.close(); }
 });

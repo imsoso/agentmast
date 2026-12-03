@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 
 type Message = { role: 'user' | 'assistant'; text: string };
-type Thread = { id: string; cwd: string; status: 'open' | 'running' | 'disconnected'; result?: string; messages: Message[] };
+type Thread = { id: string; cwd: string; status: 'open' | 'running' | 'disconnected'; result?: string; notice?: string; messages: Message[] };
 type Approval = { id: string; threadId: string; status: 'pending' | 'submitting' | 'expiring'; view: { command?: string; cwd?: string; reason?: string; contextComplete: boolean; network?: { host: string; protocol: string }; available: string[] } };
 type Snapshot = { threads: Thread[]; approvals: Approval[] };
 
@@ -63,6 +63,7 @@ export function ManagedCodex() {
       <p className="text-xs text-zinc-400">Command approvals are supported. Other approval requests and questions interrupt the turn.</p>
       {snapshot.threads.map(thread => <div key={thread.id} className="space-y-2 rounded border border-zinc-700 p-3">
         <p className="break-all font-mono text-xs text-zinc-400">{thread.cwd} · {thread.id} · {thread.status}{thread.result ? ` · ${thread.result}` : ''}</p>
+        {thread.notice && <p className="text-amber-300">{thread.notice}</p>}
         <div className="max-h-80 space-y-2 overflow-auto">{thread.messages.map((message, index) => <div key={index}><strong>{message.role === 'user' ? 'You' : 'Codex'}</strong><pre className="whitespace-pre-wrap break-words font-sans">{message.text}</pre></div>)}</div>
         {snapshot.approvals.filter(approval => approval.threadId === thread.id).map(approval => <div key={approval.id} className="space-y-2 rounded border border-amber-500 p-3">
           <strong>Command approval · {approval.status}</strong>
@@ -73,6 +74,7 @@ export function ManagedCodex() {
           {!approval.view.contextComplete && <p>Approval is unavailable because the full context is missing.</p>}
           <div className="flex flex-wrap gap-2">{approval.view.available.filter(choice => !['accept', 'acceptForSession'].includes(choice) || approval.view.contextComplete).map(choice => <button key={choice} disabled={busy || approval.status !== 'pending'} className="rounded bg-zinc-700 px-3 py-1 disabled:opacity-40" onClick={() => void run(() => post(`/api/managed/threads/${thread.id}/approvals/${approval.id}`, { decision: choice }))}>{({ accept: 'Allow once', acceptForSession: 'Allow for session', decline: 'Deny', cancel: 'Cancel' } as Record<string, string>)[choice]}</button>)}</div>
         </div>)}
+        {thread.status === 'running' && <button disabled={busy} className="rounded bg-zinc-700 px-3 py-1 disabled:opacity-40" onClick={() => void run(() => post(`/api/managed/threads/${thread.id}/interrupt`, {}))}>Stop</button>}
         <div className="flex gap-2"><textarea aria-label={`Message for ${thread.id}`} value={drafts[thread.id] ?? ''} onChange={event => setDrafts(previous => ({ ...previous, [thread.id]: event.target.value }))} className="min-w-0 flex-1 rounded bg-zinc-900 p-2" rows={2} />
           <button disabled={busy || thread.status !== 'open' || !drafts[thread.id]?.trim()} className="rounded bg-emerald-800 px-3 disabled:opacity-40" onClick={() => void run(async () => { await post(`/api/managed/threads/${thread.id}/messages`, { text: drafts[thread.id] }); setDrafts(previous => ({ ...previous, [thread.id]: '' })); })}>Send</button></div>
       </div>)}

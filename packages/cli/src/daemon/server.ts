@@ -146,6 +146,17 @@ export function startServer(opts: ServerOptions) {
             return send(res, 200, { thread });
           } catch { return send(res, 400, { error: 'could not resume session' }); }
         }
+        const interruptRoute = path.match(/^\/api\/managed\/threads\/([\w-]+)\/interrupt$/);
+        if (req.method === 'POST' && interruptRoute && opts.sharedSessions) {
+          if (!originAuth) return send(res, 403, { error: 'origin required' });
+          if (!(req.headers['content-type'] ?? '').includes('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
+          try {
+            const value = await readJson<unknown>(req, 1024);
+            if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length) return send(res, 400, { error: 'invalid request' });
+            await opts.sharedSessions.stop(interruptRoute[1]);
+            return send(res, 202, { ok: true });
+          } catch { return send(res, 400, { error: 'could not interrupt turn' }); }
+        }
         const messageRoute = path.match(/^\/api\/managed\/threads\/([\w-]+)\/messages$/);
         const decisionRoute = path.match(/^\/api\/managed\/threads\/([\w-]+)\/approvals\/([\w-]+)$/);
         if (req.method === 'POST' && (messageRoute || decisionRoute) && opts.sharedSessions) {

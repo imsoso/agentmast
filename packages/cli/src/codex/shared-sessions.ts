@@ -5,7 +5,7 @@ import { RequestLifecycle } from './request-lifecycle.js';
 import { isAbsolute, join, resolve } from 'node:path';
 import { CodexAppServer } from './app-server.js';
 
-type Thread = { id: string; cwd: string; status: 'open' | 'running' | 'disconnected'; turnId?: string; messages: Array<{ role: 'user' | 'assistant'; text: string }>; result?: string };
+type Thread = { id: string; cwd: string; status: 'open' | 'running' | 'disconnected'; turnId?: string; notice?: string; messages: Array<{ role: 'user' | 'assistant'; text: string }>; result?: string };
 type Approval = { id: string; threadId: string; view: CommandReview; status: 'pending' | 'submitting' | 'expiring' };
 type Listener = () => void;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -16,6 +16,8 @@ export class SharedSessions {
   private starting?: Promise<CodexAppServer>;
   private readonly threads = new Map<string, Thread>();
   private readonly hookIds = new Set<string>();
+  private readonly streams = new Map<string, { itemId: string; message: Thread['messages'][number] }>();
+  private readonly interrupting = new Set<string>();
   private readonly listeners = new Set<Listener>();
   private closed = false;
   private creating = 0;
@@ -117,6 +119,7 @@ export class SharedSessions {
     const server = this.server;
     thread.status = 'running';
     thread.result = undefined;
+    thread.notice = undefined;
     thread.messages.push({ role: 'user', text });
     if (thread.messages.length > 40) thread.messages.shift();
     this.changed();
@@ -131,6 +134,18 @@ export class SharedSessions {
       server.close();
       throw error;
     }
+  }
+
+  async stop(threadId: string): Promise<void> {
+    const thread = this.threads.get(threadId);
+    if (!thread || thread.status !== 'running' || !thread.turnId || !this.server || this.interrupting.has(threadId)) throw new Error('No interruptible turn');
+    const turnId = thread.turnId;
+    const server = this.server;
+    this.interrupting.add(threadId);
+    thread.notice = 'Interrupting turn';
+    this.changed();
+    const timer = setTimeout(() => { if (thread.turnId === turnId) server.close(); }, 5000).unref();
+    try { await this.interrupt(threadId, turnId); } catch (error) { clearTimeout(timer); server.close(); throw error; }
   }
 
   decide(threadId: string, id: string, decision: unknown): string {
@@ -154,14 +169,35 @@ export class SharedSessions {
     if (!thread) return;
     if (method === 'turn/started' && thread.status === 'running' && typeof p.turn?.id === 'string') thread.turnId = p.turn.id;
     if (method === 'serverRequest/resolved' && (typeof p.requestId === 'string' || typeof p.requestId === 'number')) this.lifecycle.resolved(this.generation, p.requestId, thread.id);
+    if (method === 'error' && p.turnId === thread.turnId) {
+      thread.notice = p.willRetry === true ? 'Codex connection error; retrying' : 'Codex reported an error';
+      this.changed();
+    }
+    if (method === 'item/agentMessage/delta' && p.turnId === thread.turnId && typeof p.itemId === 'string' && typeof p.delta === 'string') {
+      let stream = this.streams.get(thread.id);
+      if (!stream || stream.itemId !== p.itemId) {
+        const message: Thread['messages'][number] = { role: 'assistant', text: '' };
+        thread.messages.push(message);
+        if (thread.messages.length > 40) thread.messages.shift();
+        stream = { itemId: p.itemId, message };
+        this.streams.set(thread.id, stream);
+      }
+      if (stream.message.text.length < 16_000) stream.message.text = (stream.message.text + p.delta).slice(0, 16_000);
+      this.changed();
+    }
     if (method === 'item/completed' && p.turnId === thread.turnId && p.item?.type === 'agentMessage' && typeof p.item.text === 'string') {
-      thread.messages.push({ role: 'assistant', text: p.item.text.length > 16_000 ? `${p.item.text.slice(0, 16_000)}\n[Message truncated]` : p.item.text });
-      if (thread.messages.length > 40) thread.messages.shift();
+      const text = p.item.text.length > 16_000 ? `${p.item.text.slice(0, 16_000)}\n[Message truncated]` : p.item.text;
+      const stream = this.streams.get(thread.id);
+      if (stream && stream.itemId === p.item.id) { stream.message.text = text; this.streams.delete(thread.id); }
+      else { thread.messages.push({ role: 'assistant', text }); if (thread.messages.length > 40) thread.messages.shift(); }
       this.changed();
     }
     if (method === 'turn/completed' && p.turn?.id === thread.turnId) {
       this.lifecycle.turnCompleted(this.generation, thread.id, thread.turnId!);
       thread.turnId = undefined;
+      thread.notice = undefined;
+      this.interrupting.delete(thread.id);
+      this.streams.delete(thread.id);
       thread.status = 'open';
       const result = typeof p.turn.status === 'string' ? p.turn.status : 'unknown';
       thread.result = thread.result ? `${thread.result} (${result})` : result;
