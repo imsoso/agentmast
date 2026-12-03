@@ -229,10 +229,13 @@ export class SharedSessions {
 
   decideTelegram(threadId: string, id: string, decision: string, contextHash: string): string {
     const approval = this.approvals.get(id);
-    if (!approval || approval.threadId !== threadId || approval.view.kind !== 'command' || !this.server || !this.telegramDelivered.has(id)) return 'not_found';
+    if (!approval || approval.threadId !== threadId || approval.view.kind === 'permission' || !this.server || !this.telegramDelivered.has(id)) return 'not_found';
     const hash = createHash('sha256').update(JSON.stringify(approval.view)).digest('hex');
     if (hash !== contextHash || !['accept', 'decline', 'cancel'].includes(decision)) return 'invalid';
-    const response = commandDecision(approval.view, decision, { complete: true, sessionScope: false });
+    const response = approval.view.kind === 'command'
+      ? commandDecision(approval.view, decision, { complete: true, sessionScope: false })
+      : decision === 'decline' && approval.view.available.includes('decline') ? { decision: 'decline' }
+        : decision === 'accept' && approval.view.available.includes('accept') && approval.view.contextComplete && approval.contextHash === hash ? { decision: 'accept' } : undefined;
     if (!response) return 'invalid';
     const server = this.server;
     return this.lifecycle.submit(id, req => server.respond(req.requestId, response));

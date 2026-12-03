@@ -4,7 +4,7 @@ import type { SharedSessions } from '../codex/shared-sessions.js';
 import { botApiSignal, telegramFailure } from './poll.js';
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-type Entry = { id: string; threadId: string; kind: 'command' | 'input' | 'secret'; hash: string; messageId?: number; sending: boolean };
+type Entry = { id: string; threadId: string; kind: 'command' | 'file' | 'input' | 'secret'; hash: string; messageId?: number; sending: boolean };
 
 /** Uses only complete, bounded presentations. Delivery becomes a channel only after send succeeds. */
 export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: SharedSessions, report: (message: string) => void = console.warn) {
@@ -18,14 +18,16 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
     const snapshot = sessions.snapshot();
     const pending = new Set<string>();
     for (const approval of snapshot.approvals) {
-      if (approval.status !== 'pending' || approval.view.kind !== 'command') continue;
+      if (approval.status !== 'pending' || approval.view.kind === 'permission') continue;
       const view = approval.view;
       const hash = digest(view);
-      const text = `AgentMast · Codex command approval\n\nDirectory: ${view.cwd ?? '(unavailable)'}\nCommand: ${view.command ?? '(unavailable)'}${view.reason ? `\nReason: ${view.reason}` : ''}${view.network ? `\nNetwork: ${view.network.protocol} · ${view.network.host}` : ''}`;
+      const text = view.kind === 'command'
+        ? `AgentMast · Codex command approval\n\nDirectory: ${view.cwd ?? '(unavailable)'}\nCommand: ${view.command ?? '(unavailable)'}${view.reason ? `\nReason: ${view.reason}` : ''}${view.network ? `\nNetwork: ${view.network.protocol} · ${view.network.host}` : ''}`
+        : `AgentMast · Codex file update approval${view.reason ? `\nReason: ${view.reason}` : ''}\n\n${view.changes.map(change => `${change.operation}: ${change.path}\n${change.diff}`).join('\n')}`;
       const choices = view.available.filter(choice => choice !== 'acceptForSession' && (choice !== 'accept' || view.contextComplete));
       if (text.length > 3500 || !choices.length) continue;
       pending.add(approval.id);
-      publish({ id: approval.id, threadId: approval.threadId, kind: 'command', hash, sending: false }, text,
+      publish({ id: approval.id, threadId: approval.threadId, kind: view.kind, hash, sending: false }, text,
         choices.map(choice => ({ text: choice === 'accept' ? 'Allow once' : choice === 'decline' ? 'Deny' : 'Cancel', callback_data: `mc:${approval.id}:${choice}` })));
     }
     for (const input of snapshot.inputs) {
@@ -74,7 +76,7 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
     const match = callback?.data?.match(/^mc:([\w-]+):(accept|decline|cancel)$/);
     if (match) {
       const entry = entries.get(match[1]);
-      const result = entry && available && entry.kind === 'command' && entry.messageId === callback?.message?.message_id
+      const result = entry && available && (entry.kind === 'command' || entry.kind === 'file') && entry.messageId === callback?.message?.message_id
         ? sessions.decideTelegram(entry.threadId, entry.id, match[2], entry.hash) : 'not_found';
       await ctx.answerCallbackQuery(result === 'submitted' ? 'Submitting decision.' : 'This request is no longer available.');
       return;

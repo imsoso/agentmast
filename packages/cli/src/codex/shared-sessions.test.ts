@@ -235,7 +235,10 @@ if(m.id==='file'){send({method:'serverRequest/resolved',params:{threadId:'${id}'
     expect(approval.view.contextComplete).toBe(true);
     expect(manager.decide(id, approval.id, 'accept')).toBe('invalid');
     expect(manager.decide(id, approval.id, 'accept', 'a'.repeat(64))).toBe('invalid');
-    expect(manager.decide(id, approval.id, 'acceptForSession', approval.contextHash)).toBe('submitted');
+    manager.telegramDelivery(approval.id, true);
+    expect(manager.decideTelegram(id, approval.id, 'accept', 'a'.repeat(64))).toBe('invalid');
+    expect(manager.decideTelegram(id, approval.id, 'acceptForSession', approval.contextHash!)).toBe('invalid');
+    expect(manager.decideTelegram(id, approval.id, 'accept', approval.contextHash!)).toBe('submitted');
     expect(manager.decide(id, approval.id, 'acceptForSession', approval.contextHash)).toBe('submitting');
     await vi.waitFor(() => expect(manager.snapshot().threads[0].status).toBe('open'));
   } finally { await manager.close(); }
@@ -264,6 +267,8 @@ if(m.id==='file'){send({method:'serverRequest/resolved',params:{threadId:'${id}'
     await vi.waitFor(() => expect(manager.snapshot().approvals[0]?.view.contextComplete).toBe(false));
     const approval = manager.snapshot().approvals[0];
     expect(firstHash).toBeDefined();
+    manager.telegramDelivery(approval.id, true);
+    expect(manager.decideTelegram(id, approval.id, 'accept', firstHash!)).toBe('invalid');
     expect(manager.decide(id, approval.id, 'accept', firstHash)).toBe('invalid');
     expect(manager.decide(id, approval.id, 'decline')).toBe('submitted');
     await vi.waitFor(() => expect(manager.snapshot().threads[0].status).toBe('open'));

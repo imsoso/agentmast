@@ -369,6 +369,67 @@ describe('managed Codex Telegram', () => {
     } finally { dispose(); }
   });
 
+  it('shows a complete file diff and does not offer session approval', async () => {
+    const { bot, calls, tap } = fixture();
+    const bus = new Bus({ mode: 'live' });
+    const approval = { id: 'file', threadId: 'thread', status: 'pending', view: {
+      kind: 'file', threadId: 'thread', turnId: 'turn', itemId: 'item', contextComplete: true,
+      changes: [{ path: '/workspace/file', operation: 'update', diff: '@@ -1 +1 @@\n-old\n+new\n' }], available: ['accept', 'acceptForSession', 'decline'],
+    } };
+    const decide = vi.fn(() => 'submitted');
+    const managed = { snapshot: () => ({ threads: [], approvals: [approval], inputs: [] }), subscribe: () => () => {}, telegramDelivery: vi.fn(), decideTelegram: decide } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+    let available: (value: boolean) => void = () => {};
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, () => {}, undefined, undefined, managed, set => { available = set; });
+    try {
+      available(true);
+      await settled();
+      const sent = calls.find(call => call.method === 'sendMessage')!;
+      expect(sent.payload.text).toContain('/workspace/file');
+      expect(sent.payload.text).toContain('@@ -1 +1 @@\n-old\n+new\n');
+      expect(JSON.stringify(sent.payload.reply_markup)).not.toContain('acceptForSession');
+      await tap(sent.messageId!, 'mc:file:accept');
+      expect(decide).toHaveBeenCalledOnce();
+    } finally { dispose(); }
+  });
+
+  it('invalidates the old Telegram message when the file review changes', async () => {
+    const { bot, calls, tap } = fixture();
+    const bus = new Bus({ mode: 'live' });
+    const approval = { id: 'file', threadId: 'thread', status: 'pending', view: {
+      kind: 'file', contextComplete: true, changes: [{ path: '/file', operation: 'update', diff: '@@ -1 +1 @@\n-old\n+new\n' }], available: ['accept', 'decline'],
+    } };
+    let changed = () => {};
+    const decide = vi.fn(() => 'submitted');
+    const managed = { snapshot: () => ({ threads: [], approvals: [approval], inputs: [] }), subscribe: (listener: () => void) => { changed = listener; return () => {}; }, telegramDelivery: vi.fn(), decideTelegram: decide } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+    let available: (value: boolean) => void = () => {};
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, () => {}, undefined, undefined, managed, set => { available = set; });
+    try {
+      available(true);
+      await settled();
+      const old = calls.find(call => call.method === 'sendMessage')!;
+      approval.view.contextComplete = false;
+      approval.view.available = ['decline'];
+      changed();
+      await settled();
+      await tap(old.messageId!, 'mc:file:accept');
+      expect(decide).not.toHaveBeenCalled();
+      const replacement = calls.filter(call => call.method === 'sendMessage').at(-1)!;
+      expect(JSON.stringify(replacement.payload.reply_markup)).not.toContain(':accept');
+    } finally { dispose(); }
+  });
+
+  it('does not send or enable an oversized file diff', async () => {
+    const { bot, calls } = fixture();
+    const bus = new Bus({ mode: 'live' });
+    const delivery = vi.fn();
+    const managed = { snapshot: () => ({ threads: [], approvals: [{ id: 'large', threadId: 'thread', status: 'pending', view: {
+      kind: 'file', contextComplete: true, changes: [{ path: '/workspace/file', operation: 'update', diff: 'x'.repeat(4000) }], available: ['accept', 'decline'],
+    } }], inputs: [] }), subscribe: () => () => {}, telegramDelivery: delivery } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, () => {}, undefined, undefined, managed);
+    try { await settled(); expect(calls.filter(call => call.method === 'sendMessage')).toHaveLength(0); expect(delivery).not.toHaveBeenCalledWith('large', true); }
+    finally { dispose(); }
+  });
+
   it('does not make a failed Telegram delivery actionable', async () => {
     const { bot } = fixture();
     vi.spyOn(bot.api, 'sendMessage').mockRejectedValue(new Error('offline'));

@@ -6,7 +6,7 @@
 
 ## 首期范围
 
-现有 daemon 按需启动独立的 `codex app-server`，通过子进程 stdio 通信。受控会话、网页审批以及 Telegram 命令审批和非敏感阻塞问题已接入，按对应渠道独立验收。Desktop 双端共享与附加活跃 turn 单列验证。
+现有 daemon 按需启动独立的 `codex app-server`，通过子进程 stdio 通信。受控会话、网页审批以及 Telegram 命令审批、完整展示的普通文件更新单次审批和非敏感阻塞问题已接入，按对应渠道独立验收。Desktop 双端共享与附加活跃 turn 单列验证。
 
 网页控制已开放部分受管会话能力；鉴权、上游请求收尾和完整审阅上下文仍须按请求类型验证。跨进程写入隔离尚无法保证。
 
@@ -32,7 +32,7 @@ flowchart LR
   Desktop[现有 Codex Desktop] --> Hook
 ```
 
-管理器负责子进程生命周期、初始化协商、JSON-RPC 编解码、请求关联、会话订阅与错误转换。受管会话视图发送给鉴权网页；Telegram 支持完整展示的命令单次审批和非敏感阻塞问题，文件及权限审批仍仅在网页处理。每个 server request 使用 `(进程代次, requestId, threadId, turnId)` 关联。Hook 与 App Server 同时报告同一线程时，以 App Server 为受控交互来源，按已验证的线程标识去重。
+管理器负责子进程生命周期、初始化协商、JSON-RPC 编解码、请求关联、会话订阅与错误转换。受管会话视图发送给鉴权网页；Telegram 支持完整展示的命令和普通文件更新单次审批及非敏感阻塞问题；权限审批仍仅在网页处理。每个 server request 使用 `(进程代次, requestId, threadId, turnId)` 关联。Hook 与 App Server 同时报告同一线程时，以 App Server 为受控交互来源，按已验证的线程标识去重。
 
 **Antigravity 接入边界。** 首期仅交付 Codex。网页审批阶段的待办状态改造只覆盖审批，结构化答题继续后置。daemon 负责操作者鉴权、会话归属、待办管理、重复提交、过期和敏感内容隔离。各协议适配器处理原生消息和可选决定，并根据各自协议的事件更新待办状态，包括取消和结束。`codex app-server` 与 `agy acp` 都使用 stdio JSON-RPC，可复用子进程管理，通用接口待第二个适配器验证后再定。Antigravity 先支持新建托管会话和网页单次允许或拒绝。官方 ACP 支持人工审批和 diff 展示，并沿用原生权限规则。现有实测覆盖已登录环境下的活动上报，开放审批前须验证隔离环境中的登录、有效权限规则与 Auto，以及原生请求能否提供完整审阅上下文和可观测的收尾结果。两项验证通过后，网页单次审批预计为中等增量。同类授权、Telegram 答题和附加已有会话各自验收。[Antigravity ACP 文档](https://antigravity.google/docs/ide/extensions/acp) · [ACP 工具调用协议](https://agentclientprotocol.com/protocol/v1/tool-calls) · [现有验证记录](roadmap.md#原生客户端验收)
 
@@ -59,7 +59,7 @@ flowchart LR
 
 ### 文件更新验证与限制
 
-在 `codex-cli 0.171.0-alpha.13.2` 上，临时只读沙箱中的人工审批实验覆盖了单行和 60 行更新：`item/started` 与请求的线程、turn、item ID 匹配，diff 包含测试变更首尾；拒绝后文件未变，单次允许后临时文件按预期修改并收到 `serverRequest/resolved`。上游 [file change 映射源码](https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/src/protocol/item_builders.rs) 将 update 的 unified diff 放入 item。当前仅允许经版本门控、完整 hunk 校验且与网页展示摘要一致的普通更新；未知版本、超限、缺失或不完整 diff 关闭批准。新建、删除、移动和 `grantRoot` 仍待单独验证。会话级实验中，同一文件的下一次更新未再次请求审批，另一文件仍触发审批；界面明确标识授权范围为本会话内展示的文件。
+在 `codex-cli 0.171.0-alpha.13.2` 上，临时只读沙箱中的人工审批实验覆盖了单行和 60 行更新：`item/started` 与请求的线程、turn、item ID 匹配，diff 包含测试变更首尾；拒绝后文件未变，单次允许后临时文件按预期修改并收到 `serverRequest/resolved`。上游 [file change 映射源码](https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/src/protocol/item_builders.rs) 将 update 的 unified diff 放入 item。当前仅允许经版本门控、完整 hunk 校验且与网页展示摘要一致的普通更新；未知版本、超限、缺失或不完整 diff 关闭批准。新建、删除、移动和 `grantRoot` 仍待单独验证。本机生成的协议类型区分 add、delete 和带 `move_path` 的 update，但类型定义本身不能证明 diff 的完整性或授权范围，暂不开放批准。会话级实验中，同一文件的下一次更新未再次请求审批，另一文件仍触发审批；界面明确标识授权范围为本会话内展示的文件。
 
 ## 生命周期、隐私与故障
 
