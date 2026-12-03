@@ -8,6 +8,8 @@ const MAX_MESSAGE_BYTES = 1024 * 1024;
 const MAX_PENDING = 128;
 const REQUEST_TIMEOUT_MS = 15_000;
 
+export class CodexProcessStillRunningError extends Error {}
+
 type RpcId = string | number;
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout };
 type ServerRequest = { id: RpcId; method: string; params: unknown };
@@ -17,6 +19,7 @@ export class CodexAppServer {
   private readonly decoder = new StringDecoder('utf8');
   private readonly pending = new Map<number, Pending>();
   private readonly incoming = new Set<string>();
+  private readonly exited: Promise<void>;
   private buffer = '';
   private nextId = 0;
   private closed = false;
@@ -27,6 +30,7 @@ export class CodexAppServer {
     this.child = spawn(executable, ['app-server', '--stdio'], {
       env: { ...process.env, CODEX_HOME: codexHome }, stdio: ['pipe', 'pipe', 'pipe'],
     });
+    this.exited = new Promise(resolveExit => this.child.once('close', () => resolveExit()));
     // Upstream stderr may contain user data. Drain it without recording it.
     this.child.stderr.resume();
     this.child.stdout.on('data', (data: Buffer) => this.receive(data));
@@ -51,7 +55,7 @@ export class CodexAppServer {
       client.initialized = true;
       return client;
     } catch (error) {
-      client.close();
+      await client.shutdown();
       throw error;
     }
   }
@@ -85,6 +89,24 @@ export class CodexAppServer {
   }
 
   close(): void { this.fail('Codex app-server closed'); }
+
+  /** Never release a writer lock until this completes successfully. */
+  async shutdown(graceMs = 2000): Promise<void> {
+    if (!Number.isSafeInteger(graceMs) || graceMs < 1 || graceMs > 30_000) throw new Error('Invalid shutdown timeout');
+    this.close();
+    if (await this.waitForExit(graceMs)) return;
+    try { this.child.kill('SIGKILL'); } catch { /* retain ownership unless exit is confirmed */ }
+    if (!await this.waitForExit(graceMs)) throw new CodexProcessStillRunningError('Could not confirm Codex app-server exit');
+  }
+
+  private async waitForExit(timeoutMs: number): Promise<boolean> {
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([this.exited.then(() => true), new Promise<false>(resolveTimeout => {
+        timer = setTimeout(() => resolveTimeout(false), timeoutMs).unref();
+      })]);
+    } finally { clearTimeout(timer); }
+  }
 
   private send(message: unknown): void {
     if (this.closed) throw new Error('Codex app-server is closed');
@@ -133,6 +155,6 @@ export class CodexAppServer {
     this.pending.clear();
     this.incoming.clear();
     this.child.stdin.destroy();
-    this.child.kill();
+    try { this.child.kill(); } catch { /* shutdown will verify exit */ }
   }
 }
