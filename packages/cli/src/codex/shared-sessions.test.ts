@@ -200,3 +200,86 @@ if(m.method==='turn/interrupt'){send({id:m.id,result:{}});send({method:'turn/com
     expect(manager.snapshot().inputs).toEqual([]);
   } finally { await manager.close(); }
 }, 12_000);
+
+it('requires the exact displayed diff hash for a version-verified file approval', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentmast-shared-file-'));
+  dirs.push(dir);
+  const executable = join(dir, 'codex');
+  writeFileSync(executable, `#!${process.execPath}\n
+const readline=require('node:readline');const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');
+readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);
+if(m.method==='initialize')send({id:m.id,result:{codexHome:process.env.CODEX_HOME,userAgent:'Codex 0.171.0-alpha.13.2'}});
+if(m.method==='thread/start')send({id:m.id,result:{thread:{id:'${id}',cwd:m.params.cwd,ephemeral:false}}});
+if(m.method==='turn/start'){send({method:'turn/started',params:{threadId:'${id}',turn:{id:'turn'}}});send({id:m.id,result:{turn:{id:'turn'}}});send({method:'item/started',params:{threadId:'${id}',turnId:'turn',item:{type:'fileChange',id:'item',status:'inProgress',changes:[{path:'/tmp/file',kind:{type:'update',move_path:null},diff:'@@ -1 +1 @@\\n-old\\n+new\\n'}]}}});send({id:'file',method:'item/fileChange/requestApproval',params:{threadId:'${id}',turnId:'turn',itemId:'item'}});}
+if(m.id==='file'){send({method:'serverRequest/resolved',params:{threadId:'${id}',requestId:'file'}});send({method:'turn/completed',params:{threadId:'${id}',turn:{id:'turn',status:'completed'}}});}
+});`);
+  chmodSync(executable, 0o700);
+  const manager = new SharedSessions(executable, dir);
+  manager.setWebAvailable(true);
+  try {
+    await manager.create('/workspace');
+    await manager.send(id, 'start');
+    await vi.waitFor(() => expect(manager.snapshot().approvals).toHaveLength(1));
+    const approval = manager.snapshot().approvals[0];
+    expect(approval.view.kind).toBe('file');
+    expect(approval.view.contextComplete).toBe(true);
+    expect(manager.decide(id, approval.id, 'accept')).toBe('invalid');
+    expect(manager.decide(id, approval.id, 'accept', 'a'.repeat(64))).toBe('invalid');
+    expect(manager.decide(id, approval.id, 'accept', approval.contextHash)).toBe('submitted');
+    expect(manager.decide(id, approval.id, 'accept', approval.contextHash)).toBe('submitting');
+    await vi.waitFor(() => expect(manager.snapshot().threads[0].status).toBe('open'));
+  } finally { await manager.close(); }
+});
+
+it('rejects an old file review if the proposed patch changes while pending', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentmast-shared-file-update-'));
+  dirs.push(dir);
+  const executable = join(dir, 'codex');
+  writeFileSync(executable, `#!${process.execPath}\n
+const readline=require('node:readline');const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');
+readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);
+if(m.method==='initialize')send({id:m.id,result:{codexHome:process.env.CODEX_HOME,userAgent:'Codex 0.171.0-alpha.13.2'}});
+if(m.method==='thread/start')send({id:m.id,result:{thread:{id:'${id}',cwd:m.params.cwd,ephemeral:false}}});
+if(m.method==='turn/start'){send({method:'turn/started',params:{threadId:'${id}',turn:{id:'turn'}}});send({id:m.id,result:{turn:{id:'turn'}}});send({method:'item/started',params:{threadId:'${id}',turnId:'turn',item:{type:'fileChange',id:'item',status:'inProgress',changes:[{path:'/tmp/file',kind:{type:'update',move_path:null},diff:'@@ -1 +1 @@\\n-old\\n+new\\n'}]}}});send({id:'file',method:'item/fileChange/requestApproval',params:{threadId:'${id}',turnId:'turn',itemId:'item'}});setTimeout(()=>send({method:'item/fileChange/patchUpdated',params:{threadId:'${id}',turnId:'turn',itemId:'item',changes:[{path:'/tmp/file',kind:{type:'update',move_path:null},diff:'@@ -1 +1 @@\\n-old\\n+different\\n'}]}}),150);}
+if(m.id==='file'){send({method:'serverRequest/resolved',params:{threadId:'${id}',requestId:'file'}});send({method:'turn/completed',params:{threadId:'${id}',turn:{id:'turn',status:'completed'}}});}
+});`);
+  chmodSync(executable, 0o700);
+  const manager = new SharedSessions(executable, dir);
+  manager.setWebAvailable(true);
+  let firstHash: string | undefined;
+  manager.subscribe(() => { const approval = manager.snapshot().approvals[0]; if (approval?.view.kind === 'file' && approval.view.contextComplete) firstHash ??= approval.contextHash; });
+  try {
+    await manager.create('/workspace');
+    await manager.send(id, 'start');
+    await vi.waitFor(() => expect(manager.snapshot().approvals[0]?.view.contextComplete).toBe(false));
+    const approval = manager.snapshot().approvals[0];
+    expect(firstHash).toBeDefined();
+    expect(manager.decide(id, approval.id, 'accept', firstHash)).toBe('invalid');
+    expect(manager.decide(id, approval.id, 'decline')).toBe('submitted');
+    await vi.waitFor(() => expect(manager.snapshot().threads[0].status).toBe('open'));
+  } finally { await manager.close(); }
+});
+
+it('does not submit a file decision after its item has completed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentmast-shared-file-completed-'));
+  dirs.push(dir);
+  const executable = join(dir, 'codex');
+  writeFileSync(executable, `#!${process.execPath}\n
+const readline=require('node:readline');const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');
+readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);
+if(m.method==='initialize')send({id:m.id,result:{codexHome:process.env.CODEX_HOME,userAgent:'Codex 0.171.0-alpha.13.2'}});
+if(m.method==='thread/start')send({id:m.id,result:{thread:{id:'${id}',cwd:m.params.cwd,ephemeral:false}}});
+if(m.method==='turn/start'){send({method:'turn/started',params:{threadId:'${id}',turn:{id:'turn'}}});send({id:m.id,result:{turn:{id:'turn'}}});send({method:'item/started',params:{threadId:'${id}',turnId:'turn',item:{type:'fileChange',id:'item',status:'inProgress',changes:[{path:'/tmp/file',kind:{type:'update',move_path:null},diff:'@@ -1 +1 @@\\n-old\\n+new\\n'}]}}});send({id:'file',method:'item/fileChange/requestApproval',params:{threadId:'${id}',turnId:'turn',itemId:'item'}});setTimeout(()=>send({method:'item/completed',params:{threadId:'${id}',turnId:'turn',item:{id:'item',type:'fileChange',status:'completed'}}}),100);}
+});`);
+  chmodSync(executable, 0o700);
+  const manager = new SharedSessions(executable, dir);
+  manager.setWebAvailable(true);
+  try {
+    await manager.create('/workspace');
+    await manager.send(id, 'start');
+    await vi.waitFor(() => expect(manager.snapshot().approvals[0]?.view.available).toEqual([]));
+    const approval = manager.snapshot().approvals[0];
+    expect(manager.decide(id, approval.id, 'decline')).toBe('invalid');
+    expect(manager.decide(id, approval.id, 'accept', approval.contextHash)).toBe('invalid');
+  } finally { await manager.close(); }
+});

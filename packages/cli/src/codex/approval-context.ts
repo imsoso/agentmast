@@ -1,5 +1,5 @@
-// This adapter is not connected to a client. Callers must establish thread and
-// turn ownership and prove that the entire returned view was displayed.
+// Callers establish thread and turn ownership and only approve contexts that
+// the authenticated channel can display without truncation.
 const MAX_CONTEXT_BYTES = 128 * 1024;
 const MAX_CHANGES = 128;
 const protocols = new Set(['http', 'https', 'socks5Tcp', 'socks5Udp']);
@@ -23,6 +23,8 @@ export type FileReview = Identity & {
   kind: 'file';
   changes: Array<{ path: string; operation: 'add' | 'delete' | 'update'; movePath?: string; diff: string }>;
   contextComplete: boolean;
+  available: Array<'accept' | 'decline'>;
+  reason?: string;
 };
 
 function object(value: unknown): RecordValue | undefined {
@@ -48,7 +50,7 @@ export function parseCommandApproval(params: unknown): CommandReview {
   if (string(value.command)) view.command = value.command; else view.contextComplete = false;
   if (string(value.cwd)) view.cwd = value.cwd; else view.contextComplete = false;
   if (value.reason !== undefined && value.reason !== null) {
-    if (typeof value.reason === 'string') view.reason = value.reason;
+    if (typeof value.reason === 'string' && value.reason.length <= 2000) view.reason = value.reason;
     else view.contextComplete = false;
   }
   if (value.networkApprovalContext !== undefined && value.networkApprovalContext !== null) {
@@ -80,27 +82,59 @@ export function commandDecision(view: CommandReview, decision: unknown, presente
   return { decision: decision as Choice };
 }
 
-/** Match the fileChange item to the request before constructing a view. */
-export function parseFileApproval(params: unknown, itemEvent: unknown): FileReview {
+/** Reject incomplete hunks and unknown diff syntax instead of guessing. */
+function completeUnifiedDiff(diff: string): boolean {
+  if (!diff.endsWith('\n')) return false;
+  const lines = diff.slice(0, -1).split('\n');
+  let remainingOld = 0, remainingNew = 0, sawHunk = false;
+  for (const line of lines) {
+    const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(?:.*)$/.exec(line);
+    if (header) {
+      if (sawHunk && (remainingOld !== 0 || remainingNew !== 0)) return false;
+      remainingOld = header[2] === undefined ? 1 : Number(header[2]);
+      remainingNew = header[4] === undefined ? 1 : Number(header[4]);
+      if (!Number.isSafeInteger(remainingOld) || !Number.isSafeInteger(remainingNew) || remainingOld + remainingNew > 200_000) return false;
+      sawHunk = true;
+      continue;
+    }
+    if (!sawHunk) return false;
+    if (line === '\\ No newline at end of file') continue;
+    if (line.startsWith(' ')) { remainingOld--; remainingNew--; }
+    else if (line.startsWith('-')) remainingOld--;
+    else if (line.startsWith('+')) remainingNew--;
+    else return false;
+    if (remainingOld < 0 || remainingNew < 0) return false;
+  }
+  return sawHunk && remainingOld === 0 && remainingNew === 0;
+}
+
+/** Match a version-verified fileChange item and keep all review text intact. */
+export function parseFileApproval(params: unknown, itemEvent: unknown, verified = false): FileReview {
   const value = object(params);
   if (!value) throw new Error('Invalid file approval');
   const ids = identity(value);
-  const view: FileReview = { ...ids, kind: 'file', changes: [], contextComplete: false };
+  const view: FileReview = { ...ids, kind: 'file', changes: [], contextComplete: false, available: verified ? ['decline'] : [] };
+  if (typeof value.reason === 'string' && value.reason.length <= 2000) view.reason = value.reason;
   const event = object(itemEvent);
   const item = object(event?.item);
-  if (!event || event.threadId !== ids.threadId || event.turnId !== ids.turnId || !item
-    || item.type !== 'fileChange' || item.id !== ids.itemId || !Array.isArray(item.changes)
-    || !item.changes.length || item.changes.length > MAX_CHANGES || !withinLimit(item)) return view;
+  if (!verified || Object.keys(value).some(key => !['threadId', 'turnId', 'itemId', 'startedAtMs', 'reason', 'grantRoot'].includes(key))
+    || (value.reason !== undefined && value.reason !== null && (typeof value.reason !== 'string' || value.reason.length > 2000))
+    || (value.grantRoot !== undefined && value.grantRoot !== null)
+    || !event || event.threadId !== ids.threadId || event.turnId !== ids.turnId || !item
+    || item.type !== 'fileChange' || item.id !== ids.itemId || item.status !== 'inProgress' || !Array.isArray(item.changes)
+    || !item.changes.length || item.changes.length > MAX_CHANGES || !withinLimit(item) || !withinLimit(value)) return view;
+  const paths = new Set<string>();
   for (const raw of item.changes) {
     const change = object(raw);
     const kind = object(change?.kind);
-    if (!change || !string(change.path) || typeof change.diff !== 'string' || !change.diff || !kind
-      || (kind.type !== 'add' && kind.type !== 'delete' && kind.type !== 'update')) return { ...view, changes: [] };
-    if (kind.type === 'update' && kind.move_path !== null && kind.move_path !== undefined && !string(kind.move_path)) return { ...view, changes: [] };
-    const movePath = typeof kind.move_path === 'string' ? kind.move_path : undefined;
-    view.changes.push({ path: change.path, operation: kind.type, ...(movePath ? { movePath } : {}), diff: change.diff });
+    if (!change || Object.keys(change).some(key => !['path', 'kind', 'diff'].includes(key))
+      || !string(change.path) || change.path.length > 4096 || paths.has(change.path) || typeof change.diff !== 'string'
+      || !kind || kind.type !== 'update' || Object.keys(kind).some(key => !['type', 'move_path'].includes(key))
+      || (kind.move_path !== null && kind.move_path !== undefined) || !completeUnifiedDiff(change.diff)) return { ...view, changes: [] };
+    paths.add(change.path);
+    view.changes.push({ path: change.path, operation: 'update', diff: change.diff });
   }
-  // The installed protocol has not yet established how to detect a truncated
-  // diff or the default file decisions, so no file approval is enabled here.
+  view.contextComplete = true;
+  view.available = ['accept', 'decline'];
   return view;
 }

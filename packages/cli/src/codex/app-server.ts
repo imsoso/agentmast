@@ -24,8 +24,9 @@ export class CodexAppServer {
   private nextId = 0;
   private closed = false;
   private initialized = false;
-  private blockingQuestionsSupported = false;
-  get supportsBlockingQuestions(): boolean { return this.blockingQuestionsSupported; }
+  private verifiedExperimentalProtocol = false;
+  get supportsBlockingQuestions(): boolean { return this.verifiedExperimentalProtocol; }
+  get supportsFileApprovals(): boolean { return this.verifiedExperimentalProtocol; }
   private onRequest?: (request: ServerRequest) => void;
   private onNotification?: (method: string, params: unknown) => void;
   private constructor(executable: string, codexHome: string) {
@@ -54,7 +55,7 @@ export class CodexAppServer {
         throw new Error('Codex app-server did not confirm its isolated home');
       }
       const userAgent = (result as Record<string, unknown>).userAgent;
-      client.blockingQuestionsSupported = options.experimental === true && typeof userAgent === 'string'
+      client.verifiedExperimentalProtocol = options.experimental === true && typeof userAgent === 'string'
         && /(?:^|[^a-zA-Z0-9.-])0\.171\.0-alpha\.13\.2(?:$|[^a-zA-Z0-9.-])/.test(userAgent);
       client.send({ method: 'initialized' });
       client.initialized = true;
@@ -140,6 +141,10 @@ export class CodexAppServer {
           this.incoming.add(key);
           try { this.onRequest({ id: msg.id, method: msg.method, params: msg.params }); } catch { return this.fail('Codex request handler failed'); }
         } else {
+          if (msg.method === 'serverRequest/resolved' && msg.params && typeof msg.params === 'object') {
+            const id = (msg.params as Record<string, unknown>).requestId;
+            if (typeof id === 'string' || typeof id === 'number') this.incoming.delete(JSON.stringify(id));
+          }
           try { this.onNotification?.(msg.method, msg.params); } catch { return this.fail('Codex notification handler failed'); }
         }
       } else if (typeof msg.id === 'number') {

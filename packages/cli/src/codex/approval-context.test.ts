@@ -38,15 +38,17 @@ describe('Codex approval context', () => {
     }
   });
 
-  it('matches file items by thread, turn and item, but leaves approval disabled until diff completeness is verified', () => {
-    const params = { threadId: 'thread', turnId: 'turn', itemId: 'item' };
-    const item = { type: 'fileChange', id: 'item', changes: [{ path: 'a.txt', kind: { type: 'update', move_path: null }, diff: '@@ -1 +1 @@\n-old\n+new\n' }] };
-    const event = { threadId: 'thread', turnId: 'turn', item };
-    const view = parseFileApproval(params, event);
-    expect(view.changes).toHaveLength(1);
-    expect(view.contextComplete).toBe(false);
-    expect(parseFileApproval(params, { ...event, turnId: 'different' }).changes).toEqual([]);
-    expect(parseFileApproval(params, { ...event, item: { ...item, id: 'different' } }).changes).toEqual([]);
-    expect(parseFileApproval(params, { ...event, item: { ...item, changes: [{ ...item.changes[0], diff: '' }] } }).changes).toEqual([]);
+  it('allows only version-verified file updates with complete, matched unified hunks', () => {
+    const params = { threadId:'thread', turnId:'turn', itemId:'item' };
+    const change = { path:'a.txt', kind:{ type:'update', move_path:null }, diff:'@@ -1,2 +1,2 @@\n-old\n+new\n context\n' };
+    const event = { threadId:'thread', turnId:'turn', item:{ type:'fileChange', id:'item', status:'inProgress', changes:[change] } };
+    expect(parseFileApproval(params, event).contextComplete).toBe(false);
+    expect(parseFileApproval(params, event, true)).toMatchObject({ contextComplete:true, available:['accept','decline'], changes:[{path:'a.txt',diff:change.diff}] });
+    expect(parseFileApproval(params, { ...event, turnId:'other' }, true).contextComplete).toBe(false);
+    expect(parseFileApproval({ ...params, grantRoot:'/workspace' }, event, true).contextComplete).toBe(false);
+    expect(parseFileApproval(params, { ...event, item:{ ...event.item, changes:[{ ...change, diff:'@@ -1,2 +1,2 @@\n-old\n+new\n' }] } }, true).contextComplete).toBe(false);
+    expect(parseFileApproval(params, { ...event, item:{ ...event.item, changes:[{ ...change, diff:change.diff.slice(0,-1) }] } }, true).contextComplete).toBe(false);
+    expect(parseFileApproval(params, { ...event, item:{ ...event.item, changes:[{ ...change, kind:{type:'add'} }] } }, true).contextComplete).toBe(false);
+    expect(parseFileApproval(params, { ...event, item:{ ...event.item, changes:[{ ...change, kind:{type:'update',move_path:'/other'} }] } }, true).contextComplete).toBe(false);
   });
 });

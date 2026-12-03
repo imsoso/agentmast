@@ -1,13 +1,13 @@
 import { homedir } from 'node:os';
-import { randomUUID } from 'node:crypto';
-import { parseCommandApproval, commandDecision, type CommandReview } from './approval-context.js';
+import { createHash, randomUUID } from 'node:crypto';
+import { parseCommandApproval, parseFileApproval, commandDecision, type CommandReview, type FileReview } from './approval-context.js';
 import { parseCodexQuestions, codexAnswers, type CodexQuestion } from './user-input.js';
 import { RequestLifecycle } from './request-lifecycle.js';
 import { isAbsolute, join, resolve } from 'node:path';
 import { CodexAppServer } from './app-server.js';
 
 type Thread = { id: string; cwd: string; status: 'open' | 'running' | 'disconnected'; turnId?: string; notice?: string; messages: Array<{ role: 'user' | 'assistant'; text: string }>; result?: string };
-type Approval = { id: string; threadId: string; view: CommandReview; status: 'pending' | 'submitting' | 'expiring' };
+type Approval = { id: string; threadId: string; view: CommandReview | FileReview; contextHash?: string; status: 'pending' | 'submitting' | 'expiring' };
 type Input = { id: string; threadId: string; questions: CodexQuestion[]; status: 'pending' | 'submitting' | 'expiring' };
 type Listener = () => void;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -18,6 +18,7 @@ export class SharedSessions {
   private starting?: Promise<CodexAppServer>;
   private readonly threads = new Map<string, Thread>();
   private readonly hookIds = new Set<string>();
+  private readonly fileItems = new Map<string, unknown>();
   private readonly streams = new Map<string, { itemId: string; message: Thread['messages'][number] }>();
   private readonly interrupting = new Set<string>();
   private readonly listeners = new Set<Listener>();
@@ -61,7 +62,7 @@ export class SharedSessions {
   constructor(private readonly executable?: string, private readonly home = resolve(process.env.CODEX_HOME || join(homedir(), '.codex'))) {}
 
   snapshot(): { threads: Thread[]; approvals: Approval[]; inputs: Input[] } {
-    return { threads: [...this.threads.values()].map(thread => ({ ...thread, messages: thread.messages.map(message => ({ ...message })) })), approvals: [...this.approvals.values()].map(approval => ({ ...approval, view: { ...approval.view, available: [...approval.view.available] } })), inputs: [...this.inputs.values()].map(input => ({ ...input, questions: input.questions.map(question => ({ ...question, options: question.options?.map(option => ({ ...option })) ?? null })) })) };
+    return { threads: [...this.threads.values()].map(thread => ({ ...thread, messages: thread.messages.map(message => ({ ...message })) })), approvals: [...this.approvals.values()].map(approval => ({ ...approval, view: approval.view.kind === 'command' ? { ...approval.view, available: [...approval.view.available] } : { ...approval.view, changes: approval.view.changes.map(change => ({ ...change })), available: [...approval.view.available] } })), inputs: [...this.inputs.values()].map(input => ({ ...input, questions: input.questions.map(question => ({ ...question, options: question.options?.map(option => ({ ...option })) ?? null })) })) };
   }
   suppressCodexHook(threadId: string): boolean { return this.creating > 0 || this.threads.has(threadId) || this.hookIds.has(threadId)
     || [...this.threads.values()].some(thread => thread.status === 'running'); }
@@ -169,10 +170,13 @@ export class SharedSessions {
     try { await this.interrupt(threadId, turnId); } catch (error) { clearTimeout(timer); server.close(); throw error; }
   }
 
-  decide(threadId: string, id: string, decision: unknown): string {
+  decide(threadId: string, id: string, decision: unknown, contextHash?: unknown): string {
     const approval = this.approvals.get(id);
     if (!approval || approval.threadId !== threadId || !this.server || !this.webCount) return 'not_found';
-    const result = commandDecision(approval.view, decision, { complete: true, sessionScope: true });
+    const result = approval.view.kind === 'command'
+      ? commandDecision(approval.view, decision, { complete: true, sessionScope: true })
+      : decision === 'decline' && approval.view.available.includes('decline') ? { decision: 'decline' }
+        : decision === 'accept' && approval.view.available.includes('accept') && approval.view.contextComplete && typeof contextHash === 'string' && /^[a-f0-9]{64}$/.test(contextHash) && contextHash === approval.contextHash ? { decision: 'accept' } : undefined;
     if (!result) return 'invalid';
     const server = this.server;
     return this.lifecycle.submit(id, req => server.respond(req.requestId, result));
@@ -198,6 +202,30 @@ export class SharedSessions {
     const thread = typeof p.threadId === 'string' ? this.threads.get(p.threadId) : undefined;
     if (!thread) return;
     if (method === 'turn/started' && thread.status === 'running' && typeof p.turn?.id === 'string') thread.turnId = p.turn.id;
+    if (method === 'item/started' && p.turnId === thread.turnId && p.item?.type === 'fileChange' && typeof p.item.id === 'string') {
+      const key = JSON.stringify([thread.id, p.turnId, p.item.id]);
+      if (Buffer.byteLength(JSON.stringify(p)) <= 128 * 1024) {
+        this.fileItems.set(key, p);
+        if (this.fileItems.size > 128) this.fileItems.delete(this.fileItems.keys().next().value!);
+      }
+    }
+    if (method === 'item/fileChange/patchUpdated' && p.turnId === thread.turnId && typeof p.itemId === 'string') {
+      const key = JSON.stringify([thread.id, p.turnId, p.itemId]);
+      const previous = this.fileItems.get(key) as { item?: Record<string, unknown> } | undefined;
+      if (previous?.item && Array.isArray(p.changes)) {
+        const updated = { ...previous, item: { ...previous.item, changes: p.changes } };
+        if (Buffer.byteLength(JSON.stringify(updated)) <= 128 * 1024) this.fileItems.set(key, updated);
+        else this.fileItems.delete(key);
+      } else this.fileItems.delete(key);
+      for (const approval of this.approvals.values()) if (approval.view.kind === 'file' && approval.view.threadId === thread.id
+        && approval.view.turnId === p.turnId && approval.view.itemId === p.itemId) {
+        if (approval.status !== 'pending') { this.server?.close(); return; }
+        approval.view = { ...approval.view, contextComplete: false, available: ['decline'] };
+        approval.contextHash = undefined;
+        this.changed();
+      }
+    }
+
     if (method === 'serverRequest/resolved' && (typeof p.requestId === 'string' || typeof p.requestId === 'number')) this.lifecycle.resolved(this.generation, p.requestId, thread.id);
     if (method === 'error' && p.turnId === thread.turnId) {
       thread.notice = p.willRetry === true ? 'Codex connection error; retrying' : 'Codex reported an error';
@@ -222,7 +250,17 @@ export class SharedSessions {
       else { thread.messages.push({ role: 'assistant', text }); if (thread.messages.length > 40) thread.messages.shift(); }
       this.changed();
     }
+    if (method === 'item/completed' && typeof p.item?.id === 'string') {
+      this.fileItems.delete(JSON.stringify([thread.id, p.turnId, p.item.id]));
+      for (const approval of this.approvals.values()) if (approval.view.kind === 'file' && approval.status === 'pending'
+        && approval.view.threadId === thread.id && approval.view.turnId === p.turnId && approval.view.itemId === p.item.id) {
+        approval.view = { ...approval.view, contextComplete: false, available: [] };
+        approval.contextHash = undefined;
+        this.changed();
+      }
+    }
     if (method === 'turn/completed' && p.turn?.id === thread.turnId) {
+      for (const key of this.fileItems.keys()) { const parts = JSON.parse(key) as string[]; if (parts[0] === thread.id && parts[1] === thread.turnId) this.fileItems.delete(key); }
       this.lifecycle.turnCompleted(this.generation, thread.id, thread.turnId!);
       thread.turnId = undefined;
       thread.notice = undefined;
@@ -240,6 +278,15 @@ export class SharedSessions {
     const thread = typeof p?.threadId === 'string' ? this.threads.get(p.threadId) : undefined;
     if (!thread || thread.status !== 'running' || typeof p?.turnId !== 'string' || (thread.turnId && thread.turnId !== p.turnId)) { this.server?.close(); return; }
     thread.turnId = p.turnId;
+    if (method === 'item/fileChange/requestApproval' && this.server?.supportsFileApprovals) {
+      const key = JSON.stringify([thread.id, p.turnId, p.itemId]);
+      const view = parseFileApproval(params, this.fileItems.get(key), true);
+      const approvalId = this.lifecycle.create({ generation: this.generation, requestId: id, threadId: thread.id, turnId: p.turnId }, 120_000, this.webCount ? ['web'] : []);
+      const contextHash = createHash('sha256').update(JSON.stringify(view)).digest('hex');
+      this.approvals.set(approvalId, { id: approvalId, threadId: thread.id, view, contextHash, status: 'pending' });
+      this.changed();
+      return;
+    }
     if (method === 'item/tool/requestUserInput' && this.server?.supportsBlockingQuestions) {
       const questions = parseCodexQuestions(params);
       if (questions) {
@@ -294,6 +341,7 @@ export class SharedSessions {
   private disconnect(server?: CodexAppServer): void {
     if (server && this.server !== server) return;
     this.server = undefined;
+    this.fileItems.clear();
     if (this.generation) this.lifecycle.invalidate(this.generation);
     let changed = false;
     for (const thread of this.threads.values()) if (thread.status !== 'disconnected') { thread.status = 'disconnected'; changed = true; }

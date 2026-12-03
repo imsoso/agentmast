@@ -26,6 +26,11 @@ readline.createInterface({input: process.stdin}).on('line', line => {
     send({id: 'server-id', method: 'approval', params: {threadId: 'thread'}});
     send({id: message.id, result: {ok: true}});
   }
+  if (message.method === 'cancel-test') {
+    send({id: 'cancelled', method: 'approval', params: {threadId: 'thread'}});
+    send({method: 'serverRequest/resolved', params: {threadId: 'thread', requestId: 'cancelled'}});
+    send({id: message.id, result: {ok: true}});
+  }
   if (message.id === 'server-id') send({method: 'answered', params: message.result});
 });
 `;
@@ -45,6 +50,17 @@ describe('Codex app-server transport', () => {
     expect(notifications).toEqual(['notice', 'answered']);
     client.close();
     await expect(client.request('test', {})).rejects.toThrow('closed');
+  });
+
+  it('forgets requests cleared by upstream without accepting a late response', async () => {
+    const client = await CodexAppServer.start(fixture(server));
+    let cleared = false;
+    client.setHandlers({ request: () => {}, notification: method => {
+      if (method === 'serverRequest/resolved') { expect(() => client.respond('cancelled', {})).toThrow('Unknown'); cleared = true; }
+    } });
+    expect(await client.request('cancel-test', {})).toEqual({ ok:true });
+    expect(cleared).toBe(true);
+    await client.shutdown();
   });
 
   it('rejects a server that reports a different home', async () => {

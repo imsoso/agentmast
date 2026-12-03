@@ -214,14 +214,15 @@ export function startServer(opts: ServerOptions) {
           if (!(req.headers['content-type'] ?? '').includes('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
           try {
             const value = await readJson<unknown>(req, 40_000);
-            if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1) return send(res, 400, { error: 'invalid request' });
+            if (!value || typeof value !== 'object' || Array.isArray(value)) return send(res, 400, { error: 'invalid request' });
             const data = value as Record<string, unknown>;
-            if (messageRoute && typeof data.text === 'string') {
+            if (messageRoute && Object.keys(data).length === 1 && typeof data.text === 'string') {
               await opts.sharedSessions.send(messageRoute[1], data.text);
               return send(res, 202, { ok: true });
             }
-            if (decisionRoute && typeof data.decision === 'string') {
-              const result = opts.sharedSessions.decide(decisionRoute[1], decisionRoute[2], data.decision);
+            if (decisionRoute && typeof data.decision === 'string' && Object.keys(data).every(key => key === 'decision' || key === 'contextHash')
+              && (data.contextHash === undefined || typeof data.contextHash === 'string')) {
+              const result = opts.sharedSessions.decide(decisionRoute[1], decisionRoute[2], data.decision, data.contextHash);
               return send(res, result === 'submitted' ? 202 : 409, { result });
             }
           } catch { return send(res, 400, { error: 'request could not be completed' }); }

@@ -75,10 +75,12 @@ it('only accepts authenticated session creation with the cwd field', async ({ sk
   const token = credentials.issue();
   const bus = new Bus({ mode: 'live' });
   const created: string[] = [];
+  const decisions: unknown[][] = [];
   const sessions = {
     snapshot: () => ({ threads: [], approvals: [] }),
     subscribe: () => () => {}, close: async () => {},
     create: async (cwd: string) => { created.push(cwd); return { id: 'fixture', cwd, status: 'open' }; },
+    decide: (...args: unknown[]) => { decisions.push(args); return 'submitted'; },
   } as unknown as import('../codex/shared-sessions.js').SharedSessions;
   let server: Awaited<ReturnType<typeof startServer>>;
   try { server = await startServer({ bus, port: 0, operatorCredentials: credentials, sharedSessions: sessions }); }
@@ -97,6 +99,13 @@ it('only accepts authenticated session creation with the cwd field', async ({ sk
     expect(created).toEqual([]);
     expect((await post({ cwd: '/tmp' }, { origin: server.url, 'x-agentmast-operator-token': token })).status).toBe(201);
     expect(created).toEqual(['/tmp']);
+    const hash = 'a'.repeat(64);
+    expect((await post({ decision:'accept', contextHash:hash }, { origin:server.url, 'x-agentmast-operator-token':token })).status).toBe(400);
+    const decisionResponse = await fetch(`${server.url}/api/managed/threads/fixture/approvals/approval`, {
+      method:'POST', headers:{ 'content-type':'application/json', origin:server.url, 'x-agentmast-operator-token':token }, body:JSON.stringify({decision:'accept',contextHash:hash}),
+    });
+    expect(decisionResponse.status).toBe(202);
+    expect(decisions).toEqual([['fixture','approval','accept',hash]]);
   } finally { server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true }); }
 }, 10_000);
 
