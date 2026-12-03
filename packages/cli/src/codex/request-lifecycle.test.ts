@@ -55,6 +55,18 @@ describe('Codex server request lifecycle', () => {
     expect(expire).toHaveBeenCalledWith(request);
   });
 
+  it('does not dispatch if an observer closes the request during reservation', () => {
+    lifecycle.close();
+    lifecycle = new RequestLifecycle({
+      reconnectMs: 100, settleMs: 200, expire, recycle,
+      changed: (_id, phase) => { if (phase === 'submitting') lifecycle.resolved('g1', 12, 't1'); },
+    });
+    const id = lifecycle.create(request, 1000, ['web']);
+    const send = vi.fn();
+    expect(lifecycle.submit(id, send)).toBe('resolved');
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('never replays an ambiguous submission and recycles an unresponsive generation', () => {
     const id = lifecycle.create(request, 1000, ['web']);
     const second = lifecycle.create({ ...request, requestId: '2' }, 1000, ['web']);

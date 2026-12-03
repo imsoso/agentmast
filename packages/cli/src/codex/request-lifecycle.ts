@@ -74,6 +74,7 @@ export class RequestLifecycle {
     entry.phase = 'submitting';
     this.armSettle(entry);
     this.changed(id, 'submitting');
+    if (this.entries.get(id) !== entry) return this.outcomes.get(id) ?? 'not_found';
     // A thrown or rejected write may still have reached upstream. Never retry.
     try { void Promise.resolve(dispatch(entry.upstream)).catch(() => {}); } catch { /* await terminal event */ }
     return 'submitted';
@@ -137,6 +138,7 @@ export class RequestLifecycle {
     entry.phase = 'expiring';
     this.armSettle(entry);
     this.changed(entry.id, 'expiring');
+    if (this.entries.get(entry.id) !== entry) return;
     try { void Promise.resolve(this.options.expire(entry.upstream)).catch(() => {}); } catch { /* await terminal event */ }
   }
 
