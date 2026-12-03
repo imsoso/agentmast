@@ -50,6 +50,9 @@ export function Header({ mode, connected, sessions, showPhone, onTogglePhone, on
                 : notifications.failed ? 'Retry notifications' : notifications.active ? 'Notifications on' : 'Notifications off'}
             </button>
           )}
+          {mode === 'live' && notifications.active && (
+            <button type="button" className="deck-button" onClick={notifications.test} title="Send a test desktop notification">Test notification</button>
+          )}
           {mode === 'demo' && (
             <div className="flex items-center gap-1.5">
               <button type="button" className="deck-button" aria-label="Toggle phone preview" aria-pressed={showPhone} aria-keyshortcuts="P" onClick={onTogglePhone}>

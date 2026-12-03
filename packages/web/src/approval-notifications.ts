@@ -15,10 +15,12 @@ export class ApprovalNotifications {
   private seen = new Map<string, number>();
   private inputShown = new Map<string, Notification>();
   private inputSeen = new Map<string, number>();
+  private nativeShown = new Map<string, Notification>();
+  private nativeSeen = new Set<string>();
 
   constructor(private notify = (title: string, options: NotificationOptions) => new Notification(title, options)) {}
 
-  sync(approvals: Record<string, ApprovalRequest>, sessions: Record<string, Session>, now: number, connected: boolean, open: (id: string) => void, openSession: (id: string) => void) {
+  sync(approvals: Record<string, ApprovalRequest>, sessions: Record<string, Session>, now: number, connected: boolean, open: (id: string) => void, openSession: (id: string) => void, onError: () => void = () => {}) {
     for (const [id, notification] of this.shown) {
       if (!approvals[id] || approvals[id].expiresAt <= now) {
         this.shown.delete(id);
@@ -34,6 +36,13 @@ export class ApprovalNotifications {
       }
     }
     for (const id of this.inputSeen.keys()) if (!sessions[id]?.pendingInputCount) this.inputSeen.delete(id);
+    for (const [id, notification] of this.nativeShown) {
+      if (sessions[id]?.status !== 'waiting_terminal') {
+        this.nativeShown.delete(id);
+        notification.close();
+      }
+    }
+    for (const id of this.nativeSeen) if (sessions[id]?.status !== 'waiting_terminal') this.nativeSeen.delete(id);
     if (!connected) return;
 
     for (const approval of Object.values(approvals)) {
@@ -55,6 +64,7 @@ export class ApprovalNotifications {
         notification.onclose = () => {
           if (this.shown.get(approval.id) === notification) this.shown.delete(approval.id);
         };
+        notification.onerror = () => { if (this.shown.get(approval.id) === notification) onError(); };
       } catch {
         // A browser may expose Notification but reject non-persistent notifications.
         this.seen.set(approval.id, approval.expiresAt);
@@ -82,11 +92,39 @@ export class ApprovalNotifications {
         notification.onclose = () => {
           if (this.inputShown.get(session.id) === notification) this.inputShown.delete(session.id);
         };
+        notification.onerror = () => { if (this.inputShown.get(session.id) === notification) onError(); };
       } catch {
         return false;
       }
     }
+    for (const session of Object.values(sessions)) {
+      if (session.status !== 'waiting_terminal' || this.nativeSeen.has(session.id)) continue;
+      const project = session.cwd.split(/[/\\]+/).filter(Boolean).at(-1);
+      try {
+        const notification = this.notify('AgentMast · Approval needed', {
+          body: project ? `${KIND_LABEL[session.kind]} · ${project}` : KIND_LABEL[session.kind],
+          tag: `agentmast-native-approval-${session.id}`,
+        });
+        this.nativeSeen.add(session.id);
+        this.nativeShown.set(session.id, notification);
+        notification.onclick = () => { openSession(session.id); notification.close(); };
+        notification.onclose = () => {
+          if (this.nativeShown.get(session.id) === notification) this.nativeShown.delete(session.id);
+        };
+        notification.onerror = () => { if (this.nativeShown.get(session.id) === notification) onError(); };
+      } catch { return false; }
+    }
     return true;
+  }
+
+  test(onError: () => void): boolean {
+    try {
+      const notification = this.notify('AgentMast · Test notification', {
+        body: 'If you see this, desktop notifications are working.', tag: 'agentmast-test',
+      });
+      notification.onerror = onError;
+      return true;
+    } catch { return false; }
   }
 
   close() {
@@ -96,6 +134,9 @@ export class ApprovalNotifications {
     for (const notification of this.inputShown.values()) notification.close();
     this.inputShown.clear();
     this.inputSeen.clear();
+    for (const notification of this.nativeShown.values()) notification.close();
+    this.nativeShown.clear();
+    this.nativeSeen.clear();
   }
 }
 
@@ -128,7 +169,7 @@ export function useApprovalNotifications({ mode, connected, approvals, sessions 
       notifications.close();
       return;
     }
-    if (notifications.sync(approvals, sessions, now, connected, openApproval, openSession) === false) setFailed(true);
+    if (notifications.sync(approvals, sessions, now, connected, openApproval, openSession, () => setFailed(true)) === false) setFailed(true);
   }, [active, mode, connected, approvals, sessions, now, openApproval, openSession, notifications]);
 
   const toggle = async () => {
@@ -152,5 +193,9 @@ export function useApprovalNotifications({ mode, connected, approvals, sessions 
     catch { /* The opt-in still works for this tab without storage. */ }
   };
 
-  return { supported, active, blocked: permission === 'denied', requesting, failed, toggle };
+  const test = () => {
+    if (active && !notifications.test(() => setFailed(true))) setFailed(true);
+  };
+
+  return { supported, active, test, blocked: permission === 'denied', requesting, failed, toggle };
 }

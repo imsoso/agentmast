@@ -11,7 +11,7 @@ const approval: ApprovalRequest = {
   detail: { tool: 'Bash', command: 'secret' }, createdAt: 1, expiresAt: 1000,
 };
 function setup() {
-  const notices: Array<{ title: string; options: NotificationOptions; close: ReturnType<typeof vi.fn>; onclick?: () => void; onclose?: () => void }> = [];
+  const notices: Array<{ title: string; options: NotificationOptions; close: ReturnType<typeof vi.fn>; onclick?: () => void; onclose?: () => void; onerror?: () => void }> = [];
   const notifications = new ApprovalNotifications((title, options) => {
     const item = { title, options, close: vi.fn() }; notices.push(item); return item as unknown as Notification;
   });
@@ -44,4 +44,41 @@ describe('desktop notifications', () => {
     notifications.sync({}, { s: session(0) }, 200, true, approvalClick, sessionClick);
     expect(notices[0].close).toHaveBeenCalled();
   });
+
+  it('notifies native approval once and closes it when the session resumes', () => {
+    const { notices, notifications, approvalClick, sessionClick } = setup();
+    const native = { ...session(0), status: 'waiting_terminal' as const };
+    notifications.sync({}, { s: native }, 200, true, approvalClick, sessionClick);
+    notifications.sync({}, { s: native }, 201, true, approvalClick, sessionClick);
+    expect(notices).toHaveLength(1);
+    expect(notices[0].title).toBe('AgentMast · Approval needed');
+    notices[0].onclick?.(); expect(sessionClick).toHaveBeenCalledWith('s');
+    notifications.sync({}, { s: session(0) }, 202, true, approvalClick, sessionClick);
+    expect(notices[0].close).toHaveBeenCalled();
+    notifications.sync({}, { s: native }, 203, true, approvalClick, sessionClick);
+    expect(notices).toHaveLength(2);
+  });
+
+  it('reports asynchronous browser delivery failures for an active notification', () => {
+    const { notices, notifications, approvalClick, sessionClick } = setup();
+    const onError = vi.fn();
+    notifications.sync({ a: approval }, { s: session(0) }, 200, true, approvalClick, sessionClick, onError);
+    notices[0].onerror?.();
+    expect(onError).toHaveBeenCalledOnce();
+    notifications.sync({}, { s: session(0) }, 201, true, approvalClick, sessionClick, onError);
+    notices[0].onerror?.();
+    expect(onError).toHaveBeenCalledOnce();
+  });
+
+
+  it('sends a privacy-safe test notification and reports delivery errors', () => {
+    const { notices, notifications } = setup();
+    const error = vi.fn();
+    expect(notifications.test(error)).toBe(true);
+    expect(notices[0].title).toBe('AgentMast · Test notification');
+    expect(JSON.stringify(notices[0].options)).not.toMatch(/session|project|command/i);
+    notices[0].onerror?.();
+    expect(error).toHaveBeenCalledOnce();
+  });
+
 });
