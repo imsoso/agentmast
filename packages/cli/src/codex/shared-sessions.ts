@@ -13,7 +13,7 @@ type Input = { id: string; threadId: string; questions: CodexQuestion[]; status:
 type Listener = () => void;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** New threads only. Shared history is never resumed or attached here. */
+/** Manages new and explicitly resumed Codex threads. */
 export class SharedSessions {
   private server?: CodexAppServer;
   private starting?: Promise<CodexAppServer>;
@@ -100,6 +100,18 @@ export class SharedSessions {
       this.changed();
       return { ...session };
     } finally { this.creating--; }
+  }
+
+  async listRecent(): Promise<Array<{ id: string; cwd: string; title: string }>> {
+    if (this.closed) throw new Error('Session manager is closed');
+    const server = await this.getServer();
+    const result = await server.request('thread/list', { limit: 25, sortKey: 'updated_at' }) as { data?: unknown };
+    if (!Array.isArray(result?.data)) throw new Error('Invalid thread/list response');
+    return result.data.slice(0, 25).flatMap((value: any) => {
+      if (!value || typeof value.id !== 'string' || !uuid.test(value.id) || typeof value.cwd !== 'string' || !isAbsolute(value.cwd) || value.ephemeral !== false) return [];
+      const title = typeof value.name === 'string' && value.name.trim() ? value.name : typeof value.preview === 'string' ? value.preview : '';
+      return [{ id: value.id, cwd: value.cwd.slice(0, 4096), title: title.slice(0, 200) }];
+    });
   }
 
   async resume(threadId: string): Promise<Thread> {

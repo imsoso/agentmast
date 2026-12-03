@@ -12,6 +12,7 @@ export function ManagedCodex({ token, onConnectionChange }: { token: string; onC
   const [snapshot, setSnapshot] = useState<Snapshot>({ threads: [], approvals: [], inputs: [] });
   const [cwd, setCwd] = useState('');
   const [threadId, setThreadId] = useState('');
+  const [recent, setRecent] = useState<Array<{ id: string; cwd: string; title: string }>>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -54,9 +55,19 @@ export function ManagedCodex({ token, onConnectionChange }: { token: string; onC
 
       <div className="flex gap-2"><input aria-label="Working directory" value={cwd} onChange={event => setCwd(event.target.value)} placeholder="Absolute working directory" className="min-w-0 flex-1 rounded bg-zinc-900 p-2" />
         <button disabled={busy || !cwd} className="rounded bg-zinc-700 px-3 disabled:opacity-40" onClick={() => void run(async () => { await post('/api/managed/threads', { cwd }); setCwd(''); })}>New</button></div>
+      <button disabled={busy} className="rounded bg-zinc-700 px-3 py-1 disabled:opacity-40" onClick={() => void run(async () => {
+        const response = await fetch('/api/managed/recent', { method: 'POST', headers: { 'content-type': 'application/json', 'x-agentmast-operator-token': token }, body: '{}' });
+        if (!response.ok) throw new Error('Could not list recent sessions.');
+        const data = await response.json();
+        setRecent(data.threads);
+      })}>Find recent sessions</button>
+      {recent.length > 0 && <select aria-label="Recent sessions" value={threadId} onChange={event => setThreadId(event.target.value)} className="w-full rounded bg-zinc-900 p-2">
+        <option value="">Select a session</option>
+        {recent.map(thread => <option key={thread.id} value={thread.id}>{thread.title || thread.id} · {thread.cwd}</option>)}
+      </select>}
       <div className="flex gap-2"><input aria-label="Existing thread ID" value={threadId} onChange={event => setThreadId(event.target.value)} placeholder="Existing thread ID" className="min-w-0 flex-1 rounded bg-zinc-900 p-2" />
         <button disabled={busy || !threadId} className="rounded bg-zinc-700 px-3 disabled:opacity-40" onClick={() => void run(async () => { await post('/api/managed/resume', { threadId: threadId.trim() }); setThreadId(''); })}>Resume</button></div>
-      <p className="text-xs text-zinc-400">Before resuming, stop using that thread in other Codex clients. Active turns cannot be attached safely.</p>
+      <p className="text-xs text-zinc-400">Before resuming, stop using that thread in all other Codex clients. AgentMast cannot verify whether another client is using it; active turns cannot be attached safely.</p>
       <p className="text-xs text-zinc-400">Command approvals, supported file updates, permission requests and blocking questions are available. Other requests interrupt the turn.</p>
       {snapshot.threads.map(thread => <div key={thread.id} className="space-y-2 rounded border border-zinc-700 p-3">
         <p className="break-all font-mono text-xs text-zinc-400">{thread.cwd} · {thread.id} · {thread.status}{thread.result ? ` · ${thread.result}` : ''}</p>

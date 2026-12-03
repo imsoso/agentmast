@@ -315,3 +315,21 @@ if(m.id==='permissions'){if(JSON.stringify(m.result)!==JSON.stringify({permissio
     expect(manager.snapshot().approvals).toEqual([]);
   } finally { await manager.close(); }
 });
+
+it('lists bounded recent persisted threads without exposing upstream metadata', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentmast-list-'));
+  dirs.push(dir);
+  const executable = join(dir, 'codex');
+  writeFileSync(executable, `#!${process.execPath}\n
+const readline = require('node:readline');
+const send = m => process.stdout.write(JSON.stringify(m) + '\\n');
+readline.createInterface({input:process.stdin}).on('line', line => {
+ const m = JSON.parse(line);
+ if (m.method === 'initialize') send({id:m.id,result:{codexHome:process.env.CODEX_HOME}});
+ if (m.method === 'thread/list') send({id:m.id,result:{data:[{id:'${id}',cwd:'/workspace',ephemeral:false,name:'Example',path:'/private'}, {id:'bad',cwd:'/workspace',ephemeral:false}]}});
+});`);
+  chmodSync(executable, 0o700);
+  const manager = new SharedSessions(executable, dir);
+  try { expect(await manager.listRecent()).toEqual([{ id, cwd: '/workspace', title: 'Example' }]); }
+  finally { await manager.close(); }
+});

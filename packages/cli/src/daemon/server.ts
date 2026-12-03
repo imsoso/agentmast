@@ -163,6 +163,11 @@ export function startServer(opts: ServerOptions) {
           if (!originAuth) snapshot.inputs = snapshot.inputs.filter(input => input.questions.every(question => !question.isSecret));
           return send(res, 200, snapshot);
         }
+        if (req.method === 'POST' && path === '/api/managed/recent' && opts.sharedSessions) {
+          if (!originAuth) return send(res, 403, { error: 'origin required' });
+          try { return send(res, 200, { threads: await opts.sharedSessions.listRecent() }); }
+          catch { return send(res, 502, { error: 'could not list sessions' }); }
+        }
         if (req.method === 'POST' && path === '/api/managed/threads' && opts.sharedSessions) {
           if (!originAuth) return send(res, 403, { error: 'origin required' });
           if (!(req.headers['content-type'] ?? '').includes('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
