@@ -85,9 +85,9 @@ export class Bus {
     }
     const next = reduceSession(this.sessions.get(ev.sessionId), ev);
     this.sessions.set(ev.sessionId, next);
-    if (this.logFile && ev.type !== 'reply_preview') {
+    if (this.logFile && ev.type !== 'reply_preview' && ev.type !== 'input_status') {
       try {
-        const { replyPreview: _replyPreview, ...loggedEvent } = ev;
+        const { replyPreview: _replyPreview, pendingInputCount: _pendingInputCount, ...loggedEvent } = ev;
         appendFileSync(this.logFile, JSON.stringify(loggedEvent) + '\n', { mode: 0o600 });
       } catch {
         /* logging must never break the pipeline */

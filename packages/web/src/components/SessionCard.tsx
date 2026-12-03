@@ -25,6 +25,7 @@ export function SessionCard({ session, approvals, connected, now, compact, onDec
   const compactCard = compact && !waiting && !terminal;
   const stale = isSessionStale(session, now);
   const total = reportedTokenTotal(session.tokens);
+  const pendingInput = session.pendingInputCount ?? 0;
   const done = isSessionDone(session.status);
   const elapsed = (done ? session.lastEventAt : now) - session.startedAt;
 
@@ -47,17 +48,26 @@ export function SessionCard({ session, approvals, connected, now, compact, onDec
           </div>
           <h3 className="mt-2.5 break-words text-lg font-semibold tracking-tight xl:text-[22px]">{session.title}</h3>
         </div>
-        <motion.div
-          key={session.status}
-          initial={{ scale: 0.85, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          className={`flex shrink-0 items-center gap-2 rounded-full border border-current/20 bg-zinc-900/75 px-2.5 py-1.5 text-xs font-medium ${st.text}`}
-        >
-          {done ? <Icon name="check" className="size-3.5" /> : (
-            <span className={`size-1.5 rounded-full ${st.dot} ${!stale && (session.status === 'running' || waiting) ? 'breathe' : ''}`} />
+        <div className="flex flex-col items-end gap-1.5">
+          {(!done || !pendingInput) && (
+            <motion.div
+              key={session.status}
+              initial={{ scale: 0.85, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              className={`flex shrink-0 items-center gap-2 rounded-full border border-current/20 bg-zinc-900/75 px-2.5 py-1.5 text-xs font-medium ${st.text}`}
+            >
+              {done ? <Icon name="check" className="size-3.5" /> : (
+                <span className={`size-1.5 rounded-full ${st.dot} ${!stale && (session.status === 'running' || waiting) ? 'breathe' : ''}`} />
+              )}
+              {st.label}{waiting && approvals.length > 1 ? ` · ${approvals.length}` : ''}
+            </motion.div>
           )}
-          {st.label}{waiting && approvals.length > 1 ? ` · ${approvals.length}` : ''}
-        </motion.div>
+          {pendingInput > 0 && (
+            <span className="rounded-full border border-sky-400/30 bg-sky-400/10 px-2.5 py-1.5 text-xs font-medium text-sky-300" title="Answer in Codex">
+              Needs input{pendingInput > 1 ? ` · ${pendingInput}` : ''}
+            </span>
+          )}
+        </div>
       </div>
 
       <div className={`relative overflow-hidden rounded-lg border border-zinc-800/90 bg-black/35 px-3 font-mono text-[12px] text-zinc-300 ${compactCard ? 'mt-3 h-9 leading-[34px]' : 'mt-4 h-10 leading-[38px]'}`} title={session.lastAction}>

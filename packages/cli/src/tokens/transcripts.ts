@@ -24,6 +24,7 @@ function antigravityTranscript(sessionId: string): string | undefined {
 interface TranscriptSample {
   usage?: Partial<TokenUsage>;
   replyPreview?: string;
+  pendingInputCount?: number;
 }
 
 class TranscriptCursor {
@@ -75,7 +76,7 @@ class TranscriptCursor {
           this.checkpoint = Buffer.from(chunk.subarray(-CHECKPOINT_SIZE));
         }
       }
-      return { usage: this.reader.totals(), replyPreview: this.reader.lastReply() };
+      return { usage: this.reader.totals(), replyPreview: this.reader.lastReply(), pendingInputCount: this.reader.pendingInputCount() };
     } finally {
       await file.close();
     }
@@ -107,6 +108,7 @@ interface Source {
   read: () => Promise<TranscriptSample | undefined>;
   published?: Partial<TokenUsage>;
   publishedReply?: string;
+  publishedInputCount?: number;
   zcodeReplyUntil?: number;
   lastActivityAt: number;
   lastSampleAt?: number;
@@ -141,7 +143,10 @@ export class TranscriptUsage {
     source.lastActivityAt = now;
     if (kind === 'zcode' && type === 'stop') source.zcodeReplyUntil = now + END_GRACE_MS;
     if (type === 'session_end') source.endedAt = now;
-    else if (type === 'session_start' || type === 'prompt') delete source.endedAt;
+    else if (type === 'session_start' || type === 'prompt') {
+      if (source.endedAt !== undefined) delete source.publishedInputCount;
+      delete source.endedAt;
+    }
 
     this.timer ??= setInterval(() => this.poll(), POLL_INTERVAL_MS).unref();
     if (type === 'session_start' || type === 'stop' || type === 'session_end' || !source.published) void this.sample(sessionId, source);
@@ -186,6 +191,11 @@ export class TranscriptUsage {
       if (replyPreview && source.publishedReply !== replyPreview) {
         source.publishedReply = replyPreview;
         this.publish({ sessionId, kind: source.kind, type: 'reply_preview', replyPreview, ts });
+      }
+      const pendingInputCount = sample?.pendingInputCount;
+      if (source.endedAt === undefined && pendingInputCount !== undefined && pendingInputCount !== source.publishedInputCount) {
+        source.publishedInputCount = pendingInputCount;
+        this.publish({ sessionId, kind: source.kind, type: 'input_status', pendingInputCount, ts });
       }
     } catch {
       // The provider may create, rotate, or retire a transcript between hooks.

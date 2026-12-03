@@ -15,8 +15,8 @@ export function Header({ mode, connected, sessions, showPhone, onTogglePhone, on
 }) {
   const stats = [
     { label: 'Running', count: sessions.filter(session => session.status === 'running').length, dot: 'bg-emerald-400', text: 'text-emerald-300' },
-    { label: 'Waiting', count: sessions.filter(session => session.status.startsWith('waiting_')).length, dot: 'bg-amber-400', text: 'text-amber-300' },
-    { label: 'Done', count: sessions.filter(session => isSessionDone(session.status)).length, dot: 'bg-violet-400', text: 'text-violet-300' },
+    { label: 'Waiting', count: sessions.filter(session => session.status.startsWith('waiting_') || (session.status !== 'running' && session.pendingInputCount)).length, dot: 'bg-amber-400', text: 'text-amber-300' },
+    { label: 'Done', count: sessions.filter(session => isSessionDone(session.status) && !session.pendingInputCount).length, dot: 'bg-violet-400', text: 'text-violet-300' },
   ];
 
   return (

@@ -2,7 +2,7 @@ import { appendFile, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { AgentEvent } from '@agentdeck/shared';
+import { reduceSession, type AgentEvent, type Session } from '@agentdeck/shared';
 import { TRANSCRIPT_IDLE_MS, TranscriptUsage } from './transcripts.js';
 import { createUsageReader } from './usage.js';
 
@@ -10,6 +10,69 @@ const assistant = (id: string, output: number, requestId = 'request-a') => JSON.
   type: 'assistant', requestId, message: { id, usage: {
     input_tokens: 12, output_tokens: output, cache_read_input_tokens: 3, cache_creation_input_tokens: 2,
   } },
+});
+
+const codexItem = (item: object) => JSON.stringify({ type: 'event_msg', payload: { type: 'item_completed', item } });
+const codexQuestions = (id: string, ...titles: string[]) => codexItem({
+  type: 'AgentMessage', id, delivery: 'async', questions: titles.map(title => ({ title })),
+});
+const codexAnswer = (id: string, index: number) =>
+  `<send_user_message_question_reply>\n${JSON.stringify([{
+    questionItemId: JSON.stringify(['request_user_input_async', id, index]), answer: 'Yes',
+  }])}\n</send_user_message_question_reply>`;
+const codexPrompt = (text: string) => codexItem({
+  type: 'UserMessage', client_id: 'composer-message', content: [{ type: 'text', text }],
+});
+
+describe('Codex async input tracking', () => {
+  it('counts published questions and matches individual answers without treating tool acceptance or injected text as input', () => {
+    const reader = createUsageReader('codex');
+    reader.consume(JSON.stringify({ type: 'response_item', payload: {
+      type: 'function_call_output', output: '{"accepted":true}',
+    } }));
+    reader.consume(codexItem({ type: 'AgentMessage', delivery: 'async', id: 'note', content: ['Progress update'] }));
+    expect(reader.pendingInputCount()).toBe(0);
+
+    const question = codexQuestions('call-a', 'Proceed?', 'Which option?');
+    reader.consume(question);
+    reader.consume(question);
+    reader.consume(codexPrompt(codexAnswer('different-call', 0)));
+    reader.consume(JSON.stringify({ type: 'response_item', payload: {
+      type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context>…</environment_context>' }],
+    } }));
+    expect(reader.pendingInputCount()).toBe(2);
+    reader.consume(codexPrompt(codexAnswer('call-a', 1)));
+    expect(reader.pendingInputCount()).toBe(1);
+    reader.consume(codexPrompt('Continue with a different task.'));
+    expect(reader.pendingInputCount()).toBe(0);
+  });
+
+  it('keeps the question visible through turn completion and clears it after a late transcript answer', async () => {
+    const temp = await mkdtemp(join(tmpdir(), 'agentmast-codex-input-'));
+    const path = join(temp, 'transcript.jsonl');
+    let session: Session | undefined;
+    const ingest = (event: AgentEvent) => { session = reduceSession(session, event); };
+    const collector = new TranscriptUsage(ingest);
+    const hook = (type: AgentEvent['type'], ts: number) => {
+      const event = { sessionId: 'session', kind: 'codex' as const, type, ts };
+      ingest(event);
+      collector.track(event, path);
+    };
+    try {
+      await writeFile(path, codexQuestions('call-a', 'Proceed?') + '\n');
+      hook('prompt', 1);
+      await expect.poll(() => session).toMatchObject({ status: 'running', lastEventAt: 1, pendingInputCount: 1 });
+      hook('stop', 2);
+      expect(session).toMatchObject({ status: 'turn_done', lastEventAt: 2, pendingInputCount: 1 });
+
+      await appendFile(path, codexPrompt(codexAnswer('call-a', 0)) + '\n');
+      await expect.poll(() => session?.pendingInputCount, { timeout: 2000 }).toBeUndefined();
+      expect(session).toMatchObject({ status: 'turn_done', lastEventAt: 2, pendingApprovalIds: [] });
+    } finally {
+      collector.close();
+      await rm(temp, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('transcript token usage', () => {

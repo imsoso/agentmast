@@ -9,9 +9,9 @@ export function isSessionStale(session: Session, now: number) {
 }
 
 export function sessionSection(session: Session, now: number) {
-  const { status, pendingApprovalIds, lastEventAt } = session;
+  const { status, pendingApprovalIds, pendingInputCount, lastEventAt } = session;
   if (pendingApprovalIds.length || status === 'waiting_terminal' || status === 'waiting_approval') return 'active';
-  if (isSessionDone(status)) return 'completed';
+  if (isSessionDone(status) && !pendingInputCount) return 'completed';
   return now - lastEventAt >= INACTIVITY_MS ? 'inactive' : 'active';
 }
 

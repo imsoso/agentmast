@@ -30,6 +30,8 @@ export interface Session {
   lastAction?: string;
   /** Bounded excerpt held in memory for the local dashboard. */
   lastReply?: string;
+  /** Count of Codex questions still awaiting input in the transcript. */
+  pendingInputCount?: number;
   pendingApprovalIds: string[];
   nativeApprovalPending?: boolean;
   tokens: Partial<TokenUsage>;
@@ -46,6 +48,7 @@ export type AgentEventType =
   | 'session_end'
   | 'usage'
   | 'reply_preview'
+  | 'input_status'
   | 'approval_request'
   | 'approval_resolved';
 
@@ -63,6 +66,7 @@ export interface AgentEvent {
   usageMode?: 'total';
   text?: string;
   replyPreview?: string;
+  pendingInputCount?: number;
   approvalId?: string;
   approvalFallback?: boolean;
   turnId?: string;

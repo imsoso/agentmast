@@ -20,12 +20,51 @@ function tokenCount(input: unknown, output: unknown, cacheRead: unknown, cacheCr
   return usage;
 }
 
+const QUESTION_REPLY = /^\s*<send_user_message_question_reply>\s*([\s\S]*?)\s*<\/send_user_message_question_reply>\s*$/;
+
+function updateCodexQuestions(pending: Set<string>, payload: Record<string, unknown> | undefined, rowType: unknown) {
+  const item = rowType === 'event_msg' && payload?.type === 'item_completed' ? object(payload.item) : undefined;
+  if (item?.type === 'AgentMessage' && item.delivery === 'async' && typeof item.id === 'string' && item.id && Array.isArray(item.questions)) {
+    item.questions.forEach((question, index) => {
+      if (typeof object(question)?.title === 'string') pending.add(JSON.stringify(['request_user_input_async', item.id, index]));
+    });
+    return;
+  }
+
+  if (!pending.size) return;
+  const userItem = item?.type === 'UserMessage';
+  const userMessage = rowType === 'response_item' && payload?.type === 'message' && payload.role === 'user';
+  if (!userItem && !userMessage) return;
+  const content = userItem ? item.content : payload?.content;
+  if (!Array.isArray(content)) return;
+  const reply = content.map(value => {
+    const text = object(value)?.text;
+    return typeof text === 'string' ? QUESTION_REPLY.exec(text) : null;
+  }).find(Boolean);
+  if (!reply) {
+    // Model-facing messages also carry injected context. Only an actual composer item supersedes prior questions.
+    if (userItem && typeof item.client_id === 'string' && item.client_id && content.length) pending.clear();
+    return;
+  }
+
+  try {
+    const parsed: unknown = JSON.parse(reply[1]);
+    for (const entry of Array.isArray(parsed) ? parsed : [parsed]) {
+      const answer = object(entry);
+      if (typeof answer?.questionItemId === 'string' && typeof answer.answer === 'string') pending.delete(answer.questionItemId);
+    }
+  } catch {
+    // A malformed reply provides no evidence that a question was answered.
+  }
+}
+
 export function createUsageReader(kind: TranscriptKind) {
   const messages = new Map<string, Partial<TokenUsage>>();
   const totals: Partial<TokenUsage> = {};
   const contributors = { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 };
   let codexUsage: Partial<TokenUsage> = {};
   let latestReply: string | undefined;
+  const pendingQuestions = new Set<string>();
 
   return {
     consume(line: string) {
@@ -37,6 +76,7 @@ export function createUsageReader(kind: TranscriptKind) {
       }
       if (kind === 'codex') {
         const payload = object(row?.payload);
+        updateCodexQuestions(pendingQuestions, payload, row?.type);
         if (row?.type === 'response_item' && payload?.type === 'message' && payload.role === 'assistant' && payload.status === 'completed'
           && payload.phase === 'final_answer' && Array.isArray(payload.content)) {
           const text = payload.content.flatMap(value => {
@@ -94,5 +134,6 @@ export function createUsageReader(kind: TranscriptKind) {
       return kind === 'codex' ? { ...codexUsage } : { ...totals };
     },
     lastReply: () => latestReply,
+    pendingInputCount: () => kind === 'codex' ? pendingQuestions.size : undefined,
   };
 }

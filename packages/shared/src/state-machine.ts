@@ -31,7 +31,7 @@ export function describeTool(tool: AgentEvent['tool']): string | undefined {
  */
 export function reduceSession(prev: Session | undefined, ev: AgentEvent): Session {
   const base = prev ?? createSession(ev);
-  const backgroundUpdate = ev.type === 'reply_preview' || ev.type === 'usage' && ev.usageMode === 'total';
+  const backgroundUpdate = ev.type === 'reply_preview' || ev.type === 'input_status' || ev.type === 'usage' && ev.usageMode === 'total';
   const s: Session = {
     ...base,
     tokens: { ...base.tokens },
@@ -117,7 +117,14 @@ export function reduceSession(prev: Session | undefined, ev: AgentEvent): Sessio
       s.status = 'done';
       s.pendingApprovalIds = [];
       delete s.nativeApprovalPending;
+      delete s.pendingInputCount;
       break;
+    case 'input_status': {
+      const count = ev.pendingInputCount ?? 0;
+      if (s.kind === 'codex' && Number.isSafeInteger(count) && count > 0) s.pendingInputCount = count;
+      else delete s.pendingInputCount;
+      break;
+    }
     case 'usage':
       if (ev.usage) {
         if (ev.usageMode === 'total') s.tokens = {};
