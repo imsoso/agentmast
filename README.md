@@ -42,7 +42,7 @@ Review workspace hooks where your agent requires trust. The `--project` flag sco
 
 Create a bot with BotFather, then run `agentmast telegram setup` and follow the pairing instructions for a private chat. Start or restart `agentmast up` after pairing. Normal tool activity stays on the board. Telegram receives approval messages for requests that enter AgentMast's approval flow. If AgentMast is unavailable or times out, continue in the agent's native permission flow.
 
-For desktop reminders about pending approvals and questions, turn on **Notifications** in the Live dashboard and allow the browser to show system notifications. Keep the dashboard tab open in the background. Clicking a reminder brings the matching approval or session into view. Claude Code questions can be answered on the dashboard or in a paired Telegram chat; other questions are answered in their native client.
+For desktop reminders about pending approvals and questions, turn on **Notifications** in the Live dashboard and allow the browser to show system notifications. Keep the dashboard tab open in the background. Use **Test notification** to check delivery; if no banner appears, check browser and system notification permissions, Focus or Do Not Disturb, and screen-sharing settings. Clicking a reminder brings the matching approval or session into view. Claude Code questions can be answered on the dashboard or in a paired Telegram chat; other questions are answered in their native client.
 
 With the dashboard closed, a working Telegram approval card can still handle the request. If no approval channel can handle it, AgentMast returns control to the agent's native prompt. Pending web approvals have a three-second reconnection window when the last dashboard tab closes.
 

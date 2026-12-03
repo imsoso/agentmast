@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { Session } from '@agentdeck/shared';
 import type { useApprovalNotifications } from '../approval-notifications';
 import { isSessionDone } from '../format';
@@ -13,6 +14,7 @@ export function Header({ mode, connected, sessions, showPhone, onTogglePhone, on
   onRestart: () => void;
   notifications: ReturnType<typeof useApprovalNotifications>;
 }) {
+  const [showNotificationHelp, setShowNotificationHelp] = useState(false);
   const stats = [
     { label: 'Running', count: sessions.filter(session => session.status === 'running').length, dot: 'bg-emerald-400', text: 'text-emerald-300' },
     { label: 'Waiting', count: sessions.filter(session => session.status.startsWith('waiting_') || (session.status !== 'running' && session.pendingInputCount)).length, dot: 'bg-amber-400', text: 'text-amber-300' },
@@ -51,7 +53,13 @@ export function Header({ mode, connected, sessions, showPhone, onTogglePhone, on
             </button>
           )}
           {mode === 'live' && notifications.active && (
-            <button type="button" className="deck-button" onClick={notifications.test} title="Send a test desktop notification">Test notification</button>
+            <button type="button" className="deck-button" onClick={() => { notifications.test(); setShowNotificationHelp(true); }}
+              title="Send a test desktop notification">Test notification</button>
+          )}
+          {mode === 'live' && showNotificationHelp && (
+            <p role="status" className="w-full text-xs text-zinc-400">
+              If no notification appears, check browser and system notification permissions, Focus or Do Not Disturb, and screen-sharing settings. The browser cannot confirm whether the system displayed it.
+            </p>
           )}
           {mode === 'demo' && (
             <div className="flex items-center gap-1.5">
