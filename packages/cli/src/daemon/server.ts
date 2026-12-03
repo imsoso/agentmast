@@ -197,7 +197,7 @@ export function startServer(opts: ServerOptions) {
       const { sessionId, summary, detail, tool } = body;
       const title = typeof body.title === 'string' ? body.title : undefined;
       const cwd = typeof body.cwd === 'string' ? body.cwd : undefined;
-      const origin = body.origin === 'codex' || body.origin === 'zcode' ? body.origin : undefined;
+      const origin = body.origin === 'codex' || body.origin === 'zcode' || body.origin === 'claude-code' ? body.origin : undefined;
       if (origin && bus.mode !== 'live') return send(res, 204);
       if (res.destroyed) return;
       const showNativePrompt = (kind: NonNullable<ApprovalRequest['origin']>) => {

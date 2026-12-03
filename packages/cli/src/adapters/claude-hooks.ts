@@ -5,6 +5,7 @@ export const CLAUDE_HOOKS = {
   SessionStart: { argument: 'session-start', type: 'session_start' },
   UserPromptSubmit: { argument: 'prompt', type: 'prompt' },
   PreToolUse: { argument: 'pre-tool', type: 'tool_pre' },
+  PermissionRequest: { argument: 'permission-request', type: 'notify' },
   PostToolUse: { argument: 'post-tool', type: 'tool_post' },
   PostToolUseFailure: { argument: 'post-tool-failure', type: 'tool_post' },
   Notification: { argument: 'notify', type: 'notify' },
@@ -56,7 +57,7 @@ export function normalizeClaudeHook(argument: string, payload: unknown, ts = Dat
     }
     case 'notify':
       event.text = string(data.message)?.slice(0, 256);
-      event.notifyKind = data.notification_type === 'permission_prompt' || data.notification_type === 'idle_prompt'
+      event.notifyKind = name === 'PermissionRequest' ? 'permission_prompt' : data.notification_type === 'permission_prompt' || data.notification_type === 'idle_prompt'
         ? data.notification_type : 'other';
       break;
   }

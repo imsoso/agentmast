@@ -96,7 +96,7 @@ export async function runHook([source, providerArgument, mode]: readonly string[
     if (argument === 'permission-request' && event.kind === 'codex') {
       event.notifyKind = 'other';
       event.text = 'Approval handled in Codex';
-    } else if (argument === 'permission-request' && mode === 'web-approval') {
+    } else if (argument === 'permission-request' && (mode === 'web-approval' || event.kind === 'claude-code')) {
       const approval = nativeApproval(event, payload);
       const zcodeTool = event.kind === 'zcode' ? zcodeToolIdentity(payload) : undefined;
       if (approval && (event.kind !== 'zcode' || zcodeTool)) {

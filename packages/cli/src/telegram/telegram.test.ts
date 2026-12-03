@@ -7,6 +7,7 @@ import { nativeApproval } from '../adapters/native-approval.js';
 import { installTelegramApprovals } from './bot.js';
 import { installPairing } from './pairing.js';
 import { pollTelegram } from './poll.js';
+import { approvalText } from './render.js';
 
 const token = '123456:test_bot_token';
 const operator = { id: 41, is_bot: false, first_name: 'Operator' } as const;
@@ -98,6 +99,13 @@ describe('Telegram pairing', () => {
 });
 
 describe('Telegram approvals', () => {
+  it('only offers Telegram approval when the tool parameters are fully represented', () => {
+    const base = { id: 'fixture', sessionId: 's', createdAt: 1, expiresAt: 2, risk: 'unrated', summary: 'fixture' } as const;
+    expect(approvalText({ ...base, origin: 'zcode', detail: { tool: 'Read', filePath: 'file', context: JSON.stringify({ file_path: 'file', extra: 'hidden' }) } })).toBeUndefined();
+    expect(approvalText({ ...base, origin: 'claude-code', detail: { tool: 'Write', context: 'private content' } })).toBeUndefined();
+    expect(approvalText({ ...base, origin: 'claude-code', detail: { tool: 'Bash', command: 'pwd' } })).toContain('pwd');
+    expect(approvalText({ ...base, origin: 'claude-code', detail: { tool: 'Bash', command: 'pwd', context: '{"extra":true}' } })).toBeUndefined();
+  });
   it('returns a native approval to its original client without approving it', async () => {
     const { bot, calls, tap } = fixture();
     const bus = new Bus({ mode: 'live' });
@@ -196,7 +204,7 @@ describe('Telegram approvals', () => {
     const event = { kind: 'zcode', sessionId: 'session', type: 'notify', ts: 1 } as const;
     try {
       const write = nativeApproval(event, { tool_name: 'Write', tool_input: { file_path: 'sample.txt', content: 'fixture private body' } })!;
-      const read = nativeApproval(event, { tool_name: 'Read', tool_input: { file_path: 'sample.txt', private_key: 'fixture private parameter' } })!;
+      const read = nativeApproval(event, { tool_name: 'Read', tool_input: { file_path: 'sample.txt' } })!;
       const writing = bus.requestApproval({ id: 'write', ...write });
       const reading = bus.requestApproval({ id: 'read', ...read });
       await settled();

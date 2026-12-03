@@ -15,7 +15,18 @@ export function approvalText(approval: ApprovalRequest): string | undefined {
     // Only a read with a bounded, explicit path can be reviewed from Telegram.
     if (detail.tool !== 'Read' || typeof detail.filePath !== 'string' || !detail.filePath.trim()
       || detail.filePath.length > 512 || /[\p{Cc}\p{Cf}]/u.test(detail.filePath)) return;
+    try {
+      const context: unknown = detail.context ? JSON.parse(detail.context) : {};
+      if (!context || typeof context !== 'object' || Array.isArray(context)
+        || Object.keys(context).some(key => key !== 'file_path')) return;
+    } catch { return; }
     return `NATIVE · ZCode permission request\nRead\n${detail.filePath}`;
+  }
+  if (approval.origin === 'claude-code') {
+    // Avoid transmitting file contents or unreviewed tool arguments in chat.
+    if (detail.tool !== 'Bash' || !detail.command || detail.context || detail.diffPreview
+      || detail.command.length > 1000 || /[\p{Cc}\p{Cf}]/u.test(detail.command)) return;
+    return `NATIVE · Claude Code permission request\nBash\n${detail.command}`;
   }
   return [
     `${approval.origin ? 'NATIVE' : approval.risk.toUpperCase()} · ${approval.summary}`,
@@ -26,7 +37,7 @@ export function approvalText(approval: ApprovalRequest): string | undefined {
 function resultText(item: TelegramApproval): string {
   const d = item.decision;
   if (!d) return 'Awaiting decision';
-  const destination = item.request.origin === 'zcode' ? 'ZCode' : item.request.origin === 'codex' ? 'Codex' : 'the terminal';
+  const destination = item.request.origin === 'zcode' ? 'ZCode' : item.request.origin === 'codex' ? 'Codex' : item.request.origin === 'claude-code' ? 'Claude Code' : 'the terminal';
   if (d.by === 'timeout') return `Timed out · Continue in ${destination}`;
   if (d.by === 'session_end') return 'Session ended';
   if (d.by === 'cancelled') return 'Approval cancelled';
@@ -48,7 +59,7 @@ export function renderApprovals(header: string, items: TelegramApproval[]) {
           { text: 'Approve', callback_data: `a:${request.id}:approve` },
           { text: 'Reject', callback_data: `a:${request.id}:reject` },
           { text: 'Reply', callback_data: `a:${request.id}:reply` },
-          ...(request.origin ? [{ text: `Use ${request.origin === 'zcode' ? 'ZCode' : 'Codex'}`, callback_data: `a:${request.id}:defer` }] : []),
+          ...(request.origin ? [{ text: `Use ${request.origin === 'zcode' ? 'ZCode' : request.origin === 'claude-code' ? 'Claude Code' : 'Codex'}`, callback_data: `a:${request.id}:defer` }] : []),
         ]),
     },
     link_preview_options: { is_disabled: true } as const,

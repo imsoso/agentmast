@@ -5,6 +5,7 @@ const payloads = {
   SessionStart: { source: 'startup' },
   UserPromptSubmit: { prompt: 'Add a test' },
   PreToolUse: { tool_name: 'Write', tool_input: { file_path: '/project/api.test.ts', content: 'file contents' } },
+  PermissionRequest: { tool_name: 'Bash', tool_input: { command: 'npm test' } },
   PostToolUse: { tool_name: 'Bash', tool_input: { command: 'npm test' }, tool_response: { stdout: 'test output' } },
   PostToolUseFailure: { tool_name: 'Bash', tool_input: { command: 'npm test' }, error: 'private error' },
   Notification: { notification_type: 'permission_prompt', message: 'Claude needs your permission' },

@@ -76,6 +76,21 @@ it('keeps a no-ID ZCode request native after an identical prior call was approve
 
 const codexRequest = { sessionId: 'test-codex', origin: 'codex', summary: 'Permission request', detail: { tool: 'Bash' } };
 
+it('routes a Claude Code permission to the web and defers when no receiver is available', async () => {
+  await withLiveServer(async (bus, post, routing) => {
+    const request = { sessionId: 'claude-fixture', origin: 'claude-code', summary: 'Claude permission', detail: { tool: 'Bash', command: 'fixture' } };
+    await expect(post('/api/approvals', request)).resolves.toEqual({ status: 204, body: undefined });
+    expect(bus.snapshot().sessions[0]).toMatchObject({ kind: 'claude-code', status: 'waiting_terminal' });
+    routing.setWebAvailable(true);
+    const pending = post('/api/approvals', request);
+    await expect.poll(() => bus.snapshot().approvals).toHaveLength(1);
+    const [approval] = bus.snapshot().approvals;
+    expect(approval.origin).toBe('claude-code');
+    expect(bus.decide({ approvalId: approval.id, action: 'reject', by: 'web' })).toBe(true);
+    expect(JSON.parse((await pending).body!)).toMatchObject({ action: 'reject', by: 'web' });
+  });
+});
+
 it('returns to the native prompt without creating a remote approval when no receiver is available', async () => {
   await withLiveServer(async (bus, post) => {
     await expect(post('/api/approvals', codexRequest)).resolves.toEqual({ status: 204, body: undefined });

@@ -210,6 +210,6 @@ export function describeDecision(d: Decision, origin?: ApprovalRequest['origin']
     case 'reply':
       return `💬 ${d.text ?? ''}`.trim();
     case 'defer':
-      return origin === 'zcode' ? 'Continue in ZCode' : 'Continue in Codex';
+      return origin === 'zcode' ? 'Continue in ZCode' : origin === 'claude-code' ? 'Continue in Claude Code' : 'Continue in Codex';
   }
 }

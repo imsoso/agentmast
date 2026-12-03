@@ -34,6 +34,14 @@ exports[`Claude Code hook payloads > maps the documented events to dashboard eve
   {
     "cwd": "/workspace/project",
     "kind": "claude-code",
+    "notifyKind": "permission_prompt",
+    "sessionId": "sample-session",
+    "ts": 42,
+    "type": "notify",
+  },
+  {
+    "cwd": "/workspace/project",
+    "kind": "claude-code",
     "sessionId": "sample-session",
     "tool": {
       "input": {

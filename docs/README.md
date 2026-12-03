@@ -6,6 +6,7 @@
 |---|---|
 | [handoff.md](./handoff.md) | 编码交接 Prompt、版本现状和接手后的第一项工作 |
 | [PRD.md](./PRD.md) | 定位、目标、用户故事与验收、功能范围、非功能需求 |
+| [codex-app-server-design.md](./codex-app-server-design.md) | Codex 受控会话、远程审批和提问接入提案（待评审） |
 | [architecture.md](./architecture.md) | 技术栈、架构图、目录结构、领域模型、HTTP/WS 契约、Hook / PTY / 策略 / Telegram 设计、风险 |
 | [demo-storyboard.md](./demo-storyboard.md) | 30 秒分镜、剧本时间轴、录制与后期指南、发布文案 |
 | [roadmap.md](./roadmap.md) | 技术验收、GitHub 公开与推广待办、v0.2 打磨项、Token 基准方法 |
