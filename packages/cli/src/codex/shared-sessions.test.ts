@@ -96,7 +96,9 @@ readline.createInterface({input:process.stdin}).on('line', line => {
   chmodSync(executable, 0o700);
   const manager = new SharedSessions(executable, dir);
   try {
-    expect((await manager.resume(id)).messages).toEqual([{ role: 'user', text: 'hello' }, { role: 'assistant', text: 'hi' }]);
+    const first = manager.resume(id);
+    await expect(manager.resume(id)).rejects.toThrow('cannot be resumed');
+    expect((await first).messages).toEqual([{ role: 'user', text: 'hello' }, { role: 'assistant', text: 'hi' }]);
     await expect(manager.resume(id)).rejects.toThrow('cannot be resumed');
   } finally { await manager.close(); }
 });

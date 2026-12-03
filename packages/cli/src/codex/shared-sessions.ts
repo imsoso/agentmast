@@ -18,6 +18,7 @@ export class SharedSessions {
   private server?: CodexAppServer;
   private starting?: Promise<CodexAppServer>;
   private readonly threads = new Map<string, Thread>();
+  private readonly resuming = new Set<string>();
   private readonly hookIds = new Set<string>();
   private readonly fileItems = new Map<string, unknown>();
   private readonly permissionRequests = new Map<string, string>();
@@ -115,9 +116,10 @@ export class SharedSessions {
   }
 
   async resume(threadId: string): Promise<Thread> {
-    if (this.closed || !uuid.test(threadId) || this.threads.has(threadId)) throw new Error('Session cannot be resumed');
+    if (this.closed || !uuid.test(threadId) || this.threads.has(threadId) || this.resuming.has(threadId)) throw new Error('Session cannot be resumed');
     if (this.threads.size + this.creating >= 32) throw new Error('Session limit reached');
     this.creating++;
+    this.resuming.add(threadId);
     try {
       const server = await this.getServer();
       const read = await server.request('thread/read', { threadId, includeTurns: true }) as { thread?: Record<string, any> };
@@ -142,7 +144,7 @@ export class SharedSessions {
       this.threads.set(threadId, session);
       this.changed();
       return { ...session, messages: [...session.messages] };
-    } finally { this.creating--; }
+    } finally { this.resuming.delete(threadId); this.creating--; }
   }
 
   setWebAvailable(available: boolean): void {
