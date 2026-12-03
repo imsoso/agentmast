@@ -28,7 +28,7 @@
 
 ### Bug 待办
 
-- [ ] **Codex 网页 / Telegram 审批频繁，核实原生自动审核是否被提前接管**（2026-12-03）。用户反馈频繁需要 Approve；当前 AgentMast 的 `PermissionRequest` Hook 会等待远程决定，Approve 只允许当前请求，不保存同类授权。OpenAI 的 [PermissionRequest 实现](https://github.com/openai/codex/blob/main/codex-rs/hooks/src/events/permission_request.rs)说明该 Hook 位于 guardian / 原生审批 UI 之前，可能使已配置的自动审核没有机会处理；近期本机会话的 transcript 中可确认 `approvals_reviewer=auto_review`，但是否在本机版本逐条提前接管仍须隔离对照。先验证原生规则、自动审核及 Hook 的真实顺序，区分重复请求和无持久授权；设计遵守既有权限策略、保留拒绝及原生回退的方案，不能为减少审批而自动放行。
+- [ ] **Codex 原生审批与远程审批共存**（2026-12-03）。`PermissionRequest` Hook 先于原生审核运行，且未提供当前审核者；运行中的 turn 还可切换审核者。为保留自动审核和同类授权，AgentMast 将 Codex 请求交回原生流程，目前无法在网页 / Telegram 决定这些请求。待上游提供审核后的人工审批接入点后再评估恢复远程审批；不能自动放行或依据可能过期的 transcript 设置猜测审核者。
 
 - [ ] **AgentMast 系统通知未弹出**（2026-12-03）。用户反馈审批或提问提醒不弹。现场只读检查：Live 看板已连接、应用内通知开关及 Chrome 站点权限已开启；macOS 的 Chrome 桌面通知已开启，但“工作”专注模式开启且未允许 Chrome，普通 Chrome 通知被静音；屏幕镜像或共享时系统也设置为关闭通知。源码已覆盖 `Needs input` 和原生权限提示，增加测试通知入口及浏览器投递错误反馈，并测试去重、关闭、点击定位和隐私。用户选择保持专注模式设置；看板测试通知入口会提示检查系统权限和专注模式。系统横幅仍待用户选择合适设置后验收。
 

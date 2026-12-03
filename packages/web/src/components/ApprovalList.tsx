@@ -62,6 +62,7 @@ function ApprovalItem({ approval, connected, onDecide, shortcutActive }: {
         </button>
         {native && <button type="button" disabled={!connected} className="deck-button" aria-keyshortcuts={shortcutActive && connected ? '4' : undefined} onClick={() => onDecide(approval.id, 'defer')}>{badge(4)} Use {native}</button>}
       </div>
+      {native && <p className="mt-2 text-xs text-zinc-400">To choose a broader permission scope, select Use {native} and check the options available there.</p>}
       {replying && (
         <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={event => {
           event.preventDefault();

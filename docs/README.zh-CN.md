@@ -32,7 +32,7 @@ Codex 需要审核并信任 AgentMast 的 Hook，才会开始上报会话。
 | 客户端 | 安装 Hook | 权限确认 | 会话 Token |
 | --- | --- | --- | --- |
 | Claude Code | `agentmast install-hooks` | 在 Claude Code 确认 | 自动统计 |
-| Codex | `agentmast install-hooks --codex` | 支持的请求可在网页和 Telegram 处理 | 自动统计 |
+| Codex | `agentmast install-hooks --codex` | 交由 Codex 配置的审核者处理 | 自动统计 |
 | ZCode | `agentmast install-hooks --zcode` | 请求带原生调用 ID 时可在网页处理。符合条件的读取请求可用 Telegram 按钮。 | 本地源码构建支持，需要 `sqlite3` |
 | Antigravity CLI | `agentmast install-hooks --antigravity` | 在 Antigravity 确认 | 本地源码构建支持，需要会话 transcript |
 
@@ -55,3 +55,5 @@ Codex 需要审核并信任 AgentMast 的 Hook，才会开始上报会话。
 看板仅监听本机回环地址，配置和会话事件日志保存在 `~/.agentdeck`。开启 Telegram 后，支持的审批预览和 Claude Code 问题会发往已配对的私聊，问题和答案可能含有敏感信息。[架构与安全模型](./architecture.md)
 
 [源码构建](../README.md#build-from-source) · [项目文档](./README.md) · [路线图](./roadmap.md) · [MIT 许可](../LICENSE)
+
+Codex 权限请求交由 Codex 处理，以保留其自动审核和原生授权规则；Hook 无法确定最终是否需要人工审批，因此 AgentMast 不提供该请求的远程审批或人工审批通知。支持的 ZCode 审批可点 **Use ZCode** 回到客户端，查看是否提供更广的授权范围。AgentMast 的 Approve 仅针对当前请求。

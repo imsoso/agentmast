@@ -32,7 +32,7 @@ Send a message in a local Codex session and watch for its card at `http://127.0.
 | Agent | Hook install | Permissions | Session tokens |
 | --- | --- | --- | --- |
 | Claude Code | `agentmast install-hooks` | Confirm in Claude Code | Automatic |
-| Codex | `agentmast install-hooks --codex` | Web and Telegram for supported requests | Automatic |
+| Codex | `agentmast install-hooks --codex` | In Codex, using its configured reviewer | Automatic |
 | ZCode | `agentmast install-hooks --zcode` | Web when the request includes a native tool call ID. Telegram buttons are available for eligible read requests. | Available in a source build with `sqlite3` |
 | Antigravity CLI | `agentmast install-hooks --antigravity` | Confirm in Antigravity | Available in a source build when a transcript is present |
 
@@ -47,6 +47,8 @@ For desktop reminders about pending approvals and questions, turn on **Notificat
 On the dashboard, the newest pending approval has solid number badges: press **1** to approve, **2** to reject, **3** to write feedback, or **4** to return to the native client when available. Older approvals have dim badges. Keyboard shortcuts do not run while typing.
 
 With the dashboard closed, a working Telegram approval card can still handle the request. If no approval channel can handle it, AgentMast returns control to the agent's native prompt. Pending web approvals have a three-second reconnection window when the last dashboard tab closes.
+
+Codex permission requests always continue in Codex so its configured automatic reviewer and native approval rules can run. AgentMast cannot determine from the hook whether Codex will require a human decision, and does not offer a remote decision for those requests. For supported native approvals shown by AgentMast, **Use ZCode** returns the request to ZCode, where broader permission choices may be available. AgentMast's Approve applies only to the current request.
 
 ### Read your usage
 

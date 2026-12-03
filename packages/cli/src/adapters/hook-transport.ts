@@ -90,7 +90,13 @@ export async function runHook([source, providerArgument, mode]: readonly string[
         }
       }
     }
-    if (argument === 'permission-request' && mode === 'web-approval') {
+    // Codex invokes PermissionRequest before its configured reviewer. Its hook
+    // payload does not identify that reviewer, which can change during a turn.
+    // Never replace the native decision with an AgentMast approval.
+    if (argument === 'permission-request' && event.kind === 'codex') {
+      event.notifyKind = 'other';
+      event.text = 'Approval handled in Codex';
+    } else if (argument === 'permission-request' && mode === 'web-approval') {
       const approval = nativeApproval(event, payload);
       const zcodeTool = event.kind === 'zcode' ? zcodeToolIdentity(payload) : undefined;
       if (approval && (event.kind !== 'zcode' || zcodeTool)) {

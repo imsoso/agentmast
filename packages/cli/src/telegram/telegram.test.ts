@@ -98,6 +98,23 @@ describe('Telegram pairing', () => {
 });
 
 describe('Telegram approvals', () => {
+  it('returns a native approval to its original client without approving it', async () => {
+    const { bot, calls, tap } = fixture();
+    const bus = new Bus({ mode: 'live' });
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus);
+    try {
+      const request = approval(bus, 'native-fallback');
+      await settled();
+      expect(JSON.stringify(calls[0].payload.reply_markup)).toContain('a:native-fallback:defer');
+      await tap(calls[0].messageId!, 'a:native-fallback:defer');
+      await expect(request).resolves.toMatchObject({ action: 'defer', by: 'telegram' });
+      expect(bus.snapshot().sessions[0].status).toBe('waiting_terminal');
+    } finally {
+      bus.reset();
+      dispose();
+    }
+  });
+
   it('groups requests and accepts only buttons in the authorized chat and original message', async () => {
     const { bot, calls, tap } = fixture();
     const bus = new Bus({ mode: 'live' });
@@ -189,7 +206,7 @@ describe('Telegram approvals', () => {
       expect(writeNotice.payload.text).toContain('review the complete permission request');
       expect(readNotice.payload.text).toContain('sample.txt');
       expect(writeNotice.payload.reply_markup).toEqual({ inline_keyboard: [] });
-      expect(readNotice.payload.reply_markup).toMatchObject({ inline_keyboard: [[{ callback_data: 'a:read:approve' }, {}, {}]] });
+      expect(readNotice.payload.reply_markup).toMatchObject({ inline_keyboard: [[{ callback_data: 'a:read:approve' }, {}, {}, { callback_data: 'a:read:defer' }]] });
       expect(delivery.mock.calls).toEqual([['write', false], ['read', true]]);
       expect(JSON.stringify(calls)).not.toContain('fixture private');
       expect(bus.getApproval('write')?.detail.context).toContain('fixture private body');

@@ -162,7 +162,7 @@ export class Bus {
   /** Returns false if the approval does not exist (already handled / expired). */
   decide(d: Decision): boolean {
     const p = this.approvals.get(d.approvalId);
-    if (!p || (d.action === 'defer' && (!p.req.origin || (d.by !== 'web' && d.by !== 'unavailable')))) return false;
+    if (!p || (d.action === 'defer' && (!p.req.origin || (d.by !== 'web' && d.by !== 'telegram' && d.by !== 'unavailable')))) return false;
     const resolvedAt = Date.now();
     if ((d.by === 'web' || d.by === 'telegram' || d.by === 'replay') && resolvedAt >= p.req.expiresAt) {
       this.decide({ approvalId: d.approvalId, action: 'reject', by: 'timeout' });

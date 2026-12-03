@@ -48,6 +48,7 @@ export function renderApprovals(header: string, items: TelegramApproval[]) {
           { text: 'Approve', callback_data: `a:${request.id}:approve` },
           { text: 'Reject', callback_data: `a:${request.id}:reject` },
           { text: 'Reply', callback_data: `a:${request.id}:reply` },
+          ...(request.origin ? [{ text: `Use ${request.origin === 'zcode' ? 'ZCode' : 'Codex'}`, callback_data: `a:${request.id}:defer` }] : []),
         ]),
     },
     link_preview_options: { is_disabled: true } as const,

@@ -311,6 +311,8 @@ PreToolUse 的输出：
 
 #### ZCode 与 Antigravity Hooks
 
+Codex 的 `PermissionRequest` 在配置的审核者之前调用，且不带当前审核者；审核者还能在 turn 中途更改。AgentMast 对 Codex 不截获决定，交回原生审核，以保留自动审核及原生授权范围。该事件本身不表示一定需要人工审批，因此不会据此发出人工审批通知。
+
 先启动 `agentmast up`，再为需要的客户端安装 Hook，并开启新会话。
 
 - **ZCode** 用 `agentmast install-hooks --zcode` 安装到 `~/.zcode/cli/config.json`。加 `--project` 使用项目的 `.zcode/config.json`，或复用已有的 `zcode.json`。在 ZCode 的 Settings → Hooks 启用 Hook 并信任项目配置。会话状态进入看板。ZCode 的原生 `PermissionRequest` 支持从网页或已配对的 Telegram 接受决定。超时或选择回原应用时恢复原生权限确认。[ZCode Hooks](https://zcode.z.ai/en/docs/hooks)
