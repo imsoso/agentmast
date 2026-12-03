@@ -334,3 +334,93 @@ describe('Telegram question answers', () => {
     } finally { dispose(); inputs.close(); }
   });
 });
+
+describe('managed Codex Telegram', () => {
+  it('requires delivery, polling availability and the original message for command decisions', async () => {
+    const { bot, calls, tap } = fixture();
+    const bus = new Bus({ mode: 'live' });
+    const approval = { id: 'approval', threadId: 'thread', status: 'pending', view: {
+      kind: 'command', threadId: 'thread', turnId: 'turn', itemId: 'item', command: 'pwd', cwd: '/workspace',
+      contextComplete: true, available: ['accept', 'acceptForSession', 'decline'],
+    } };
+    const delivery = vi.fn();
+    const decide = vi.fn(() => 'submitted');
+    const managed = { snapshot: () => ({ threads: [], approvals: [approval], inputs: [] }), subscribe: () => () => {}, telegramDelivery: delivery, decideTelegram: decide } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+    let available: (value: boolean) => void = () => {};
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, () => {}, undefined, undefined, managed, set => { available = set; });
+    try {
+      await settled();
+      const sent = calls.find(call => call.method === 'sendMessage')!;
+      expect(sent.payload.text).toContain('pwd');
+      expect(JSON.stringify(sent.payload.reply_markup)).not.toContain('acceptForSession');
+      expect(delivery).toHaveBeenCalledWith('approval', false);
+      await tap(sent.messageId!, 'mc:approval:accept');
+      expect(decide).not.toHaveBeenCalled();
+      available(true);
+      expect(delivery).toHaveBeenLastCalledWith('approval', true);
+      await tap(sent.messageId! + 1, 'mc:approval:accept');
+      expect(decide).not.toHaveBeenCalled();
+      await tap(sent.messageId!, 'mc:approval:accept', { id: 99, is_bot: false, first_name: 'Other' });
+      expect(decide).not.toHaveBeenCalled();
+      await tap(sent.messageId!, 'mc:approval:accept');
+      expect(decide).toHaveBeenCalledOnce();
+      available(false);
+      expect(delivery).toHaveBeenLastCalledWith('approval', false);
+    } finally { dispose(); }
+  });
+
+  it('does not make a failed Telegram delivery actionable', async () => {
+    const { bot } = fixture();
+    vi.spyOn(bot.api, 'sendMessage').mockRejectedValue(new Error('offline'));
+    const bus = new Bus({ mode: 'live' });
+    const delivery = vi.fn();
+    const managed = { snapshot: () => ({ threads: [], approvals: [{ id: 'failed', threadId: 't', status: 'pending', view: { kind: 'command', command: 'pwd', cwd: '/', contextComplete: true, available: ['accept'] } }], inputs: [] }), subscribe: () => () => {}, telegramDelivery: delivery } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+    let available: (value: boolean) => void = () => {};
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, () => {}, undefined, undefined, managed, set => { available = set; });
+    try {
+      available(true);
+      await settled();
+      expect(delivery).toHaveBeenCalledWith('failed', false);
+      expect(delivery).not.toHaveBeenCalledWith('failed', true);
+    } finally { dispose(); }
+  });
+
+  it('maps replies to question IDs and checks the original message', async () => {
+    const { bot, calls, reply } = fixture();
+    const bus = new Bus({ mode: 'live' });
+    const input = { id: 'question', threadId: 'thread', status: 'pending', questions: [
+      { id: 'first', header: 'First', question: 'Pick', isSecret: false, isOther: false, options: [{ label: 'A', description: 'Option' }] },
+      { id: 'second', header: 'Second', question: 'Explain', isSecret: false, isOther: true, options: null },
+    ] };
+    const answer = vi.fn(() => 'submitted');
+    const managed = { snapshot: () => ({ threads: [], approvals: [], inputs: [input] }), subscribe: () => () => {}, telegramDelivery: vi.fn(), answerTelegram: answer } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+    let available: (value: boolean) => void = () => {};
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, () => {}, undefined, undefined, managed, set => { available = set; });
+    try {
+      available(true);
+      await settled();
+      const sent = calls.find(call => call.method === 'sendMessage')!;
+      await reply(sent.messageId! + 1, 'A\ntext');
+      expect(answer).not.toHaveBeenCalled();
+      await reply(sent.messageId!, 'A\ntext');
+      expect(answer).toHaveBeenCalledWith('thread', 'question', { first: 'A', second: 'text' }, expect.any(String));
+    } finally { dispose(); }
+  });
+
+  it('does not send secret question content or register it as actionable', async () => {
+    const { bot, calls } = fixture();
+    const bus = new Bus({ mode: 'live' });
+    const delivery = vi.fn();
+    const managed = { snapshot: () => ({ threads: [], approvals: [], inputs: [{ id: 'secret', threadId: 't', status: 'pending', questions: [{ id: 'q', header: 'private header', question: 'private question', isSecret: true, isOther: true, options: null }] }] }), subscribe: () => () => {}, telegramDelivery: delivery } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+    let available: (value: boolean) => void = () => {};
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, () => {}, undefined, undefined, managed, set => { available = set; });
+    try {
+      available(true);
+      await settled();
+      const sent = calls.find(call => call.method === 'sendMessage')!;
+      expect(sent.payload.text).toContain('sensitive question');
+      expect(sent.payload.text).not.toContain('private');
+      expect(delivery).not.toHaveBeenCalledWith('secret', true);
+    } finally { dispose(); }
+  });
+});

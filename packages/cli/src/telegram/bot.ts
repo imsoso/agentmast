@@ -8,6 +8,8 @@ import type { TelegramConfig } from './config.js';
 import { botApiSignal, createTelegramBot, pollTelegram, retryableTelegramError, telegramFailure } from './poll.js';
 import { approvalText, MESSAGE_BUDGET, renderApprovals, type TelegramApproval } from './render.js';
 import { installTelegramInputNotices } from './input-notices.js';
+import { installManagedCodexTelegram } from './managed-codex.js';
+import type { SharedSessions } from '../codex/shared-sessions.js';
 
 type Group = {
   sessionId: string;
@@ -29,6 +31,8 @@ export function installTelegramApprovals(
   report: (message: string) => void = console.warn,
   onDelivery?: (id: string, delivered: boolean) => void,
   inputs?: InputRequests,
+  managed?: SharedSessions,
+  registerManagedAvailability?: (set: (value: boolean) => void) => void,
 ) {
   const { chatId, userId } = config;
   const active = new Map<string, Group>();
@@ -161,6 +165,9 @@ export function installTelegramApprovals(
     else report('Ignored an update from an unpaired Telegram chat.');
   });
 
+  const managedTelegram = managed ? installManagedCodexTelegram(bot, chatId, managed, report) : undefined;
+  if (managedTelegram) registerManagedAvailability?.(value => managedTelegram.setAvailable(value));
+
   bot.command('start', async ctx => {
     if (!ctx.match.trim()) await ctx.reply('AgentMast is paired to this chat. New approval requests will appear here.');
   });
@@ -237,21 +244,24 @@ export function installTelegramApprovals(
 
   return () => {
     delivery.abort();
+    managedTelegram?.dispose();
     disposeInputNotices();
     unsubscribe();
     for (const group of groups) clearTimeout(group.retry);
   };
 }
 
-export async function runTelegram(config: TelegramConfig, bus: Bus, routing: ApprovalRouting, inputs: InputRequests) {
+export async function runTelegram(config: TelegramConfig, bus: Bus, routing: ApprovalRouting, inputs: InputRequests, managed: SharedSessions) {
   const bot = createTelegramBot(config.token);
   const controller = new AbortController();
-  const dispose = installTelegramApprovals(bot, config, bus, console.warn, (id, delivered) => routing.telegramDelivery(id, delivered), inputs);
+  let setManagedAvailable = (_value: boolean) => {};
+  const dispose = installTelegramApprovals(bot, config, bus, console.warn, (id, delivered) => routing.telegramDelivery(id, delivered), inputs, managed, set => { setManagedAvailable = set; });
   try {
-    await pollTelegram(bot, ['message', 'callback_query'], controller.signal, console.warn, available => { routing.setTelegramAvailable(available); inputs.setTelegramAvailable(available); });
+    await pollTelegram(bot, ['message', 'callback_query'], controller.signal, console.warn, available => { routing.setTelegramAvailable(available); inputs.setTelegramAvailable(available); setManagedAvailable(available); });
   } finally {
     routing.setTelegramAvailable(false);
     inputs.setTelegramAvailable(false);
+    setManagedAvailable(false);
     controller.abort();
     dispose();
   }

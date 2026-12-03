@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -70,7 +71,11 @@ readline.createInterface({input: process.stdin}).on('line', line => {
     const approval = manager.snapshot().approvals[0];
     expect(manager.decide('wrong', approval.id, 'accept')).toBe('not_found');
     expect(manager.decide(id, approval.id, 'acceptForSession')).toBe('invalid');
-    expect(manager.decide(id, approval.id, 'accept')).toBe('submitted');
+    const hash = createHash('sha256').update(JSON.stringify(approval.view)).digest('hex');
+    expect(manager.decideTelegram(id, approval.id, 'accept', hash)).toBe('not_found');
+    manager.telegramDelivery(approval.id, true);
+    expect(manager.decideTelegram(id, approval.id, 'accept', 'wrong')).toBe('invalid');
+    expect(manager.decideTelegram(id, approval.id, 'accept', hash)).toBe('submitted');
     expect(manager.decide(id, approval.id, 'accept')).toBe('submitting');
     await vi.waitFor(() => expect(manager.snapshot().threads[0].status).toBe('open'));
     expect(manager.snapshot().threads[0].messages).toEqual([{ role: 'user', text: 'hello' }, { role: 'assistant', text: 'finished' }]);
@@ -169,6 +174,9 @@ if(m.id==='question'){const a=m.result?.answers;if(a?.choice?.answers?.[0]!=='A'
     await manager.send(id, 'start');
     await vi.waitFor(() => expect(manager.snapshot().inputs).toHaveLength(1));
     const request = manager.snapshot().inputs[0];
+    manager.telegramDelivery(request.id, true);
+    const hash = createHash('sha256').update(JSON.stringify(request.questions)).digest('hex');
+    expect(manager.answerTelegram(id, request.id, { choice:'A', secret:'synthetic-secret' }, hash)).toBe('not_found');
     expect(manager.answer('wrong-thread', request.id, { choice:'A', secret:'synthetic-secret' })).toBe('not_found');
     expect(manager.answer(id, request.id, { choice:'wrong', secret:'synthetic-secret' })).toBe('invalid');
     expect(manager.answer(id, request.id, { choice:'A', secret:'synthetic-secret' })).toBe('submitted');
@@ -334,4 +342,33 @@ readline.createInterface({input:process.stdin}).on('line', line => {
   const manager = new SharedSessions(executable, dir);
   try { expect(await manager.listRecent()).toEqual([{ id, cwd: '/workspace', title: 'Example' }]); }
   finally { await manager.close(); }
+});
+
+it('accepts a non-secret Telegram answer once and rejects a competing web answer', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentmast-telegram-answer-'));
+  dirs.push(dir);
+  const executable = join(dir, 'codex');
+  writeFileSync(executable, `#!${process.execPath}\n
+const readline=require('node:readline');const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');
+readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);
+if(m.method==='initialize')send({id:m.id,result:{codexHome:process.env.CODEX_HOME,userAgent:'Codex 0.173.0-alpha.4.1'}});
+if(m.method==='thread/start')send({id:m.id,result:{thread:{id:'${id}',cwd:m.params.cwd,ephemeral:false}}});
+if(m.method==='turn/start'){send({method:'turn/started',params:{threadId:'${id}',turn:{id:'turn'}}});send({id:m.id,result:{turn:{id:'turn'}}});send({id:'q',method:'item/tool/requestUserInput',params:{threadId:'${id}',turnId:'turn',itemId:'item',isBlocking:true,questions:[{id:'choice',header:'Choice',question:'Choose',isOther:false,isSecret:false,options:[{label:'A',description:''}]}]}});}
+if(m.id==='q'){if(m.result?.answers?.choice?.answers?.[0]!=='A')process.exit(3);send({method:'serverRequest/resolved',params:{threadId:'${id}',requestId:'q'}});send({method:'turn/completed',params:{threadId:'${id}',turn:{id:'turn',status:'completed'}}});}
+});`);
+  chmodSync(executable, 0o700);
+  const manager = new SharedSessions(executable, dir);
+  manager.setInputWebAvailable(true);
+  try {
+    await manager.create('/workspace');
+    await manager.send(id, 'start');
+    await vi.waitFor(() => expect(manager.snapshot().inputs).toHaveLength(1));
+    const input = manager.snapshot().inputs[0];
+    const hash = createHash('sha256').update(JSON.stringify(input.questions)).digest('hex');
+    manager.telegramDelivery(input.id, true);
+    expect(manager.answerTelegram(id, input.id, { choice: 'wrong' }, hash)).toBe('invalid');
+    expect(manager.answerTelegram(id, input.id, { choice: 'A' }, hash)).toBe('submitted');
+    expect(manager.answer(id, input.id, { choice: 'A' })).toBe('submitting');
+    await vi.waitFor(() => expect(manager.snapshot().threads[0].status).toBe('open'));
+  } finally { await manager.close(); }
 });

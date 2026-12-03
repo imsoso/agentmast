@@ -6,7 +6,7 @@
 
 ## 首期范围
 
-现有 daemon 按需启动独立的 `codex app-server`，通过子进程 stdio 通信。先交付受控会话和网页审批，再接入 Telegram。结构化答题可在网页审批之后交付，按对应渠道独立验收。Desktop 双端共享与附加活跃 turn 单列验证。
+现有 daemon 按需启动独立的 `codex app-server`，通过子进程 stdio 通信。受控会话、网页审批以及 Telegram 命令审批和非敏感阻塞问题已接入，按对应渠道独立验收。Desktop 双端共享与附加活跃 turn 单列验证。
 
 网页控制已开放部分受管会话能力；鉴权、上游请求收尾和完整审阅上下文仍须按请求类型验证。跨进程写入隔离尚无法保证。
 
@@ -32,7 +32,7 @@ flowchart LR
   Desktop[现有 Codex Desktop] --> Hook
 ```
 
-管理器负责子进程生命周期、初始化协商、JSON-RPC 编解码、请求关联、会话订阅与错误转换。受管会话视图目前发送给鉴权网页；Telegram 接入尚待实现。每个 server request 使用 `(进程代次, requestId, threadId, turnId)` 关联。Hook 与 App Server 同时报告同一线程时，以 App Server 为受控交互来源，按已验证的线程标识去重。
+管理器负责子进程生命周期、初始化协商、JSON-RPC 编解码、请求关联、会话订阅与错误转换。受管会话视图发送给鉴权网页；Telegram 支持完整展示的命令单次审批和非敏感阻塞问题，文件及权限审批仍仅在网页处理。每个 server request 使用 `(进程代次, requestId, threadId, turnId)` 关联。Hook 与 App Server 同时报告同一线程时，以 App Server 为受控交互来源，按已验证的线程标识去重。
 
 **Antigravity 接入边界。** 首期仅交付 Codex。网页审批阶段的待办状态改造只覆盖审批，结构化答题继续后置。daemon 负责操作者鉴权、会话归属、待办管理、重复提交、过期和敏感内容隔离。各协议适配器处理原生消息和可选决定，并根据各自协议的事件更新待办状态，包括取消和结束。`codex app-server` 与 `agy acp` 都使用 stdio JSON-RPC，可复用子进程管理，通用接口待第二个适配器验证后再定。Antigravity 先支持新建托管会话和网页单次允许或拒绝。官方 ACP 支持人工审批和 diff 展示，并沿用原生权限规则。现有实测覆盖已登录环境下的活动上报，开放审批前须验证隔离环境中的登录、有效权限规则与 Auto，以及原生请求能否提供完整审阅上下文和可观测的收尾结果。两项验证通过后，网页单次审批预计为中等增量。同类授权、Telegram 答题和附加已有会话各自验收。[Antigravity ACP 文档](https://antigravity.google/docs/ide/extensions/acp) · [ACP 工具调用协议](https://agentclientprotocol.com/protocol/v1/tool-calls) · [现有验证记录](roadmap.md#原生客户端验收)
 
@@ -49,13 +49,13 @@ flowchart LR
 - `item/permissions/requestApproval` 展示申请的文件和网络权限。daemon 只接受请求范围内的权限子集和该请求允许的 turn / session 授权范围。界面须明确显示实际授予范围。
 - 只在 App Server 发出人工请求时创建审批卡片。自动审核结果单独展示。
 - `item/tool/requestUserInput` 按题目 ID 解码和校验，提交格式为 `{ "answers": { "<questionId>": { "answers": ["<value>"] } } }`。当前答题仅支持经验证的 `codex-cli 0.171.0-alpha.13.2` 和 `0.173.0-alpha.4.1` 中 `isBlocking: true` 请求；未知版本保持关闭。网页须声明具备结构化答题能力。非阻塞请求及 Desktop 对话的答题接入单独验证。
-- 含 `isSecret` 题目的请求只在经鉴权的本地网页呈现和答复。Telegram 仅发送无正文提醒。AgentMast 仅将敏感答案用于本次上游答复，禁止写入自身的日志、历史和通用事件流。
+- 含 `isSecret` 题目的请求只在经鉴权的本地网页呈现和答复。Telegram 仅发送无正文提醒，且不算可答题渠道。AgentMast 仅将敏感答案用于本次上游答复，禁止写入自身的日志、历史和通用事件流。
 
 ### 请求收尾
 
-目标是让网页与 Telegram 共享同一请求；目前仅网页已接入。daemon 校验并原子占位后，界面显示「提交中」。后续提交收到「提交中」「已处理」或「已过期」提示。收到匹配的 `serverRequest/resolved` 或所属 turn 的终态后关闭待办。该通知也可能由上游清理触发，实际工具和 turn 结果分别读取 `item/completed` 和 `turn/completed`。
+网页与 Telegram 已接入的请求共享同一生命周期，只有成功投递且轮询可用的 Telegram 消息才算操作渠道。daemon 校验并原子占位后，界面显示「提交中」。后续提交收到「提交中」「已处理」或「已过期」提示。收到匹配的 `serverRequest/resolved` 或所属 turn 的终态后关闭待办。该通知也可能由上游清理触发，实际工具和 turn 结果分别读取 `item/completed` 和 `turn/completed`。
 
-每个请求有有限的有效期。最后一个具备该请求操作能力的渠道失联时启动有限重连窗口，以请求原有效期为上限。Telegram 投递失败视为该请求在 Telegram 不可用。请求创建时若没有可用渠道，同样启动该窗口。期限到达时，对命令和文件审批提交已验证的取消或拒绝，对权限请求提交空授权，对无法安全取消的阻塞问题发起 `turn/interrupt`。具体答复和中断路径须在支持版本上验证，超时不得自动批准或代答。写入结果不明确时在有限时间内等待上游终态，禁止重放决定。上游仍无响应时回收失联的受管进程，使其待办失效，并明确显示结果未知。
+每个请求有有限的有效期。最后一个具备该请求操作能力的渠道失联时启动有限重连窗口，以请求原有效期为上限。Telegram 投递失败视为该请求在 Telegram 不可用；暂不自动重试，后续状态变更或轮询重新连接可触发重新投递。请求创建时若没有可用渠道，同样启动该窗口。期限到达时，对命令和文件审批提交已验证的取消或拒绝，对权限请求提交空授权，对无法安全取消的阻塞问题发起 `turn/interrupt`。具体答复和中断路径须在支持版本上验证，超时不得自动批准或代答。写入结果不明确时在有限时间内等待上游终态，禁止重放决定。上游仍无响应时回收失联的受管进程，使其待办失效，并明确显示结果未知。
 
 ### 文件更新验证与限制
 

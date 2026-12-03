@@ -32,6 +32,7 @@ export class SharedSessions {
   private inputWebCount = 0;
   private readonly inputs = new Map<string, Input>();
   private readonly approvals = new Map<string, Approval>();
+  private readonly telegramDelivered = new Set<string>();
   private readonly lifecycle = new RequestLifecycle({
     reconnectMs: 5000, settleMs: 5000,
     expire: req => {
@@ -49,6 +50,7 @@ export class SharedSessions {
         if (!input) return;
         if (phase === 'pending' || phase === 'submitting' || phase === 'expiring') input.status = phase;
         else {
+          this.telegramDelivered.delete(id);
           this.inputs.delete(id);
           const thread = this.threads.get(input.threadId);
           if (thread && phase === 'expired') thread.result = 'Question expired; turn interrupted';
@@ -59,6 +61,7 @@ export class SharedSessions {
       }
       if (phase === 'pending' || phase === 'submitting' || phase === 'expiring') approval.status = phase;
       else {
+        this.telegramDelivered.delete(id);
         this.approvals.delete(id);
         for (const [key, value] of this.permissionRequests) if (value === id) this.permissionRequests.delete(key);
         const thread = this.threads.get(approval.threadId);
@@ -212,6 +215,33 @@ export class SharedSessions {
   answer(threadId: string, id: string, answers: unknown): string {
     const input = this.inputs.get(id);
     if (!input || input.threadId !== threadId || !this.server || !this.inputWebCount) return 'not_found';
+    const response = codexAnswers(input.questions, answers);
+    if (!response) return 'invalid';
+    const server = this.server;
+    return this.lifecycle.submit(id, req => server.respond(req.requestId, response));
+  }
+
+  telegramDelivery(id: string, delivered: boolean): void {
+    if (delivered && (this.approvals.has(id) || this.inputs.has(id))) this.telegramDelivered.add(id);
+    else this.telegramDelivered.delete(id);
+    this.lifecycle.setChannel(id, 'telegram', delivered && this.telegramDelivered.has(id));
+  }
+
+  decideTelegram(threadId: string, id: string, decision: string, contextHash: string): string {
+    const approval = this.approvals.get(id);
+    if (!approval || approval.threadId !== threadId || approval.view.kind !== 'command' || !this.server || !this.telegramDelivered.has(id)) return 'not_found';
+    const hash = createHash('sha256').update(JSON.stringify(approval.view)).digest('hex');
+    if (hash !== contextHash || !['accept', 'decline', 'cancel'].includes(decision)) return 'invalid';
+    const response = commandDecision(approval.view, decision, { complete: true, sessionScope: false });
+    if (!response) return 'invalid';
+    const server = this.server;
+    return this.lifecycle.submit(id, req => server.respond(req.requestId, response));
+  }
+
+  answerTelegram(threadId: string, id: string, answers: unknown, contextHash: string): string {
+    const input = this.inputs.get(id);
+    if (!input || input.threadId !== threadId || !this.server || !this.telegramDelivered.has(id) || input.questions.some(q => q.isSecret)) return 'not_found';
+    if (createHash('sha256').update(JSON.stringify(input.questions)).digest('hex') !== contextHash) return 'invalid';
     const response = codexAnswers(input.questions, answers);
     if (!response) return 'invalid';
     const server = this.server;

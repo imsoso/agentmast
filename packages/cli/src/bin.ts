@@ -89,7 +89,7 @@ async function cmdUp(flags: Record<string, string | boolean>) {
   if (!flags['no-open']) openBrowser(srv.url);
   void import('./telegram/config.js').then(async ({ loadTelegramConfig }) => {
     const telegram = loadTelegramConfig();
-    if (telegram) await (await import('./telegram/bot.js')).runTelegram(telegram, bus, srv.routing, srv.inputs);
+    if (telegram) await (await import('./telegram/bot.js')).runTelegram(telegram, bus, srv.routing, srv.inputs, sharedSessions);
   }).catch(error => console.warn(error instanceof Error ? error.message : 'Telegram integration stopped.'));
 }
 
