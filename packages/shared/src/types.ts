@@ -30,7 +30,7 @@ export interface Session {
   lastAction?: string;
   /** Bounded excerpt held in memory for the local dashboard. */
   lastReply?: string;
-  /** Count of Codex questions still awaiting input in the transcript. */
+  /** Count of pending Codex questions or interactive question calls. */
   pendingInputCount?: number;
   pendingApprovalIds: string[];
   nativeApprovalPending?: boolean;
@@ -67,6 +67,8 @@ export interface AgentEvent {
   text?: string;
   replyPreview?: string;
   pendingInputCount?: number;
+  /** Internal identifier for a native interactive question tool call. */
+  inputCallId?: string;
   approvalId?: string;
   approvalFallback?: boolean;
   turnId?: string;

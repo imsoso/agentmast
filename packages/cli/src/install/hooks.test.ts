@@ -179,7 +179,7 @@ describe('Claude Code settings', () => {
     const installed = readFileSync(settings, 'utf8');
     expect(readFileSync(`${settings}.agentdeck-bak`, 'utf8')).toBe(original);
     const hooks = JSON.parse(installed).hooks;
-    expect(Object.keys(hooks)).toHaveLength(7);
+    expect(Object.keys(hooks)).toHaveLength(Object.keys(CLAUDE_HOOKS).length);
     expect(hooks.SessionStart[0].hooks[0].command).toBe('echo user-hook');
     for (const [event, { argument }] of Object.entries(CLAUDE_HOOKS)) {
       expect(hooks[event].at(-1).hooks).toEqual([

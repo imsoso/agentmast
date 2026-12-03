@@ -33,6 +33,7 @@ export class Bus {
   private sessions = new Map<string, Session>();
   private approvals = new Map<string, PendingApproval>();
   private interruptedTurns = new Map<string, string>();
+  private inputCalls = new Map<string, Set<string>>();
   private datasets = new Map<string, TokenDataset>();
   private listeners = new Set<Listener>();
   private logFile?: string;
@@ -83,11 +84,27 @@ export class Bus {
         }
       }
     }
-    const next = reduceSession(this.sessions.get(ev.sessionId), ev);
+    let inputCount: number | undefined;
+    if (ev.kind !== 'codex') {
+      if (ev.type === 'session_start' || ev.type === 'session_end' || ev.type === 'stop' || ev.type === 'interrupt') {
+        if (this.inputCalls.delete(ev.sessionId)) inputCount = 0;
+      } else if (ev.inputCallId && (ev.type === 'tool_pre' || ev.type === 'tool_post')) {
+        const calls = this.inputCalls.get(ev.sessionId) ?? new Set<string>();
+        if (ev.type === 'tool_pre') calls.add(ev.inputCallId);
+        else calls.delete(ev.inputCallId);
+        if (calls.size) this.inputCalls.set(ev.sessionId, calls);
+        else this.inputCalls.delete(ev.sessionId);
+        inputCount = calls.size;
+      }
+    }
+    let next = reduceSession(this.sessions.get(ev.sessionId), ev);
+    if (inputCount !== undefined && ev.type !== 'session_end') {
+      next = reduceSession(next, { sessionId: ev.sessionId, kind: ev.kind, ts: ev.ts, type: 'input_status', pendingInputCount: inputCount });
+    }
     this.sessions.set(ev.sessionId, next);
     if (this.logFile && ev.type !== 'reply_preview' && ev.type !== 'input_status') {
       try {
-        const { replyPreview: _replyPreview, pendingInputCount: _pendingInputCount, ...loggedEvent } = ev;
+        const { replyPreview: _replyPreview, pendingInputCount: _pendingInputCount, inputCallId: _inputCallId, ...loggedEvent } = ev;
         appendFileSync(this.logFile, JSON.stringify(loggedEvent) + '\n', { mode: 0o600 });
       } catch {
         /* logging must never break the pipeline */
@@ -177,6 +194,7 @@ export class Bus {
     for (const id of [...this.approvals.keys()]) this.decide({ approvalId: id, action: 'reject', by: 'session_end' });
     this.sessions.clear();
     this.interruptedTurns.clear();
+    this.inputCalls.clear();
     this.broadcast(this.snapshot());
   }
 }

@@ -27,7 +27,10 @@ export function normalizeAntigravityHook(argument: string, payload: unknown, ts 
   if (event.type === 'prompt' && (invocationNum === 0 || invocationNum === undefined)) event.text = 'Awaiting Antigravity response';
 
   if (toolCall && typeof toolCall === 'object') {
-    const { name, args } = toolCall as Record<string, unknown>;
+    const { name, args, id } = toolCall as Record<string, unknown>;
+    if ((event.type === 'tool_pre' || event.type === 'tool_post') && name === 'ask_question') {
+      event.inputCallId = typeof id === 'string' && id ? id : 'question';
+    }
     if (typeof name === 'string' && name) {
       const input = args && typeof args === 'object' ? args as Record<string, unknown> : {};
       const preview = name === 'run_command' ? { command: input.CommandLine }

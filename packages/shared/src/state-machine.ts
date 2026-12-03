@@ -121,7 +121,7 @@ export function reduceSession(prev: Session | undefined, ev: AgentEvent): Sessio
       break;
     case 'input_status': {
       const count = ev.pendingInputCount ?? 0;
-      if (s.kind === 'codex' && Number.isSafeInteger(count) && count > 0) s.pendingInputCount = count;
+      if (Number.isSafeInteger(count) && count > 0) s.pendingInputCount = count;
       else delete s.pendingInputCount;
       break;
     }

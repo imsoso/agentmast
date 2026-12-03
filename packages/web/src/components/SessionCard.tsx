@@ -63,7 +63,7 @@ export function SessionCard({ session, approvals, connected, now, compact, onDec
             </motion.div>
           )}
           {pendingInput > 0 && (
-            <span className="rounded-full border border-sky-400/30 bg-sky-400/10 px-2.5 py-1.5 text-xs font-medium text-sky-300" title="Answer in Codex">
+            <span className="rounded-full border border-sky-400/30 bg-sky-400/10 px-2.5 py-1.5 text-xs font-medium text-sky-300" title={`Answer in ${KIND_LABEL[session.kind]}`}>
               Needs input{pendingInput > 1 ? ` · ${pendingInput}` : ''}
             </span>
           )}

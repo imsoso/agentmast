@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`Claude Code hook payloads > maps the seven documented events to dashboard events 1`] = `
+exports[`Claude Code hook payloads > maps the documented events to dashboard events 1`] = `
 [
   {
     "cwd": "/workspace/project",
@@ -30,6 +30,19 @@ exports[`Claude Code hook payloads > maps the seven documented events to dashboa
     },
     "ts": 42,
     "type": "tool_pre",
+  },
+  {
+    "cwd": "/workspace/project",
+    "kind": "claude-code",
+    "sessionId": "sample-session",
+    "tool": {
+      "input": {
+        "command": "npm test",
+      },
+      "name": "Bash",
+    },
+    "ts": 42,
+    "type": "tool_post",
   },
   {
     "cwd": "/workspace/project",

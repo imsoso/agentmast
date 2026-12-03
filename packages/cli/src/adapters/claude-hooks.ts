@@ -6,6 +6,7 @@ export const CLAUDE_HOOKS = {
   UserPromptSubmit: { argument: 'prompt', type: 'prompt' },
   PreToolUse: { argument: 'pre-tool', type: 'tool_pre' },
   PostToolUse: { argument: 'post-tool', type: 'tool_post' },
+  PostToolUseFailure: { argument: 'post-tool-failure', type: 'tool_post' },
   Notification: { argument: 'notify', type: 'notify' },
   Stop: { argument: 'stop', type: 'stop' },
   SessionEnd: { argument: 'session-end', type: 'session_end' },
@@ -44,6 +45,7 @@ export function normalizeClaudeHook(argument: string, payload: unknown, ts = Dat
       if (!name) break;
       const input = object(data.tool_input);
       event.tool = { name, input: {} };
+      if (name === 'AskUserQuestion') event.inputCallId = string(data.tool_use_id) ?? 'question';
       if (input) {
         // Only send the fields needed to display the current action.
         event.tool.input = Object.fromEntries(

@@ -44,6 +44,10 @@ export function normalizeZCodeHook(argument: string, payload: unknown, ts = Date
 
   const name = data.tool_name ?? data.toolName;
   const input = data.tool_input ?? data.toolInput;
+  if ((event.type === 'tool_pre' || event.type === 'tool_post') && name === 'AskUserQuestion') {
+    const id = data.tool_use_id ?? data.toolUseId ?? data.tool_call_id ?? data.toolCallId;
+    event.inputCallId = typeof id === 'string' && id ? id : 'question';
+  }
   if (typeof name === 'string' && name) {
     const args = input && typeof input === 'object' ? input as Record<string, unknown> : {};
     event.tool = { name, input: Object.fromEntries(

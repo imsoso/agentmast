@@ -108,7 +108,7 @@ interface Session {
   status: SessionStatus; startedAt: number; lastEventAt: number;
   lastAction?: string;
   lastReply?: string;                 // 仅内存保留的最近助手回复摘录
-  pendingInputCount?: number;         // Codex 尚待回答的异步问题数量
+  pendingInputCount?: number;         // 待回答的 Codex 异步问题数或其他客户端的交互式提问调用数
   pendingApprovalIds: string[];        // 同一会话可能同时挂起多个审批
   tokens: Partial<TokenUsage>;
 }
@@ -121,6 +121,7 @@ interface AgentEvent {
   title?: string; cwd?: string; text?: string; approvalId?: string;
   replyPreview?: string;
   pendingInputCount?: number;
+  inputCallId?: string;             // 内存中匹配交互式提问调用，不写事件日志
   notifyKind?: 'permission_prompt' | 'idle_prompt' | 'other';
   tool?: { name: string; input: unknown };
   usage?: Partial<TokenUsage>;
@@ -156,6 +157,8 @@ interface TokenDataset {
 Live 看板从 Codex 和 Antigravity 的本地 transcript、ZCode 的本地会话数据库读取最近的助手回复，只保留最多 360 个字符的摘录。摘录不会刷新闲置计时，也不会写入事件日志或 Telegram 消息。
 
 Codex 的异步提问与运行状态独立。看板从现有 Hook 提供的 transcript 读取已发布的问题，按原生问题 ID 匹配已提交的回答。仍有未答题时显示 `Needs input`，本轮完成后保留提示，会话按正常闲置规则收起。新的普通用户消息会清除上一批提问提示。问答在 Codex 内进行，看板只接收数量。
+
+Claude Code、ZCode 和 Antigravity 的交互式提问通过对应提问工具的 PreToolUse / PostToolUse Hook 跟踪，调用 ID 用于去重和匹配结束事件；Claude Code 与 ZCode 的失败事件也会清除对应提示。看板只显示未结束的提问调用数，问题和答案仍在原客户端。Stop、会话结束或中断会清除这些阻塞式提问提示；未收到结束事件时也遵循十分钟闲置规则。新增 Claude Code 失败 Hook 需重新安装其 Hook 配置。
 
 ### 4.1 会话状态机
 
