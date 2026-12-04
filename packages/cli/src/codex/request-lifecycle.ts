@@ -27,7 +27,7 @@ type Result = 'submitted' | 'submitting' | 'resolved' | 'expired' | 'invalidated
  */
 export class RequestLifecycle {
   private readonly entries = new Map<string, Entry>();
-  private readonly upstreamKeys = new Map<string, string>();
+  private readonly upstreamKeys = new Map<string, { generation: string; threadId: string; id: string }>();
   private readonly outcomes = new Map<string, Outcome>();
   private readonly deadGenerations = new Set<string>();
   private closed = false;
@@ -59,7 +59,7 @@ export class RequestLifecycle {
     const id = randomUUID();
     const entry: Entry = { id, upstream: { ...upstream }, phase: 'pending', deadline: Date.now() + ttlMs, channels: new Set(channels) };
     this.entries.set(id, entry);
-    this.upstreamKeys.set(key, upstream.generation);
+    this.upstreamKeys.set(key, { generation: upstream.generation, threadId: upstream.threadId, id });
     this.schedule(entry);
     this.changed(id, 'pending');
     return id;
@@ -78,6 +78,16 @@ export class RequestLifecycle {
     // A thrown or rejected write may still have reached upstream. Never retry.
     try { void Promise.resolve(dispatch(entry.upstream)).catch(() => {}); } catch { /* await terminal event */ }
     return 'submitted';
+  }
+
+  /** Reserve a response from the native client using its upstream identity.
+   * The proxy must consume responses for known requests even when this returns
+   * anything other than 'submitted'; forwarding them would duplicate a reply.
+   */
+  submitUpstream(generation: string, requestId: string | number, threadId: string, dispatch: (request: UpstreamRequest) => void | Promise<void>): Result {
+    const known = this.upstreamKeys.get(JSON.stringify([generation, requestId]));
+    if (!known || known.threadId !== threadId) return 'not_found';
+    return this.submit(known.id, dispatch);
   }
 
   setChannel(id: string, channel: string, available: boolean): void {
@@ -107,7 +117,7 @@ export class RequestLifecycle {
     this.deadGenerations.add(generation);
     if (this.deadGenerations.size > 1024) { this.close(); return; }
     for (const entry of this.entries.values()) if (entry.upstream.generation === generation) this.finish(entry, 'invalidated');
-    for (const [key, value] of this.upstreamKeys) if (value === generation) this.upstreamKeys.delete(key);
+    for (const [key, value] of this.upstreamKeys) if (value.generation === generation) this.upstreamKeys.delete(key);
   }
 
   close(): void {

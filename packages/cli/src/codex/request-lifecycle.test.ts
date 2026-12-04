@@ -13,6 +13,33 @@ beforeEach(() => {
 afterEach(() => { lifecycle.close(); vi.useRealTimers(); });
 
 describe('Codex server request lifecycle', () => {
+  it.each(['native', 'remote'] as const)('reserves only the first response when %s wins', winner => {
+    const id = lifecycle.create(request, 1000, ['terminal', 'telegram']);
+    const native = vi.fn();
+    const remote = vi.fn();
+    const submitNative = () => lifecycle.submitUpstream('g1', 12, 't1', native);
+    const submitRemote = () => lifecycle.submit(id, remote);
+    const first = winner === 'native' ? submitNative : submitRemote;
+    const second = winner === 'native' ? submitRemote : submitNative;
+    expect(first()).toBe('submitted');
+    expect(second()).toBe('submitting');
+    expect(native.mock.calls.length + remote.mock.calls.length).toBe(1);
+    lifecycle.resolved('g1', 12, 't1');
+    expect(submitRemote()).toBe('resolved');
+    expect(submitNative()).toBe('resolved');
+    expect(native.mock.calls.length + remote.mock.calls.length).toBe(1);
+  });
+
+  it('does not match native responses from another generation, thread, or typed request id', () => {
+    const id = lifecycle.create(request, 1000, ['terminal']);
+    const send = vi.fn();
+    expect(lifecycle.submitUpstream('g2', 12, 't1', send)).toBe('not_found');
+    expect(lifecycle.submitUpstream('g1', 12, 'other', send)).toBe('not_found');
+    expect(lifecycle.submitUpstream('g1', '12', 't1', send)).toBe('not_found');
+    expect(lifecycle.submit(id, send)).toBe('submitted');
+    expect(send).toHaveBeenCalledOnce();
+  });
+
   it('reserves once and waits for a matching upstream resolution', () => {
     const id = lifecycle.create(request, 1000, ['web', 'telegram']);
     const send = vi.fn();
