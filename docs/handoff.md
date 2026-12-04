@@ -10,18 +10,23 @@
   2. **彻底禁止网页端「手动敲配对码（`agentmast pair`）+ 手动填 `cwd` 路径新建会话 + 手动选/输 `threadId` 勾选 Resume + 网页聊天输入框」**：实操验证确认这套交互不可用。会话必须永远从用户原本的终端 / IDE 发起，看板体验必须是 **0 手动配对、0 填路径、0 输 Session ID**。
 - **四平台当前进度与首要改造**：
   - **Claude Code / ZCode**：已实现终端/桌面零感发起 + `PermissionRequest` Hook 接管（待补 `permission_suggestions` → `updatedPermissions` 同类授权与 TG 工具覆盖面）。
-  - **Codex（当前 P0 改造对象）**：现有分支实现了 `--stdio` 受管审批校验，但捆绑了不可用的网页配对/新建/Resume/聊天表单。下一步 P0 需**拆除网页表单与手动配对，改为本机共享 `codex app-server --listen ws://` + 透明终端命令 `agentmast codex`（直接继承当前目录运行原生 `codex --remote` TUI）**，复用已有审批上下文校验与主看板 `SessionCard`。
-  - **Antigravity**：Hook 已接入活动与 transcript Token 观测；人工审批待实现透明 `agentmast acp-proxy`（包装 `agy acp` 供 ACP 编辑器调用），**同样不在网页做新建或加载会话表单**。
-- **接手首要待办**：严格按 [四平台统一看板与同类授权改造待办](./roadmap.md#四平台统一看板与同类授权改造待办) 的 P0 → P1 → P2 顺序推进。
+  - **Codex（当前 P0 首要任务，先通新链路再拆旧入口）**：
+    1. **P0-1 先验证串联请求路径代理闭环**：daemon 位于原生 TUI 实际请求路径上（`codex --remote ws://127.0.0.1:<proxy-port>` ↔ `daemon` ↔ `codex app-server`，使用独立本机代理令牌），提供 `agentmast codex` 继承当前项目目录与原生 `resume` 选择器。必须跑通双向验收场景：在项目目录运行 `agentmast codex` 从原生 TUI 发起会话，先在 Telegram 批准一条真实人工请求（终端继续运行且看板收尾），再反过来从终端批准一次（上游只收到一次答复且 Telegram 旧按钮立即失效），同时核对断线回退与独立未桥接 Desktop 会话共存。
+    2. **P0-2 同批拆旧并切换自动网页凭据**：上述闭环通过的同一交付批次，移除网页新建、恢复、发消息路由及手动 6 位码 `agentmast pair` 弹窗；保留服务端对受控正文与决定的强制凭据校验，改由启动命令自动签发一次性引导票据换取短时网页凭据（0 手动配对）。
+  - **Antigravity**：Hook 已接入活动与 transcript Token 观测；人工审批待实现串联仲裁代理 `agentmast acp-proxy`（首期验证 IDE 与远程渠道并存时仅向 `agy acp` 回传一次原始 `optionId`，`allow_always` 生效范围单列验收，不在网页做新建或加载会话表单）。
+- **接手首要待办**：严格按 [四平台统一看板与同类授权改造待办](./roadmap.md#四平台统一看板与同类授权改造待办) 的 P0-1 → P0-2 → P1 → P2 顺序推进。
 
 ## 复制到新编码对话的 Prompt
 
 ```text
 接手 AgentMast 的后续编码。当前工作区应为 AgentMast 仓库根目录，GitHub 仓库为 imsoso/agentmast，npm 包和 CLI 都叫 agentmast。
 
-先读项目 AGENTS.md、docs/README.md、docs/handoff.md、docs/decisions.md（重点看 ADR-006 与 ADR-007）、docs/architecture.md（重点看 §6.3 与 §9）和 docs/roadmap.md，检查 Git 状态与当前分支提交。
+先读项目 AGENTS.md、docs/README.md、docs/handoff.md、docs/decisions.md（重点看 ADR-005、ADR-006、ADR-007）、docs/architecture.md（重点看 §5.3、§6.3 与 §9）和 docs/roadmap.md，检查 Git 状态与当前分支提交。
 
-严格遵守 ADR-007 零摩擦交互原则：不要保留或继续打磨网页端的手动配对码（agentmast pair）、工作目录（cwd）新建表单、threadId 恢复确认框和网页发消息聊天框。会话一律从用户原终端或 IDE 发起（Codex 走本机共享 codex app-server --listen ws:// + 透明 agentmast codex 启动原生 TUI；Antigravity 走透明 agentmast acp-proxy 包装 agy acp），看板与 Telegram 只负责状态/Token 观测、审批（含单次/会话级/同类规则）与阻塞答题。
+严格按 docs/roadmap.md「四平台统一看板与同类授权改造待办」的顺序推进：
+1. 先做 P0-1：将 daemon 放在原生 Codex TUI 的实际请求路径上（agentmast codex 继承当前目录与原生 resume 选择器，使用独立代理令牌接入 daemon 串联代理），实现终端 TUI / 鉴权网页 / Telegram 对同一 requestApproval 的单次原子仲裁。先跑通双向实测门禁（TG 批准一条真实人工请求后终端继续运行且看板收尾；反过来终端批准一次后上游仅收一次答复且 TG 旧按钮失效；同时核对断线回退与未桥接独立桌面会话共存）。
+2. P0-1 闭环通过后，在同一交付批次完成 P0-2：移除网页端 cwd 新建、threadId 恢复确认框、网页发消息路由及手动 6 位码配对弹窗；保留服务端对受控正文与决定的强制凭据校验，改由本机启动命令自动授予短时网页凭据（与 CLI 代理令牌隔离）。
+3. 后续按序推进 P1/P2（Codex 与 Claude Code 同类/会话级授权、Antigravity acp-proxy 双端单次 optionId 仲裁等）。
 
-按 docs/roadmap.md 的「四平台统一看板与同类授权改造待办」从 P0 开始每次推进一个可独立验证的任务。涉及代码改动时运行 npm run typecheck、npm test 和 npm run build，并把完成状态和验收结果同步回 docs/roadmap.md。需要发布 npm 或推送远端时由我另行确认。
+涉及代码改动时运行 npm run typecheck、npm test 和 npm run build，并把完成状态和验收结果同步回 docs/roadmap.md。需要发布 npm 或推送远端时由我另行确认。
 ```

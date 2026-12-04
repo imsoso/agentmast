@@ -38,14 +38,17 @@
 - **被否方案**：只报总 token（会注水）；只报 input token（忽略了缓存和输出，不完整）。
 - **后果**：标题数字可能比「−86%」这类宣传数字低，但站得住。视频和 README 都以费用口径为准，token 口径一并公开。
 
-## ADR-005 安全模型：本地回环零感鉴权 + 完整上下文校验
+## ADR-005 安全模型：三通道隔离鉴权 + 本机启动自动授予网页凭据
 
-- **状态**：已采纳（2026-12-01，2026-12-04 随 ADR-007 废除手动浏览器配对码）
+- **状态**：已采纳（2026-12-01，2026-12-04 随 ADR-007 升级为启动命令自动授予短时网页凭据）
 - **决定**：
-  - 所有 HTTP 和 WS 请求校验 Host 白名单，防 DNS rebinding。
-  - 本地网页请求校验 Origin（`http://127.0.0.1:<port>` / `localhost:<port>`）；Hook 与本地桥接 CLI 请求校验 `~/.agentdeck/token`。若本地网页通道需附加能力令牌，由 `agentmast up` 自动唤起浏览器时通过 URL fragment（`#token=...`）静默写入会话内存并清除地址栏，**不再要求用户手动执行 `agentmast pair <6位码>`**。
+  - 所有 HTTP 和 WS 请求校验 Host 白名单，防 DNS rebinding；浏览器请求校验本地 Origin（`http://127.0.0.1:<port>` / `localhost:<port>`）。
+  - **服务端凭据强制必选且三通道隔离**：
+    1. **网页受控通道**：`Host / Origin` 仅校验浏览器来源，受控审批/问题正文读取与决定提交**必须通过服务端短时网页凭据校验**（不可降级为可选）。凭据由本机启动命令（`agentmast up` 及重新打开面板命令）自动签发一次性引导票据经 URL fragment（`#token=...`）换取并清除地址栏，实现**「0 手动敲码配对 + 保留完整操作者鉴权」**；支持随时吊销或轮换。
+    2. **Hook 通道**：校验 `~/.agentdeck/token`（0600）。
+    3. **CLI 串联代理通道**：`agentmast codex` 连向 daemon 本地代理端口以及 daemon 对接后端 `app-server` 使用独立的本机代理令牌（如 `--remote-auth-token-env`），与浏览器网页凭据严格隔离。
   - Telegram 配对码 5 分钟有效、最多错 5 次；仅接受已配对私聊及原消息回调。
-  - 批准前，渠道须完整展示操作及授权范围，daemon 校验该展示记录与当前请求。Telegram 的摘要卡片仅引导用户打开本地看板。超时或断连按原生权限流程或桥接协议规则安全收尾。
+  - 批准前，渠道须完整展示操作及授权范围，daemon 校验该展示记录与当前请求。Telegram 的摘要卡片仅引导用户打开已鉴权的本地看板。超时或断连按原生权限流程或桥接协议规则安全收尾。
 
 ## ADR-006 四平台审批架构：原生自动审批优先、按上游边界分工、单看板收敛
 
@@ -66,9 +69,9 @@
 - **状态**：已采纳（2026-12-04 实操审阅新增）
 - **背景**：实操验证表明，无论放在底部面板还是塞进 `SessionCard`，基于 `codex app-server --stdio` 独占子进程的网页受管模式都迫使用户经历「终端敲 `agentmast pair` 6 位码 → 网页手填 `cwd` 绝对路径新建会话，或先停掉原客户端再找 `threadId` 勾选确认框 Resume → 在网页小输入框里打字对话」，完全破坏了日常终端/IDE 工作流，实际不可用。
 - **决定**：
-  1. **彻底移除网页端「填目录新建会话」「选/输 Session ID 恢复会话」「勾选已停用其他客户端确认框」「网页发消息聊天框」以及手动 `agentmast pair` 配对弹窗**：看板严格只展示自动发现的活跃会话，并提供审批决定与阻塞问题作答。
-  2. **Codex 改为本机共享 `--listen ws://` + 透明终端入口**：`agentmast up` 在本机回环地址托管或桥接共享的 `codex app-server --listen ws://127.0.0.1:<port>`；提供透明 CLI 包装（如 `agentmast codex` 或可选 shell alias，自动继承当前终端 `pwd` 并以 `codex --remote ws://...` 启动原生 Codex TUI）。用户在原终端正常对话，终端、看板与 Telegram 共享同一实时会话，自动审核照常运行，遇到人工审批时三端任意一处点选即刻放行。
-  3. **Antigravity 改为透明 `acp` stdio 代理（`agentmast acp-proxy`）**：为支持 ACP 的 IDE 提供透明包装 `agy acp` 的中间人子命令，在转发编辑器 ↔ `agy acp` JSON-RPC 流的同时旁路同步状态并接管 `session/request_permission`；**绝不在网页做新建或加载 Antigravity 会话的表单**。
+  1. **在串联代理闭环验证通过后，同一交付批次移除网页端「填目录新建会话」「选/输 Session ID 恢复会话」「勾选已停用其他客户端确认框」「网页发消息聊天框」以及手动 `agentmast pair` 配对弹窗**：看板严格只展示自动发现的活跃会话，并提供审批决定与阻塞问题作答。
+  2. **Codex 采用位于原生 TUI 实际请求路径上的串联 JSON-RPC 代理**：daemon 不做旁观订阅者，而是处于 `原生 Codex TUI（codex --remote ws://127.0.0.1:<proxy-port>）↔ AgentMast Daemon 仲裁代理 ↔ 后端 codex app-server` 的实际请求路径上；`agentmast codex` 自动继承当前终端 `pwd`（并支持 Codex 原生 `resume` 选择器）以独立代理令牌接入 daemon。对同一审批请求 ID，daemon 执行**单次原子占位仲裁**——终端 TUI、鉴权看板或 Telegram 任一端率先给出合法答复时，daemon 仅向上游转发唯一一次答复，其余端按终态或 `serverRequest/resolved` 同步关闭待办并使旧按钮失效。先用单条真实命令审批验证双向抢先闭环、断线回退与原生 `resume`，再拆除旧网页入口。
+  3. **Antigravity 采用串联单次仲裁的 `agentmast acp-proxy`**：在 `ACP 编辑器 ↔ agentmast acp-proxy ↔ agy acp` 路径上由代理层承担唯一仲裁，IDE 与远程渠道（看板 / Telegram）并存时对同一 `session/request_permission` **只向 `agy acp` 回传一次原始 `optionId`**，妥善处理取消与另一端的迟到重复答复；首期先验收单次决定与双端并发仲裁，`allow_always` 的实际生效范围单独验收；绝不在网页做新建或加载 Antigravity 会话的表单。
   4. **未挂载独立桌面端的诚实边界**：对内部私自启动封闭子进程的独立 Codex Desktop / Antigravity 2.0 桌面端窗口，若未经过透明桥接，仅通过轻量 Hook 无感展示卡片状态、Token 与「回原窗口处理」提示，绝不诱导用户关闭桌面端去网页手动搬运会话。
 - **后果**：四个平台在用户侧统一收敛为「0 手动配对、0 填目录、0 输 Session ID、不在网页聊代码」的纯粹看板 + 手机遥控器体验。
 

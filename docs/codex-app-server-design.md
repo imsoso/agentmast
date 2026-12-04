@@ -1,6 +1,6 @@
 # Codex App Server 接入设计
 
-> **2026-12-04 实操纠偏（[ADR-007](./decisions.md#adr-007-零摩擦接入铁律废除网页建会话输-id-恢复与手动配对统一由原客户端发起)）**：下文记录的「daemon 独占 `--stdio` + 手动 `agentmast pair` 配对 + 网页填 `cwd` 新建 / 输 `threadId` 恢复 / 网页聊天框」方案在实操验证中因操作链路过重（需配对、选目录、搬运 Session）已被判定不可用并进入废弃替换流程。**后续目标架构改为：本机共享 `codex app-server --listen ws://127.0.0.1:<port>` + 透明终端入口 `agentmast codex`（直接继承当前目录运行原生 `codex --remote` TUI），彻底移除网页新建/恢复表单与手动浏览器配对**；下方已验证的审批上下文校验、完整 diff 校验、请求生命周期收尾与隐私规则在新传输层上继续复用。
+> **2026-12-04 实操纠偏与评审定稿（[ADR-007](./decisions.md#adr-007-零摩擦接入铁律废除网页建会话输-id-恢复与手动配对统一由原客户端发起)）**：下文早期记录的「网页手动 `agentmast pair` 配对 + 网页填 `cwd` 新建 / 输 `threadId` 恢复 / 网页聊天框」方案因操作链路过重进入替换流程。**后续目标架构为：daemon 位于原生 TUI 的实际请求路径上做串联 JSON-RPC 仲裁代理（`codex --remote ws://127.0.0.1:<proxy-port>` ↔ `AgentMast Daemon` ↔ `codex app-server`），通过 `agentmast codex` 直接继承当前目录与原生 `resume` 选择器运行 TUI；先用真实命令审批跑通三端单次仲裁闭环，再在同一交付批次移除网页新建/恢复/聊天入口，并将手动 6 位码配对替换为本机启动命令自动授予的强制短时网页凭据**。下方已验证的审批上下文校验、完整 diff 校验、请求收尾与隐私规则继续保留。
 
 设计已评审，正在分阶段实现。用户已明确要求使用当前 Codex 存储，不再使用隔离环境。daemon 通过鉴权的网页通道新建和恢复线程、发送文本并处理部分命令审批，沿用 Codex 当前配置。已支持经验证版本的阻塞式结构化答题、具有完整 diff 的普通文件更新的单次与会话级审批，以及简单权限请求的逐项选择和本轮授权；新建、删除和移动仅在 0.173.0-alpha.4.1 开放单次批准；目录授权和非阻塞答题尚未开放批准。权限请求只支持明确的绝对路径和网络访问，无法完整识别的规则只能拒绝；不会修改用户配置以启用该实验功能。当前 Codex 0.173.0-alpha.4.1 已实测权限请求、阻塞式选择题和文件更新审批，包括单次拒绝、允许及会话级授权范围；新建、删除和移动已验证单次拒绝和允许。恢复前须确保其他客户端未使用同一线程；跨进程活跃状态尚无法可靠验证。其余鉴权和审批收尾要求继续适用。目标是沿用 Codex 的有效权限策略，让 AgentMast 管理的会话支持网页和 Telegram 审批、会话授权及结构化答题。
 
@@ -40,11 +40,11 @@ flowchart LR
 
 ### 操作者鉴权
 
-现有 `GET /api/state` 无需令牌，网页 WebSocket 可通过 Origin 校验接入。受控会话的快照、事件订阅、审批或题目正文，以及创建或恢复线程、启动或中断 turn、提交审批或答案等操作，都须验证操作者凭据。HTTP 和 WebSocket 都保留 Host / Origin 校验。现有未鉴权的快照及事件流不得携带受控内容。Telegram 须校验已配对的操作者和回调所属的原消息。
+现有 `GET /api/state` 无需令牌，网页 WebSocket 可通过 Origin 校验接入。受控会话的审批或题目正文，以及提交审批或答案等受控操作，**必须同时通过 Host / Origin 校验与服务端网页凭据校验**（不可降级为仅靠 Origin）。现有未鉴权的快照及事件流不得携带受控正文。Telegram 须校验已配对的操作者和回调所属的原消息。
 
-合流后，服务端按凭据分别生成脱敏状态和完整视图。凭据撤销后停止发送受控内容并撤销该连接的操作能力。按请求类型计算可用渠道，只有持有效凭据且支持相应操作的网页，或已成功投递可操作卡片的 Telegram，才计为可用。只剩未配对网页或纯通知时，按受管请求的重连窗口和有效期收尾。
+服务端按凭据分别生成脱敏状态和完整视图。凭据撤销或过期后停止发送受控内容并撤销该连接的操作能力。按请求类型计算可用渠道，只有持有效凭据且支持相应操作的网页，或已成功投递可操作卡片的 Telegram（以及串联代理中在线的原生 TUI），才计为可用。无可用渠道时，按受管请求的重连窗口和有效期安全收尾。
 
-用户在会话审批处按需发起一次性配对：网页显示短时有效的配对码，在本机终端执行网页展示的配对命令后，浏览器通过一次性能力令牌领取凭据并保存。使用 `agentmast operator-token revoke` 撤销；凭据以仅所有者可读写的文件保存在 AgentMast 状态目录中，不从公开页面、静态资源或未鉴权接口直接取得。受控 HTTP 请求使用 `x-agentmast-operator-token`，受控 WebSocket 首条消息发送凭据，未认证前不推送状态。凭据用于阻止未持有凭据的调用方。能读取同一凭据的同账号进程具有相应访问能力。daemon 按入口校验允许的业务字段和目标线程，构造上游 RPC，拒绝客户端传入的原始 RPC 或权限覆盖参数。
+**凭据授予演进（替换手动 6 位码配对）**：当前过渡代码使用 `agentmast pair <6位码>` 手动领取 `x-agentmast-operator-token`；在串联代理闭环验收通过的同一批次下线手动配对码弹窗，改为由本机启动命令（`agentmast up` 及重开面板命令）自动签发一次性引导票据，经浏览器 URL fragment（`#token=...`）换取短时网页凭据（保存在会话内存并立即清除地址栏），支持 `agentmast operator-token revoke` 撤销。同时，`agentmast codex` 连向 daemon 本地代理端口及 daemon 对接上游 `app-server` 使用独立的本机代理令牌（如 `--remote-auth-token-env`），与网页凭据严格隔离。daemon 按入口校验允许的业务字段和目标请求，拒绝客户端传入的原始任意控制参数。
 
 ## 审批与问题
 
@@ -91,10 +91,10 @@ flowchart LR
 
 引入 `codex app-server`（以及后续 Antigravity 的 `agy acp`）是由上游 Hook 触发时机决定的正确选型，但实操验证表明「独占 `--stdio` + 网页配对/填路径/输 ID 恢复」严重破坏日常开发流。后续改造必须对齐 [ADR-007](./decisions.md#adr-007-零摩擦接入铁律废除网页建会话输-id-恢复与手动配对统一由原客户端发起) 与 [路线图待办](./roadmap.md#四平台统一看板与同类授权改造待办)：
 
-1. **废除网页建会话、输 ID 恢复、发消息框与手动配对，改为本机共享 WS 透明桥接**。将 daemon 独占的 `codex app-server --stdio` 替换为本机回环共享的 `codex app-server --listen ws://127.0.0.1:<port>` + daemon WS 旁路代理，提供透明 CLI 命令 `agentmast codex`（在用户当前终端目录直接唤起 `codex --remote ws://127.0.0.1:<port>` 原生 TUI）。移除网页端 `ManagedCodex` 的工作目录输入、最近会话选择、线程 ID Resume 确认框、对话消息输入框及 `agentmast pair` 手动配对弹窗；若本地网页需要附加会话令牌，由 `agentmast up` 打开浏览器时通过 `#token=...` 自动注入。
-2. **复用已验证的审批校验与主看板卡片**。共享 WS 桥接发现的活跃线程直接作为标准 `SessionCard` 进入 `Bus`、`TokenRace`、`ApprovalList`（含 `1/2/3/4` 快捷键）与统一 Telegram 推送流；终端原生 TUI、网页看板与 Telegram 任一端先处理后，其余各端同步收敛，不再出现跨进程 `thread/resume` 争用。
-3. **补齐命令前缀规则和会话级授权**。展示 `proposedExecpolicyAmendment` 的实际前缀和持久生效范围，通过 `acceptWithExecpolicyAmendment` 回传。按上游提供的选项及渠道的完整展示能力向网页和 Telegram 开放 `acceptForSession`，并为 `item/permissions/requestApproval` 扩展经验证的 `session` 权限范围。
+1. **先打通原生 TUI 串联仲裁代理闭环，再同批移除网页建会话/恢复/聊天与手动配对**。daemon 必须位于原生 TUI 的实际请求路径上（`codex --remote ws://127.0.0.1:<proxy-port>` ↔ `AgentMast Daemon` ↔ `codex app-server`），使用独立本机代理令牌鉴权；`agentmast codex` 直接继承当前终端 `pwd` 并支持原生 `resume` 选择器。先用一条真实命令审批实测验证：桥接层可见请求、终端 TUI / 鉴权网页 / Telegram 任一端可处理、daemon 原子仲裁保证上游只收到一次有效答复且其余端同步关闭待办（含 TG 批→终端继续、终端批→TG 旧按钮失效），并验证断线回退、原生 `resume` 与未桥接独立桌面会话共存。该闭环通过后，在同一交付批次下线网页新建、恢复、发消息路由及手动 6 位码配对弹窗，切换为本机启动命令自动授予强制短时网页凭据。
+2. **复用已验证的审批校验与主看板卡片**。串联代理发现的活跃线程直接作为标准 `SessionCard` 进入 `Bus`、`TokenRace`、`ApprovalList`（含 `1/2/3/4` 快捷键）与统一 Telegram 推送流；未持有效短时网页凭据的页面仅见脱敏状态，不可读取受控正文或提交决定。
+3. **补齐命令前缀规则和会话级授权**。展示 `proposedExecpolicyAmendment` 的实际前缀和持久生效范围，通过 `acceptWithExecpolicyAmendment` 回传。按上游提供的选项及渠道的完整展示能力向鉴权网页和 Telegram 开放 `acceptForSession`，并为 `item/permissions/requestApproval` 扩展经验证的 `session` 权限范围。
 4. **单独验证托管网络规则修订**。本机 `0.173.0-alpha.4.1` 生成的协议通过 `proposedNetworkPolicyAmendments` 提供候选规则，以 `applyNetworkPolicyAmendment` 回传。展示网络目标、协议、规则范围及允许或拒绝的效果。先验证上游实际效果与收尾，再向相应渠道开放决定。
-5. **按已验证能力管理 Codex 版本，Antigravity 同样采用透明 `acp-proxy`**。解除固定 Alpha 版本号死锁，运行时继续校验载荷与上下文；Antigravity 后续以 `agentmast acp-proxy` 透明包装 `agy acp` 供支持 ACP 的 IDE 调用，不在网页提供新建或加载对话表单。
+5. **按已验证能力管理 Codex 版本，Antigravity `acp-proxy` 明确双端并发单次仲裁**。解除固定 Alpha 版本号死锁，运行时继续校验载荷与上下文；Antigravity 以串联 `agentmast acp-proxy` 包装 `agy acp`，首期验证 IDE 与远程渠道并存时仅向 `agy` 回传一次原始 `optionId`（覆盖取消与迟到答复），`allow_always` 的实际生效范围单列验收，不在网页提供新建或加载对话表单。
 
 参考：[Codex App Server](https://learn.chatgpt.com/docs/app-server)、[PermissionRequest 审核者问题](https://github.com/openai/codex/issues/23465)、[共享 App Server 的 CLI / Telegram 示例](https://github.com/zhang0098/codex-telegram-bridge)。
