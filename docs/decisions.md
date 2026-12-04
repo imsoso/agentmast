@@ -25,7 +25,7 @@
 - **被否方案**：
   - Go 单二进制 + htmx：分发体积小，但动画和 PTY 解析成本高，一周内交付有风险。
   - Telegram webhook：需要公网地址或隧道，违背「纯本地」的定位。
-- **后果**：启动只需要 Node；PTY 包装器依赖原生模块，作为可选依赖单独安装，不影响 `npx agentmast demo`。`hook` 子命令打包成独立的轻量入口（只用 Node 内置模块），不受其他依赖拖累。
+- **后果**：启动只需要 Node。`hook` 子命令打包为仅依赖 Node 内置模块的独立入口。
 
 ## ADR-004 Token 统计口径：费用为主，上下文 token 为辅
 
@@ -45,7 +45,8 @@
   - 所有 HTTP 和 WS 请求校验 Host 白名单，防 DNS rebinding。
   - 普通看板请求校验本地 Origin；Hook 请求校验本地 `~/.agentdeck/token`；受管协议会话（如 `codex app-server` / 后续 `agy acp`）的敏感正文与控制动作额外校验本机一次性配对签发的 `operator-token`。
   - Telegram 配对码 5 分钟有效、最多错 5 次；仅接受已配对私聊及原消息回调。
-  - 审批请求必须展示完整且未截断的审阅上下文（以内容哈希校验），超时或断连绝不自动放行。
+  - 批准前，渠道须完整展示操作及授权范围，daemon 校验该展示记录与当前请求。Telegram 的摘要卡片仅引导用户打开已鉴权的看板。超时或断连按原生权限流程或受管协议规则收尾。
+  - 受管请求仅将持有效操作者凭据且支持相应操作的网页，以及成功投递可操作卡片的 Telegram 计为可用渠道。
 
 ## ADR-006 四平台审批架构：原生自动审批优先、按上游边界分工、单看板收敛
 
@@ -56,7 +57,7 @@
   2. **按上游真实能力边界分流传输层**：
      - **Claude Code / ZCode**：官方 `PermissionRequest` Hook 位于原生权限评估之后，直接通过轻量 Hook 长轮询接管人工审批。
      - **Codex**：官方 `PermissionRequest` Hook 在 `approvalsReviewer` 之前触发（`openai/codex#23465`），因此 Hook 只做会话活动与 Token 观测；人工审批通过托管 `codex app-server`（stdio JSON-RPC）接收自动审核之后的 `requestApproval` 事件。
-     - **Antigravity**：官方无权限评估后的 `PermissionRequest` Hook，`PreToolUse` 返回 `allow` 仅用于交回原生权限系统；人工审批通过托管 `agy acp`（Agent Client Protocol stdio JSON-RPC）接收 `session/request_permission`。
+     - **Antigravity** 的 `PreToolUse` 返回 `allow`，由客户端继续执行原生权限评估。待接入的 `agy acp` 通过 `session/request_permission` 提供人工审批，首期验证新建受管会话的网页单次决定。
   3. **上层收敛为单一看板与单一 Telegram 工作流**：`codex app-server` 与 `agy acp` 仅作为后台协议 Adapter，其会话状态、Token 用量、待审批和待答题必须归一化汇入同一个 `Bus`、`SessionCard`、`ApprovalList` 与 Telegram 推送流；不按协议拆出平行的底部聊天面板，也不演变为重型网页对话壳（仅在受管卡片抽屉内保留必要的恢复/续发入口）。
   4. **完整覆盖「批准类似请求 / 会话级授权」**：远程审批不只提供单次 Allow，须透传上游原生提供的范围原语——包括 Codex 的 `acceptForSession`、`proposedExecpolicyAmendment` → `acceptWithExecpolicyAmendment` 及 `session` 权限范围，Claude Code 的 `permission_suggestions` → `updatedPermissions`，以及 Antigravity ACP 的 `allow_once` / `allow_always`。
 - **后果**：底层同时维护轻量 Hook 与受管 JSON-RPC 子进程两类适配器，但前端看板、快捷键、Token 面板与 Telegram 体验保持完全统一；待收敛改造项纳入 `docs/roadmap.md` 跟踪。

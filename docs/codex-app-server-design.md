@@ -34,18 +34,20 @@ flowchart LR
 
 管理器负责子进程生命周期、初始化协商、JSON-RPC 编解码、请求关联、会话订阅与错误转换。受管会话视图发送给鉴权网页；Telegram 支持完整展示的命令和文件变更单次审批、权限子集本轮授权及非敏感阻塞问题。权限子集通过编号选择，随后在单独确认消息展示实际授予项和范围。每个 server request 使用 `(进程代次, requestId, threadId, turnId)` 关联。Hook 与 App Server 同时报告同一线程时，以 App Server 为受控交互来源，按已验证的线程标识去重。
 
-**Antigravity 接入边界。** 首期仅交付 Codex。网页审批阶段的待办状态改造只覆盖审批，结构化答题继续后置。daemon 负责操作者鉴权、会话归属、待办管理、重复提交、过期和敏感内容隔离。各协议适配器处理原生消息和可选决定，并根据各自协议的事件更新待办状态，包括取消和结束。`codex app-server` 与 `agy acp` 都使用 stdio JSON-RPC，可复用子进程管理，通用接口待第二个适配器验证后再定。Antigravity 先支持新建托管会话和网页单次允许或拒绝。官方 ACP 支持人工审批和 diff 展示，并沿用原生权限规则。现有实测覆盖已登录环境下的活动上报，开放审批前须验证隔离环境中的登录、有效权限规则与 Auto，以及原生请求能否提供完整审阅上下文和可观测的收尾结果。两项验证通过后，网页单次审批预计为中等增量。同类授权、Telegram 答题和附加已有会话各自验收。[Antigravity ACP 文档](https://antigravity.google/docs/ide/extensions/acp) · [ACP 工具调用协议](https://agentclientprotocol.com/protocol/v1/tool-calls) · [现有验证记录](roadmap.md#原生客户端验收)
+**Antigravity 接入边界。** 首期仅交付 Codex。daemon 负责操作者鉴权、会话归属、待办管理、重复提交、过期和敏感内容隔离。各协议适配器解释原生消息、可选决定和终态。`codex app-server` 与 `agy acp` 都使用 stdio JSON-RPC，可复用子进程管理，通用接口待第二个适配器验证后再定。Antigravity 的首期范围是新建受管会话的网页单次批准和拒绝。开放前在隔离环境验证登录、实际生效的权限规则和 Auto，以及人工请求的完整审阅上下文与上游收尾。已保存会话恢复、同类授权、Telegram 审批和答题，以及附加活跃会话分别验收。[Antigravity ACP 文档](https://antigravity.google/docs/ide/extensions/acp) · [ACP 工具调用协议](https://agentclientprotocol.com/protocol/v1/tool-calls) · [现有验证记录](roadmap.md#原生客户端验收)
 
 ### 操作者鉴权
 
 现有 `GET /api/state` 无需令牌，网页 WebSocket 可通过 Origin 校验接入。受控会话的快照、事件订阅、审批或题目正文，以及创建或恢复线程、启动或中断 turn、提交审批或答案等操作，都须验证操作者凭据。HTTP 和 WebSocket 都保留 Host / Origin 校验。现有未鉴权的快照及事件流不得携带受控内容。Telegram 须校验已配对的操作者和回调所属的原消息。
+
+合流后，服务端按凭据分别生成脱敏状态和完整视图。凭据撤销后停止发送受控内容并撤销该连接的操作能力。按请求类型计算可用渠道，只有持有效凭据且支持相应操作的网页，或已成功投递可操作卡片的 Telegram，才计为可用。只剩未配对网页或纯通知时，按受管请求的重连窗口和有效期收尾。
 
 用户在会话审批处按需发起一次性配对：网页显示短时有效的配对码，在本机终端执行网页展示的配对命令后，浏览器通过一次性能力令牌领取凭据并保存。使用 `agentmast operator-token revoke` 撤销；凭据以仅所有者可读写的文件保存在 AgentMast 状态目录中，不从公开页面、静态资源或未鉴权接口直接取得。受控 HTTP 请求使用 `x-agentmast-operator-token`，受控 WebSocket 首条消息发送凭据，未认证前不推送状态。凭据用于阻止未持有凭据的调用方。能读取同一凭据的同账号进程具有相应访问能力。daemon 按入口校验允许的业务字段和目标线程，构造上游 RPC，拒绝客户端传入的原始 RPC 或权限覆盖参数。
 
 ## 审批与问题
 
 - 命令审批展示命令和授权范围。存在 `networkApprovalContext` 时，展示协议提供的网络目标和协议类型。文件审批按线程、turn 和 `itemId` 关联 `fileChange` item，展示路径和完整 diff；当前仅在已验证版本中开放完整统一 diff 的普通更新，批准须与展示内容摘要匹配。上下文缺失或渠道展示不完整时，界面隐藏批准入口，daemon 拒绝该渠道的批准。
-- daemon 按协议版本和请求类型计算并校验可用决定。命令审批有 `availableDecisions` 时以该字段为上限，缺省或为 `null` 时使用该版本已验证的缺省规则。文件审批使用独立的版本规则。未验证的情况关闭授权选项。规则 amendment 仅在上游提供原文、界面能展示完整内容和范围、用户明确选择时发送。
+- daemon 按协议版本和请求类型计算并校验可用决定。命令审批有 `availableDecisions` 时以该字段为上限，缺省或为 `null` 时使用该版本已验证的缺省规则。文件审批使用独立的版本规则。未验证的情况关闭授权选项。渠道必须完整展示上游提供的规则及授权范围，由用户明确选择并由服务端校验展示记录后才可提交。Telegram 只有摘要或截断内容时，引导用户打开已鉴权的看板审阅。
 - `item/permissions/requestApproval` 展示申请的文件和网络权限。daemon 只接受请求范围内的权限子集和该请求允许的 turn / session 授权范围。界面须明确显示实际授予范围。
 - 只在 App Server 发出人工请求时创建审批卡片。自动审核结果单独展示。
 - `item/tool/requestUserInput` 按题目 ID 解码和校验，提交格式为 `{ "answers": { "<questionId>": { "answers": ["<value>"] } } }`。当前答题仅支持经验证的 `codex-cli 0.171.0-alpha.13.2` 和 `0.173.0-alpha.4.1` 中 `isBlocking: true` 请求；未知版本保持关闭。网页须声明具备结构化答题能力。非阻塞请求及 Desktop 对话的答题接入单独验证。
@@ -71,7 +73,7 @@ flowchart LR
 ## 验证计划
 
 1. 自动化测试使用临时状态目录、回环端口和模拟 Telegram。真实验证按用户授权使用当前 Codex home 与 daemon，保留现有登录态和数据。
-2. 验证缺失、无效和已撤销的凭据无法读取受控 HTTP 快照或 WebSocket 内容，也无法发起控制操作。覆盖无凭据但携带合法 Origin 的请求、凭据有效但 Origin 不受信任的请求、跨线程 ID 和权限覆盖参数。
+2. 验证缺失、无效和已撤销的凭据无法读取受控 HTTP 快照或 WebSocket 内容，也无法发起控制操作。覆盖无凭据但携带合法 Origin 的请求、凭据有效但 Origin 不受信任的请求、跨线程 ID 和权限覆盖参数。合流后，额外验证已连接浏览器的凭据被撤销时停止接收受控事件，以及仅有未配对网页时按无渠道收尾。
 3. 验证空闲线程跨 daemon 重启后可恢复，现有 Hook 监控及两种事件来源并存时正确去重。跨进程活跃状态和写入互斥尚未解决，不能视为已通过验收。
 4. 用协议 fixture 验证初始化、能力协商和请求关联，覆盖命令、文件、托管网络和权限审批的缺省及未知决定、权限子集和范围。用缺失或截断的 diff、缺失网络目标、过期回调和直接提交验证 daemon 拒绝批准。
 5. 模拟双端竞争、最后一个渠道失联、Telegram 投递失败、宽限期内重连、子进程故障和 daemon 重启。确认仅有一次有效提交，期限到达时实际处置上游请求，界面可区分请求关闭与执行结果。
@@ -87,9 +89,10 @@ flowchart LR
 
 引入 `codex app-server`（以及后续 Antigravity 的 `agy acp`）是由上游 Hook 触发时机决定的正确选型，但当前实现与「一个看板 + Telegram 统一接管 4 平台工作流、覆盖同类请求放行」的目标存在以下待收敛偏离，具体执行项见 [路线图待办](./roadmap.md#四平台统一看板与同类授权改造待办)：
 
-1. **收敛双轨状态与界面，避免演变为独立网页聊天壳**：当前 `SharedSessions`、`/managed/ws`、`ManagedCodex.tsx` 和 `managed-codex.ts` 独立于主看板 `Bus` 之外，导致受管 Codex 会话不进入主 `Sessions` 卡片区、快捷键与 `TokenRace` 统计。后续需把 `SharedSessions` 下沉为 `Bus` 的受管协议适配器（与未来的 `agy acp` 适配器共用托管会话接口），统一使用 `SessionCard`、`ApprovalList` 与同一套 Telegram 推送流；保留未配对不暴露受控正文的鉴权边界，仅在受管卡片内提供轻量的恢复/续发入口。
-2. **修复 `suppressCodexHook` 误伤与配对入口不可达**：当前 `suppressCodexHook` 在任一受管线程处于 `running` 时返回 `true`，会全局吞掉本机其他独立 Codex Desktop / CLI 会话的 Hook 事件和 Token 采集；须收窄为仅按已确认归属的受管 `threadId` / `sessionId` 去重。同时普通 Codex Hook 已将 `PermissionRequest` 标记为 `notifyKind = 'other'`，不再进入 `waiting_terminal`，须在主看板提供不依赖该状态的操作者配对入口。
-3. **补齐「Approve for 类似的所有请求」与跨端会话级授权**：上游协议已在 `item/commandExecution/requestApproval` 提供 `proposedExecpolicyAmendment` 和 `proposedNetworkPolicyAmendments`，支持以 `acceptWithExecpolicyAmendment` 持久放行同类前缀命令；`item/permissions/requestApproval` 也支持 `session` 授权范围。后续需在完整展示规则原文的前提下，向鉴权网页和已配对 Telegram 同步开放 `acceptForSession`、规则 amendment 批准及 `session` 级权限授权，不再把 Telegram 一刀切限制为仅单次批准。
-4. **去除 Alpha 版本号硬编码锁死**：当前 `app-server.ts` 仅硬编码匹配 `0.171.0-alpha.13.2` 与 `0.173.0-alpha.4.1`，升级 Codex CLI 会导致文件审批、权限审批和阻塞式答题降级并触发 `turn/interrupt`。后续改为「最低支持版本 + 协议载荷结构校验」门控，仅对未知字段或不完整上下文保守关闭批准按钮。
+1. **把受管会话接入主看板**。将 `SharedSessions` 的状态和用量纳入主列表与 `TokenRace`，复用审批组件、适用的快捷键和 Telegram 推送。按[操作者鉴权](#操作者鉴权)验收脱敏快照、受控事件、控制操作和渠道可用性。配对后可从受管卡片恢复和续发。
+2. **修复 Hook 去重与配对入口**。`suppressCodexHook` 在受管线程创建或运行时会误屏蔽独立 Codex Desktop / CLI 会话。只按已确认归属的受管 `threadId` / `sessionId` 去重，在主看板提供独立的配对入口。
+3. **补齐命令前缀规则和会话级授权**。展示 `proposedExecpolicyAmendment` 的实际前缀和持久生效范围，通过 `acceptWithExecpolicyAmendment` 回传。按上游提供的选项及渠道的完整展示能力开放 `acceptForSession`，并为 `item/permissions/requestApproval` 扩展经验证的 `session` 权限范围。
+4. **单独验证托管网络规则修订**。本机 `0.173.0-alpha.4.1` 生成的协议通过 `proposedNetworkPolicyAmendments` 提供候选规则，以 `applyNetworkPolicyAmendment` 回传。展示网络目标、协议、规则范围及允许或拒绝的效果。先验证上游实际效果与收尾，再向相应渠道开放决定。
+5. **按已验证能力管理 Codex 版本**。当前 `app-server.ts` 对文件审批、权限审批和阻塞答题只接受 `0.171.0-alpha.13.2` 与 `0.173.0-alpha.4.1`，文件新建、删除、移动的放行范围更窄。逐项验证请求载荷、批准或答题的效果、拒绝、超时和上游终态，再为该版本启用对应能力。保留运行时载荷与上下文校验，未验证的能力继续关闭并向操作者显示原因。
 
 参考：[Codex App Server](https://learn.chatgpt.com/docs/app-server)、[PermissionRequest 审核者问题](https://github.com/openai/codex/issues/23465)、[共享 App Server 的 CLI / Telegram 示例](https://github.com/zhang0098/codex-telegram-bridge)。

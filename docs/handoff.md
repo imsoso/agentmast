@@ -9,8 +9,8 @@
 - **四平台当前进度与待收敛双轨**：
   - **Claude Code / ZCode**：通过原生 `PermissionRequest` Hook 接入主看板与受限 Telegram 审批（Claude 的 `permission_suggestions` → `updatedPermissions` 同类授权及 TG 非 `Bash`/`Read` 预览待补齐）。
   - **Codex**：原生 Hook 因早于自动审核仅做观测；`codex app-server` 已在本地分支实现受管线程、鉴权网页与 Telegram 的命令/文件/本轮权限审批及阻塞答题，但目前做成独立的 `SharedSessions` + `ManagedCodex.tsx` 底栏，尚未合流进主看板 `Bus`，且缺 `proposedExecpolicyAmendment` 同类规则批准与存在 `suppressCodexHook` 全局误屏蔽问题。
-  - **Antigravity**：Hook 已接入活动与 transcript Token 观测，人工审批待基于合流后的受管协议适配器接入 `agy acp`（`session/request_permission`）。
-- **接手首要待办**：优先查看 [四平台统一看板与同类授权改造待办](./roadmap.md#四平台统一看板与同类授权改造待办)（先修 P0 `suppressCodexHook` 误伤与受管会话合流回主看板，再补 P1 各端同类/会话级授权与 `agy acp`），并同步推进 [Codex app-server 后续待办](./roadmap.md#codex-app-server-后续待办) 中的真机验收。
+  - **Antigravity** 已通过 Hook 观测活动与 transcript Token 用量。`agy acp` 人工审批首期验证新建受管会话的网页单次允许和拒绝，再分别推进恢复、同类授权和 Telegram。
+- **优先完成 P0**，包括 Hook 去重、配对入口，以及受管会话合流时的服务端鉴权和无渠道回退。之后推进同类授权和 Antigravity 首期，按各协议待办跟踪真机验收。 [四平台待办](./roadmap.md#四平台统一看板与同类授权改造待办) · [Codex app-server 后续待办](./roadmap.md#codex-app-server-后续待办)
 
 ## 复制到新编码对话的 Prompt
 

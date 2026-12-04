@@ -31,10 +31,10 @@
 | ID | 用户故事 | 验收标准 |
 |---|---|---|
 | US-1 | 我同时开了 Claude Code、Codex、ZCode、Antigravity 多个会话，想在一个页面看到它们各自在干什么 | 状态变化 ≤ 1s 同步到同一看板；每张卡显示会话名、目录、当前动作、运行时长、累计 token；仅能在原端处理的提示也明确标出去向 |
-| US-2 | 我希望平时先走各客户端原生的自动审批（如 Codex `Approve for me`、沙箱白名单），只有真正需要我拍板时才拦下来，且支持「允许本会话 / 类似的所有请求」 | 不抢跑客户端原生自动放行；进入人工审批时卡片变成 Waiting Approval，同一会话支持挂起多个审批并逐个处理；上游提供会话级或同类规则修订（amendment / `updatedPermissions` / `allow_always`）时可在看板或 Telegram 直接选用 |
-| US-3 | 我不在电脑前，也想处理审批 | Telegram 收到审批卡片（第一条立即推送），点批准（单次 / 本会话 / 同类规则）或拒绝后 ≤ 2s Agent 继续；卡片随即改写为已处理 |
+| US-2 | 我希望平时先走各客户端原生的自动审批（如 Codex `Approve for me`、沙箱白名单），只有真正需要我拍板时才拦下来，且支持「允许本会话 / 类似的所有请求」 | 原生规则先行，人工审批时卡片变成 Waiting Approval，同一会话可以逐个处理多个请求。已验证的会话级或同类规则选项由上游提供，渠道完整展示操作及授权范围后可选用。 |
+| US-3 | 我不在电脑前，也想处理审批 | Telegram 立即推送首条可操作审批，批准后 ≤ 2s Agent 继续，卡片随审批状态更新。渠道只能提供摘要时，引导用户打开已鉴权的本地看板审阅。 |
 | US-4 | 我不想简单通过或拒绝，想告诉它换个做法 | 点 Reply 并输入文字（对支持的 Hook 通道），Agent 收到这段文字作为反馈并改变做法 |
-| US-5 | AgentMast 挂了，不能把我的 Agent 卡死 | daemon 不在线、审批超时（默认 5 分钟）、无可用接收渠道或会话结束时，挂起的审批被清理，退回原生权限流程或安全中断，**绝不自动放行** |
+| US-5 | AgentMast 挂了，不能把我的 Agent 卡死 | daemon 不在线、审批超时、没有可用渠道或会话结束时清理挂起的审批。Hook 审批默认 5 分钟并交回原生流程，受管会话按协议取消、拒绝或安全中断。 |
 | US-6 | 我想知道各会话实时用了多少 Token，以及裁剪上下文能省多少 | 卡片实时累计四个 Token 分项；Token Race 支持实时按会话/按 Agent 汇总，或加载「全量 vs 裁剪」数据集以费用（USD）为主指标回放对比 |
 | US-7 | 我想 10 秒内体验一下 | `npx agentmast demo` 不需要任何配置就能播放完整剧本 |
 | US-8 | 我同时使用 4 个平台，不想在多个管理界面之间来回切 | Claude Code / ZCode 通过 `PermissionRequest` Hook、Codex 通过 `codex app-server`、Antigravity 通过 `agy acp`（结合观测 Hook）统一汇入同一张看板与同一个 Telegram 机器人 |
@@ -47,8 +47,8 @@
 - 原生优先的按需审批接管：
   - Claude Code、ZCode：接入原生 `PermissionRequest` Hook
   - Codex：Hook 保留观测，托管 `codex app-server` 接管自动审核后的人工审批与阻塞提问（待从独立底栏合流回主看板，见 [roadmap.md](./roadmap.md#四平台统一看板与同类授权改造待办)）
-  - Antigravity：Hook 保留观测，规划通过 `agy acp` 接管 `session/request_permission`
-- 审批与问答通道：本地鉴权网页（支持 `1/2/3/4` 数字快捷键）+ Telegram（支持单次、会话级与同类规则授权，详见路线图待办）
+  - Antigravity 通过 Hook 观测，首期规划用 `agy acp` 接入新建受管会话的网页单次审批
+- 审批与问答使用本地鉴权网页及已配对 Telegram，适用的网页审批支持 `1/2/3/4` 数字快捷键。会话级和同类规则授权按平台和渠道分别验收。 [路线图](./roadmap.md#四平台统一看板与同类授权改造待办)
 - Token 面板：实时采集（Claude / Codex / Antigravity transcript 与 ZCode 本地库）+ Live/Demo 数据集赛跑对比
 - Demo 模式：内置 30 秒剧本，按 R 重播，网页内带模拟手机预览
 
@@ -71,7 +71,7 @@
 | 启动 | 只需 Node ≥ 20 和一条 `npx` 命令；核心运行不依赖编译原生 C++ 模块 |
 | 性能 | 20 个会话同时在线时 UI 不卡；非阻塞 hook 额外延迟 p50 < 100ms、p95 < 150ms（Node 空进程启动约 40ms 是下限） |
 | 安全 | 只绑定 127.0.0.1；HTTP 和 WS 校验 Host 白名单；网页校验 Origin，Hook 校验本地 Token，受管协议会话额外校验一次性配对的 `operator-token`；Telegram 校验私聊白名单 + 有时效配对码；审批上下文完整性校验，超时绝不自动放行 |
-| 可靠 | 任何故障都退回原生流程；超时链路 300s < 590s < 600s 严格递增；配置写入前备份；`uninstall-hooks` 能完整还原 |
+| 可靠 | Hook 审批超时链路保持 300s < 590s < 600s，故障时交回原生流程。受管请求由适配器安全收尾。写入前备份 Hook 配置，`uninstall-hooks` 能完整还原。 |
 | 诚实 | 模拟数据必须标 simulated；标题数字用费用口径；省流百分比附复现命令和 Claude Code 版本 |
 | 平台 | macOS / Linux 一等支持；Windows 尽量保证 demo 和 hooks 能用 |
 

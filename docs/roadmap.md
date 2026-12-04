@@ -1,6 +1,6 @@
 # AgentMast 里程碑与验收
 
-> v1.1（2026-12-01）：根据审阅修订。D2/D3 增加延迟、鉴权、超时链路的验收；D5 收窄裁剪组的范围并改用费用口径；Stop 等待、pause、预取摘要移到 v0.2。
+> v1.2（2026-12-04）按 ADR-006 更新 MVP 审批验收，并补充四平台统一看板的后续验收。
 
 每个里程碑都要**能跑**才算完成：验收标准都是可以直接执行的命令或可以观察到的现象。
 
@@ -10,13 +10,11 @@
 |---|---|---|
 | **D1** 骨架 + Demo | npm workspaces 三个包；`types.ts` 对齐 [architecture.md §4](./architecture.md#4-领域模型)；状态机 + 单测；daemon（HTTP + WS，含 Host / Origin 校验）；Replay 引擎；看板首版（会话卡 + Token 赛跑 + 模拟手机） | ① `npm test` 覆盖状态机全部迁移，包括并发审批、session_end 清理、notify 分类 ② `npm run demo` 自动打开浏览器，30 秒剧本完整播完，按 R 能重播 ③ 网页上抢先点 Approve，剧本里对应的决定被正确跳过 |
 | **D2** Claude Code 接入 | `install-hooks` / `uninstall-hooks`（绝对路径、先备份、可还原）；轻量的 `dist/hook.js`；`agentmast up` 实时模式；录 `fixtures/hooks` 真实样本 | ① 同时开 2 个真实 `claude` 会话，看板 ≤ 1s 反映状态，包括原生权限确认时显示 Waiting Terminal ② 卸载后 `settings.json` 和备份 diff 为空 ③ 非阻塞 hook 跑 50 次，额外延迟 p50 < 100ms、p95 < 150ms ④ daemon 不在线时 Claude Code 正常使用 ⑤ 每种 hook 事件都有快照测试 |
-| **D3** 审批（网页端） | 策略引擎 + `policy test`；PreToolUse 阻塞审批（用 `node:http` 客户端）；Token 鉴权；超时链路校验 | ① 执行 `rm -rf ./tmp` 时卡片变为 Waiting Approval，Approve 后执行 ② Reject 后 Claude 换了方案；Reply「改用 trash 命令」后照做 ③ 审批中 kill 掉 daemon，Claude 退回原生提示 ④ **审批等待超过 5 分钟（集成测试可用缩短配置）：daemon 返回 204，hook 静默退出，Claude 退回原生提示，没有报错** ⑤ 审批中在终端 Ctrl+C 结束会话，挂起的审批被清理 ⑥ 恶意网页的 HTTP 请求和 WS 握手都被拒绝（伪造 Host / Origin、不带 Token 的 WS 各一个用例） ⑦ `policy.test.ts` 正反例各 ≥ 10 条，覆盖 `rm -fr`、`&& sudo` 等写法 |
+| **D3** 原生权限审批（网页端） | Claude Code `PermissionRequest` 长轮询、Hook Token 鉴权、网页 Host / Origin 校验 | ① 原生规则自动允许的操作直接执行，需要人工确认的请求进入 Waiting Approval ② 验证批准、拒绝和反馈 ③ daemon 断连、超时或没有可用渠道时，Hook 静默退出并交回原生审批 ④ 会话中断或结束时清理待办 ⑤ 拒绝非法 Host / Origin 及无有效 Token 的 Hook 请求 |
 | **D4** Telegram | 配对流程（5 分钟有效、最多错 5 次、只在 setup 期间接受）；审批卡片；Approve / Reject / Reply；首条立即发、之后编辑原消息合并；处理后改写消息；`/status` | ① 手机点击后 ≤ 2s 会话恢复 ② 非白名单账号点按钮无效 ③ 网页端先处理后，Telegram 卡片显示「已在 Web 处理」；超时和会话结束也会改写卡片 ④ 同一会话 10 秒内产生 2 个审批，合并在同一条消息里 ⑤ 断网 30 秒后恢复，bot 自动重连 |
 | **D5** Token | transcript 增量解析（按 message id 去重，四个分项）；`agentmast bench`；卡片显示实时 token；赛跑面板读 measured 数据集 | ① 2 个基准任务 × 2 组（裁剪组只用精简 `CLAUDE.md` + 禁止读取大目录；本机装了 Fewer 就加一组）× 3 次，产出 `bench/results/*.json` ② 面板主指标显示 `cost_usd` 省流百分比，可以展开四个分项 ③ 实时 token 合计和 `ccusage` 等独立工具对同一 transcript 的统计误差 < 1% |
-| **D6** PTY + 打磨 | `agentmast run -- codex`（beta，PTY 连接要带 Token）；UI 细节：Header 计数、Toast、失联标记、空状态、快捷键 | ① Codex 弹出审批提示时卡片变为 Waiting Approval，远程 Approve 后继续执行 ② 1920×1080 下 30 秒剧本一镜到底，没有布局跳动 |
+| **D6** Codex 会话观测与看板打磨 | Codex Hooks 上报活动和用量，完善 Header 计数、Toast、失联标记、空状态与快捷键 | ① 普通 Codex 会话活动进入看板，权限决定交给原生客户端 ② 1920×1080 下 30 秒剧本完整播放，界面无布局跳动 ③ 受管 Codex 的人工审批按下方待办单独验收 |
 | **D7** 发布 | README 中英双语（GIF、架构图、**威胁模型**、FAQ、CLI 总表）；npm 发布；录制视频 | ① 在干净的 Mac 和 Linux 上 `npx agentmast demo` 一次成功 ② 视频发布 ③ GitHub 仓库设好 topics 和社交预览图 |
-
-**缓冲**：D6 的 PTY 包装器是 P1，进度落后时砍掉，不影响视频和核心卖点。
 
 ### 原生客户端验收
 
@@ -28,9 +26,9 @@
 
 ### Bug 待办
 
-- [ ] **Codex 原生审批与远程审批共存**（2026-12-03）。`PermissionRequest` Hook 先于原生审核运行，且未提供当前审核者；运行中的 turn 还可切换审核者。为保留自动审核和同类授权，AgentMast 将 Codex 请求交回原生流程，目前无法在网页 / Telegram 决定这些请求。待上游提供审核后的人工审批接入点后再评估恢复远程审批；不能自动放行或依据可能过期的 transcript 设置猜测审核者。
+- [ ] **普通 Codex Desktop / CLI 会话的原生审批与远程审批共存**（2026-12-03）。`PermissionRequest` Hook 先于原生审核运行，且未提供可在 turn 中切换的当前审核者。独立会话由原端审批，待上游提供审核后的接入点再评估远程处理。由 AgentMast 创建或恢复的受管线程按下方 App Server 待办验收。
 - [ ] **Claude Code 人工审批真实客户端验收**。已接入 `PermissionRequest` 到网页及符合条件的 Telegram 命令审批；提问和计划交互不走通用授权。检查原生权限规则、拒绝、无接收端回退和真实客户端并发决定，并验证手机端投递；同类授权暂回 Claude 原生界面。
-- [ ] **Antigravity 原生人工审批接入**。公开 Hook 位于权限策略之前，没有发现审核后人工审批 Hook；SDK `ask_user` 只适用于 SDK 管理的会话。继续研究官方 Remote Control / ACP 可否接入已有会话，不对每次工具调用强制审批或绕过原有策略。
+- [ ] **Antigravity 已有会话的原生人工审批**。公开 Hook 位于权限策略之前，SDK `ask_user` 只适用于 SDK 管理的会话。已有会话接入在新建受管会话的网页单次审批通过后单独验收。
 
 - [ ] **AgentMast 系统通知未弹出**（2026-12-03）。用户反馈审批或提问提醒不弹。现场只读检查：Live 看板已连接、应用内通知开关及 Chrome 站点权限已开启；macOS 的 Chrome 桌面通知已开启，但“工作”专注模式开启且未允许 Chrome，普通 Chrome 通知被静音；屏幕镜像或共享时系统也设置为关闭通知。源码已覆盖 `Needs input` 和原生权限提示，增加测试通知入口及浏览器投递错误反馈，并测试去重、关闭、点击定位和隐私。用户选择保持专注模式设置；看板测试通知入口会提示检查系统权限和专注模式。系统横幅仍待用户选择合适设置后验收。
 
@@ -41,13 +39,17 @@
 
 对应 [ADR-006](./decisions.md#adr-006-四平台审批架构原生自动审批优先按上游边界分工单看板收敛) 与 [架构收敛章节](./architecture.md#9-后续架构收敛与改造章节2026-12-04-审阅基线)。目标是把当前「主看板 + 独立 Managed Codex 底栏」的双轨实现收敛回单一看板与单一 Telegram 工作流，并补齐各端「批准类似所有请求 / 会话级授权」：
 
-- [ ] **P0｜修复 `suppressCodexHook` 全局误屏蔽与配对入口不可达**。收窄 `packages/cli/src/codex/shared-sessions.ts` 的 `suppressCodexHook`，仅屏蔽已确认归属的受管 `threadId` / `sessionId`，不得因任一受管线程处于 `running` 而吞掉本机其他独立 Codex Desktop / CLI 会话的 Hook 事件和 Token 采集；同时在主看板 Header 或设置区提供独立的操作者配对入口，不依赖普通 Codex Hook 已不再触发的 `waiting_terminal` 状态按钮。
-- [ ] **P0｜受管协议会话合流回主看板（消除双轨分裂）**。将 `SharedSessions` 重构为 `Bus` 下的统一受管协议适配器接口（供 `codex app-server` 与后续 `agy acp` 共用）：受管会话统一生成主列表 `SessionCard`、计入 `TokenRace`、复用 `ApprovalList` 与 `1/2/3/4` 数字快捷键及统一 Telegram 推送流；未持有 `operator-token` 时仅展示脱敏卡片状态，完成配对后解锁受控审批正文及卡片抽屉内的轻量恢复/续发操作，移除底部独立聊天面板 `ManagedCodex.tsx`。
-- [ ] **P1｜Codex「Approve for 类似的所有请求」与跨端会话级授权**。在 `approval-context.ts` / `shared-sessions.ts` 解析并完整展示上游 `proposedExecpolicyAmendment` 与 `proposedNetworkPolicyAmendments`，支持在鉴权网页和 Telegram 提交 `acceptWithExecpolicyAmendment` 持久放行同类前缀命令；解除 `managed-codex.ts` 对 `acceptForSession` 的过滤，在上下文完整时向 Telegram 开放会话级批准；在 `permission-context.ts` 支持协议允许的 `session` 级权限范围。
+- [ ] **P0｜修复 Codex Hook 去重与操作者配对入口**。仅对已确认归属的受管 `threadId` / `sessionId` 去重。分别验证受管线程创建中和运行中，独立 Codex Desktop / CLI 会话的事件和 Token 仍进入看板。在主看板 Header 或设置区提供配对入口，普通 Codex 卡片无需进入 `waiting_terminal` 即可发起配对。
+- [ ] **P0｜受管协议会话合流回主看板**。把受管状态和用量接入 `Bus`、`SessionCard` 和 `TokenRace`，复用 `ApprovalList`、适用的数字快捷键及 Telegram 推送流程。具备操作者凭据的浏览器可以在卡片内恢复会话或续发消息。验收卡片内操作后移除独立底栏。
+  - 验收覆盖 HTTP 快照和 WS 增量事件。合法 Origin 但凭据缺失、无效或已撤销时，服务端只返回脱敏卡片状态，并拒绝读取受控正文及提交控制操作。撤销凭据后立即停止向该连接推送受控内容。
+  - 按请求计算可用渠道。网页须持有有效凭据且具备处理该请求的能力，Telegram 须成功投递可操作卡片。仅有未配对网页或纯通知时，按该协议的重连窗口和超时规则安全收尾。
+- [ ] **P1｜Codex 同类命令与会话级授权**。在鉴权网页及已配对 Telegram 完整展示 `proposedExecpolicyAmendment` 的命令前缀及持久生效范围，经用户明确选择后提交 `acceptWithExecpolicyAmendment`。在上游允许且渠道完整展示上下文时，向 Telegram 开放 `acceptForSession`，并为 `item/permissions/requestApproval` 增加经验证的 `session` 权限范围。
 - [ ] **P1｜Claude Code（及 ZCode）原生「同类 / 会话级授权」透传**。在 `native-approval.ts` 与审批卡片中读取 Claude Code `PermissionRequest` stdin 提供的 `permission_suggestions`，在网页和 Telegram 提供对应的会话级 / 规则追加批准选项，选中后通过 `hookSpecificOutput.decision.updatedPermissions` 原样回传，减少切回原终端点选范围的操作；同步核查 ZCode `PermissionRequest` 是否提供同类授权字段并按能力对齐。
-- [ ] **P1｜Antigravity `agy acp` 受管审批接入**。复用合流后的 stdio JSON-RPC 受管适配器接入 `agy acp`，支持新建会话与 `session/load` 恢复已有对话；保留 Antigravity 原生沙箱与 Auto 策略先行，仅在触发 `session/request_permission` 时投递到主看板和 Telegram，并映射 `allow_once`、`allow_always` 与拒绝决定。
-- [ ] **P2｜放宽 Telegram 人工审批工具覆盖面**。调整 `telegram/render.ts` 中「Claude Code 仅限 `Bash`、ZCode 仅限 `Read`」的硬限制：在消息长度预算与控制字符校验下，为 `Edit`、`Write`、`Bash` 等人工审批生成完整路径、命令或限长 diff 预览并提供审批按钮；仅在超出预算或上下文缺失时回退为「打开本地看板审阅」。
-- [ ] **P2｜解除 Codex Alpha 版本号硬编码锁死**。将 `codex/app-server.ts` 中仅匹配 `0.171.0-alpha.13.2` / `0.173.0-alpha.4.1` 的版本正则改为「最低支持版本 + 运行时载荷结构校验」，避免日常升级 Codex CLI 后文件审批、权限审批和阻塞提问静默关闭并触发 `turn/interrupt`。
+- [ ] **P1｜Antigravity 受管新会话的网页单次审批**。先在隔离环境验证 `agy acp` 登录、原生沙箱与 Auto 优先、`session/request_permission` 的完整上下文和上游收尾。首期验收新建受管会话、网页单次允许和拒绝、取消及超时。按请求提供的 `optionId` 回传用户选择。
+- [ ] **P2｜Antigravity 会话恢复与审批扩展**。首期通过后分别验收 `session/load` 恢复已保存会话、Telegram 审批和答题，以及上游实际提供的 `allow_always` 选项。恢复前协商能力并确认会话归属，任何活跃会话的附加另行验证。
+- [ ] **P2｜Codex 托管网络规则修订**。单独验证 `proposedNetworkPolicyAmendments` 与 `applyNetworkPolicyAmendment`。完整展示网络目标、协议、规则作用域和允许或拒绝的实际效果。依据该请求提供的决定和规则选项提交，经验证后再开放到相应渠道。
+- [ ] **P2｜放宽 Telegram 人工审批工具覆盖面**。对 `Edit`、`Write`、`Bash` 等请求，只有消息完整展示操作路径、命令、文件变更及适用的授权范围，并通过长度和安全预览校验后，才开放批准。摘要、截断或上下文缺失时只提示打开已鉴权的看板审阅。服务端校验回调来源和当前请求对应的完整展示记录。
+- [ ] **P2｜按已验证能力开放 Codex 版本**。把 `codex/app-server.ts` 的固定 Alpha 版本正则改为按协议能力记录已验证版本。分别验证文件审批、权限审批和阻塞式答题的载荷、实际效果、上游终态及异常回退，再开放对应能力。运行时继续校验结构及上下文，未验证的能力保持关闭并显示原因。
 
 ### Codex app-server 后续待办
 
@@ -104,7 +106,7 @@ GitHub 仓库描述草案：`Local dashboard for Claude Code, Codex, ZCode, and 
 | Docker | `docker run -p 7788:7788 agentmast demo` 可用 |
 | 浏览器审批通知 | 已实现。用户在 Live 看板开启并授予权限后，待审批请求和 `Needs input` 会触发系统通知。审批按 ID 去重；提问按会话和数量变化去重，回答后或闲置时关闭。点击定位对应审批或会话，通知只展示 Agent 和项目名。 |
 | 审批通道回退 | Live 模式下，只有看板已连接或 Telegram 能交付审批按钮时才继续远程审批。最后一个看板断开时给刷新留 3 秒，仍无可用通道就交回原生审批。 |
-| 通知降噪 | `low` 风险自动放行，每日汇总；按会话设置免打扰 |
+| 通知降噪 | 按会话设置免打扰和通知汇总；需要人工决定的请求继续按渠道可用性处理 |
 | hook 极速通道（评估） | 非阻塞事件改用 `curl` 上报，对比延迟收益和 Windows 兼容成本 |
 | 本地 Proxy 计量（可选） | 只适用于 API Key 模式，文档注明 |
 | 社区 | CONTRIBUTING、Issue 模板、≥ 5 个 good-first-issue |

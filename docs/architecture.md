@@ -208,7 +208,7 @@ stateDiagram-v2
 |---|---|---|---|---|---|
 | GET | `/api/health` | 任意 | Host | — | `{ ok, mode, version }` |
 | GET | `/api/state` | Web | Host（有 Origin 时校验） | — | `snapshot` |
-| POST | `/api/events` | hook / pty | Host + Token | `AgentEvent`（`ts` 可省略），支持 Hook 附带 `transcriptPath` | `202` |
+| POST | `/api/events` | Hook | Host + Token | `AgentEvent`（`ts` 可省略），支持 Hook 附带 `transcriptPath` | `202` |
 | POST | `/api/approvals` | hook | Host + Token | `{ sessionId, summary, risk, ruleId, detail, tool }` | **长轮询**：拿到决定返回 `200 Decision`；超时或被取消返回 `204` |
 | POST | `/api/input-requests` | Claude Hook | Host + Token | `{ sessionId, callId, questions }` | **长轮询**：回答后返回 `200 { answers }`；回原客户端返回 `204` |
 | POST | `/api/approvals/:id/decide` | Web | Host + Origin | `{ action, text? }` | `200` / `404`（已处理或已过期） |
@@ -239,7 +239,7 @@ stateDiagram-v2
 | Token（Hook） | Hook 请求带 `X-AgentDeck-Token`，值来自 `~/.agentdeck/token`（权限 0600，首次启动时生成），用常量时间比较 |
 | 操作者凭据（受管协议） | 受管协议会话通过 `agentmast pair <6位配对码>` 完成本机一次性配对，HTTP 携带 `x-agentmast-operator-token`、WS 首帧完成认证；未鉴权通道不得接收受控正文或发起控制指令 |
 | WS 握手 | 在 upgrade 阶段校验 Host 与合法本地 Origin（或本地 Token），缺少凭据即拒绝 |
-| 审批 ID 与上下文摘要 | 审批 ID 一次性生效；受管文件/权限/规则修订批准须校验内容哈希，防止未完整展示或中途变更的上下文被误放行 |
+| 审批 ID 与上下文校验 | 审批 ID 一次性生效。受管文件、权限及规则修订只有在渠道完整展示操作和授权范围时才可批准。服务端再校验展示内容对应的哈希及请求状态。 |
 
 ### 5.4 超时链路（必须满足严格递增）
 
@@ -311,7 +311,7 @@ ZCode 打开或恢复已有对话时可能发出 `SessionStart`，Live 看板在
 针对无法仅靠 Hook 拿到「自动审核后人工审批」的平台，daemon 通过 stdio JSON-RPC 管理官方协议子进程：
 
 - **Codex App-Server（已接入首期能力，见 [codex-app-server-design.md](./codex-app-server-design.md)）**：复用当前 `~/.codex` 配置与自动审核策略，在鉴权网页与已配对 Telegram 处理命令审批、完整 diff 文件审批、权限子集授权及阻塞式选择题。
-- **Antigravity ACP（待接入）**：通过 `agy acp`（stdio JSON-RPC）创建或 `session/load` 恢复会话，接收原生策略评估后的 `session/request_permission`，映射 `allow_once`、`allow_always` 与拒绝决定。
+- **Antigravity ACP（待接入）**的首期只覆盖 `agy acp` 新建受管会话的网页单次批准和拒绝，远程处理原生策略评估后发出的 `session/request_permission`。会话恢复、同类授权及 Telegram 接入分别验收（见 §9）。
 - **架构边界约束**：受管协议子进程定位为 `Bus` 下的会话/审批适配器，不是独立的重型网页聊天客户端（收敛改造见 §9）。
 
 ### 6.4 Replay（demo 模式）
@@ -367,9 +367,9 @@ Edit secrets file .env
 
 | 风险 | 影响 | 对策 |
 |---|---|---|
-| 各客户端 Hook 或受管协议字段变化 | 接入失效或审批降级 | 用真实样本与协议 fixture 做快照测试；解析未知字段时保守关闭批准而非盲目放行或直接硬锁小版本号 |
+| 各客户端 Hook 或受管协议变化 | 接入失效或审批降级 | 用真实样本验证协议载荷、实际授权和上游收尾。仅开放该版本已验证的能力，运行时继续拒绝不完整或未知的上下文。 |
 | hook 冷启动拖慢每次工具调用 | 体验变差 | 独立的轻量入口 `dist/hook.js` + 绝对路径 + 非阻塞事件 300ms 快速超时（§6.1.3） |
-| 远程通道断连时阻塞客户端原生确认 | 本地体验变差 | `ApprovalRouting` 检测无可用网页（含 3s 刷新窗口）且 Telegram 未成功投递时立即 `defer` 退回原客户端 |
+| 远程通道断连 | 当前请求无法在远程处理 | Hook 审批经过刷新宽限期和投递检查后可 `defer` 回原客户端。受管请求按协议在有限窗口后取消、拒绝或中断。 |
 | 超时链路配错 | hook 被杀或报错 | 默认值严格递增（300s < 590s < 600s）+ 启动时校验 + 集成测试（§5.4） |
 | 受管子进程与原桌面客户端争用同一会话 | 状态冲突 | 恢复空闲线程前要求操作者明确确认原客户端已停止使用；按 `(进程代次, requestId, threadId, turnId)` 关联待办，不重放旧决定 |
 | 远程放行高危命令的安全争议 | 口碑风险 | Host + Origin + 本地 Token / `operator-token` 校验、Telegram 配对防爆破、一次性 ID、内容摘要校验、超时绝不放行 |
@@ -380,15 +380,16 @@ Edit secrets file .env
 当前代码已经守住「不劫持全部工具调用、先走原生自动审批」的核心底线，但围绕「一个看板 + Telegram 统一接管 4 个平台工作流，并覆盖『批准类似请求』」仍有 5 项架构改造待推进（对应执行清单已接入 [roadmap.md](./roadmap.md#四平台统一看板与同类授权改造待办)）：
 
 1. **受管协议会话合流回主看板（消除双轨分裂）**
-   - 现状：`SharedSessions`（`codex app-server`）维护独立内存状态、`/managed/ws`、`ManagedCodex.tsx` 和 `managed-codex.ts`，未进入 `Bus`、主 `Sessions` 卡片区、快捷键与 `TokenRace`；且 `suppressCodexHook` 在任一受管线程 `running` 时会误屏蔽本机所有其他 Codex 会话的 Hook 与用量采集，操作者配对按钮也因普通 Codex Hook 不进入 `waiting_terminal` 而无法从卡片触发。
-   - 改造：抽象统一的受管协议适配器接口（供 `codex app-server` 与后续 `agy acp` 复用），将会话状态、Token、待审批和待答题全部汇入 `Bus` 与 `SessionCard` / `ApprovalList`；未完成 `operator-token` 配对的浏览器仅看脱敏卡片状态，配对后解锁审批正文与卡片抽屉内的轻量恢复/续发操作，移除底部独立聊天面板。
+   - `SharedSessions` 当前经独立的 `/managed/ws` 和底部面板显示。将受管会话的状态和 Token 汇入 `Bus`，在主列表显示受管卡片，配对后可在卡片内审批、答题、恢复会话和续发消息。由受管协议适配器保留原生请求的身份关联和收尾处理。
+   - 服务端按操作者凭据过滤快照及增量事件。凭据缺失、无效或被撤销时，仅发布脱敏状态，拒绝正文访问及控制操作。仅将具备相应操作能力且持有有效凭据的网页计为该待办的可用网页。只剩未配对页面时，仍按协议的无渠道规则收尾。
+   - `suppressCodexHook` 应仅按已确认的受管线程 ID 或会话 ID 去重。验收受管线程创建及运行时的独立 Codex Hook 上报，并从主看板独立入口验证配对。
 2. **补齐各平台「Approve for 类似的所有请求 / 会话级授权」**
-   - **Codex（App-Server）**：解析并完整展示 `proposedExecpolicyAmendment` 与 `proposedNetworkPolicyAmendments`，在鉴权网页和 Telegram 支持提交 `acceptWithExecpolicyAmendment` 持久放行同类命令；在 Telegram 同步开放完整上下文下的 `acceptForSession`；在 `item/permissions/requestApproval` 放开协议允许的 `session` 授权范围。
+   - **Codex（App-Server）**按原生决定分别处理命令前缀规则、会话授权及托管网络规则。命令前缀使用 `acceptWithExecpolicyAmendment`，会话授权使用上游允许的 `acceptForSession` 或权限请求的 `scope: "session"`。网络规则使用 `applyNetworkPolicyAmendment` 单独验收，展示网络目标、协议和实际规则范围。
    - **Claude Code（及 ZCode Hook）**：解析 Claude Code `PermissionRequest` 输入中的 `permission_suggestions`，在网页和 Telegram 审批卡片提供对应的规则追加 / 会话级放行按钮，批准时通过 `hookSpecificOutput.decision.updatedPermissions` 原样回传；核对 ZCode `PermissionRequest` 是否暴露同类授权字段并按能力对齐。
-   - **Antigravity（ACP）**：接入 `agy acp` 的 `session/request_permission` 时直接映射 `allow_once` 与 `allow_always`。
+   - **Antigravity（ACP）**按上游提供的选项及其 `optionId` 回传用户选择。首期验收单次允许和拒绝，随后验证 `allow_always` 的具体生效范围。
 3. **接入 Antigravity `agy acp` 受管审批闭环**
-   - 复用合流后的 stdio JSON-RPC 受管适配器管理 `agy acp`，支持新建会话与 `session/load` 恢复已有对话，保留原生沙箱与 Auto 策略先行，仅将触发 `session/request_permission` 的人工确认投递到看板和 Telegram。
+   - 首期验证新建受管会话、原生沙箱与 Auto 策略先行、人工请求的完整上下文，以及网页提交或取消后的上游终态。首期通过后分别验收已保存会话恢复、Telegram 通道和同类授权。只有协商到 `loadSession` 能力且确认会话归属后才调用 `session/load`。
 4. **放宽 Telegram 人工审批覆盖面**
-   - 调整 `telegram/render.ts` 中「Claude Code 仅限 `Bash`、ZCode 仅限 `Read`」的硬限制：在消息长度预算与安全预览约束内，为 `Edit` / `Write` / `Bash` 等真实人工审批提供路径、命令或限长 diff 摘要与操作按钮；仅在超出预算或上下文不完整时回退为「打开本地看板审阅」。
-5. **解除 Codex Alpha 版本号硬编码**
-   - 将 `codex/app-server.ts` 中仅匹配两个固定 alpha 版本号的正则替换为最低版本门槛加运行时载荷结构校验，避免客户端小版本升级导致文件/权限审批能力静默关闭并触发 `turn/interrupt`。
+   - `telegram/render.ts` 仅在消息安全且完整呈现待审批操作、全部相关变更及授权范围时提供批准按钮。摘要、截断及缺失上下文的请求引导用户打开鉴权看板审阅，服务端拒绝来自该消息的批准决定。
+5. **按协议能力验证 Codex 版本**
+   - 以按能力维护的验证记录替换固定 Alpha 版本正则。分别验证审批或答题的实际效果、上游终态和失败回退，再启用对应能力。运行时还须校验载荷和上下文，未验证的能力保持关闭，向操作者显示原因并按协议安全收尾。
