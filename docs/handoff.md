@@ -12,7 +12,7 @@
   - **Claude Code / ZCode**：已实现终端/桌面零感发起 + `PermissionRequest` Hook 接管；网页与 Telegram 可选择完整展示的原生权限建议并通过 `updatedPermissions` 原样回传，未知授权范围只能在原客户端选择。真实客户端验收及 TG 工具覆盖面仍待补。
     ZCode 4.0.0 官方源码当前未将内部 `suggestedPermissionUpdates` 传给 PermissionRequest Hook，虽协议兼容该字段，实际建议是否出现仍须通过真实客户端核验。
   - **Codex（P0 双向门禁和 P0-2 已完成）**：`agentmast codex` 通过 daemon 串联代理保留原生 TUI；单次命令审批可由终端、鉴权网页或 Telegram 抢先处理。真实终端/TG 双向测试、原生 `resume` 与看板断线回退已验证，独立 Codex Desktop 当前会话并行可用。网页建会话、恢复、聊天及手动配对已移除；`agentmast up` / `agentmast open` 通过一次性票据自动授予 30 分钟网页凭据。代理会话已通过 `Bus` 发布状态并复用统一 `ApprovalList`；未知或上下文不完整的审批仍回原客户端。
-  - **Antigravity**：Hook 已接入活动与 transcript Token 观测；`agentmast acp-proxy` 已具备保守的单次审批串联仲裁。真实 `agy acp` 在临时 Gemini 配置、合成密钥及本地模拟模型下已验证远程批准和模拟 IDE 拒绝；真实编辑器 / Telegram 审批和 Token 同步仍待验收。`allow_always` 生效范围单列验收，不在网页做新建或加载会话表单。
+  - **Antigravity**：Hook 已接入活动与 transcript Token 观测；`agentmast acp-proxy` 已具备保守的单次审批串联仲裁。真实 `agy acp` 在临时 Gemini 配置、合成密钥及本地模拟模型下，通过真实 daemon 和认证看板 WebSocket 验证远程批准、模拟 IDE 抢先拒绝及旧审批失效；真实编辑器 / Telegram 审批和 Token 同步仍待验收。`allow_always` 生效范围单列验收，不在网页做新建或加载会话表单。
 - **接手首要待办**：P0 收敛与审批卡片字体调整已完成；P1 Codex 持久命令前缀、命令 / 主机会话授权及权限会话范围已实现，隔离真实 app-server 已验证前缀的跨会话范围和权限的跨轮范围。权限会话范围仅对已实测的 0.173.0-alpha.4.1 开放。继续按 [四平台统一看板与同类授权改造待办](./roadmap.md#四平台统一看板与同类授权改造待办) 推进。
   - 真实 TUI + 代理 + 模拟 Telegram 的持久前缀 / 会话权限自动化已通过；测试方法见路线图。该测试未连接真实 Telegram。
   - 持久前缀已完成真实 Telegram / TUI 验收；会话权限及命令 / 主机会话选项仍需真实 Telegram 验收。

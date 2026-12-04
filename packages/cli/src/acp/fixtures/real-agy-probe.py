@@ -11,6 +11,7 @@ import threading
 import time
 
 mode, entry = sys.argv[1:3]
+daemon_state = sys.argv[3] if len(sys.argv) > 3 else None
 
 
 class Fixture(http.server.BaseHTTPRequestHandler):
@@ -66,10 +67,11 @@ try:
         data = pathlib.Path(work) / 'agentmast-acp'
         data.mkdir()
         (data / 'settings.json').write_text(json.dumps({'modelProvider': 'gemini', 'auth': {'type': 'gemini-api-key'}}))
-        (pathlib.Path(work) / 'port').write_text(str(server.server_port))
-        (pathlib.Path(work) / 'token').write_text('a' * 64)
+        if not daemon_state:
+            (pathlib.Path(work) / 'port').write_text(str(server.server_port))
+            (pathlib.Path(work) / 'token').write_text('a' * 64)
         env = {key: value for key, value in os.environ.items() if not key.startswith(('GOOGLE_', 'GEMINI_', 'ANTHROPIC_', 'OPENAI_'))}
-        env.update(AGENTDECK_STATE_DIR=work, GEMINI_HOME=work, GEMINI_API_KEY='agentmast-synthetic-key', GOOGLE_GEMINI_BASE_URL=f'http://127.0.0.1:{server.server_port}', AGY_CLI_DISABLE_AUTO_UPDATE='true', XDG_CONFIG_HOME=work, XDG_CACHE_HOME=work, XDG_STATE_HOME=work)
+        env.update(AGENTDECK_STATE_DIR=daemon_state or work, GEMINI_HOME=work, GEMINI_API_KEY='agentmast-synthetic-key', GOOGLE_GEMINI_BASE_URL=f'http://127.0.0.1:{server.server_port}', AGY_CLI_DISABLE_AUTO_UPDATE='true', XDG_CONFIG_HOME=work, XDG_CACHE_HOME=work, XDG_STATE_HOME=work)
         proc = subprocess.Popen(['node', entry, 'acp-proxy', '--', 'agy', 'acp', '--gemini-dir', work, '--app-data-dir', 'agentmast-acp', '--disable-telemetry'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, cwd=work)
         pending = b''
         native_seen = False
@@ -97,7 +99,13 @@ try:
                     if message.get('method') == 'session/request_permission':
                         native_seen = True
                         if mode == 'native':
-                            if not Fixture.request_arrived.wait(timeout=5):
+                            if daemon_state:
+                                deadline = time.monotonic() + 5
+                                while not (pathlib.Path(daemon_state) / 'approval-ready').exists() and time.monotonic() < deadline:
+                                    time.sleep(0.02)
+                                if not (pathlib.Path(daemon_state) / 'approval-ready').exists():
+                                    raise RuntimeError('remote approval was not offered')
+                            elif not Fixture.request_arrived.wait(timeout=5):
                                 raise RuntimeError('remote approval was not offered')
                             deny = next(option['optionId'] for option in message['params']['options'] if option['kind'] == 'reject_once')
                             send({'jsonrpc': '2.0', 'id': message['id'], 'result': {'outcome': {'outcome': 'selected', 'optionId': deny}}})
@@ -118,9 +126,10 @@ try:
             assert 'result' in result and native_seen
             if mode == 'native':
                 time.sleep(1.2)  # Let the competing remote approval arrive after the IDE decision.
-            assert len(Fixture.approvals) == 1
-            assert Fixture.approvals[0]['cwd'] == work
-            assert f'touch {work}/marker' in Fixture.approvals[0]['detail']['context']
+            if not daemon_state:
+                assert len(Fixture.approvals) == 1
+                assert Fixture.approvals[0]['cwd'] == work
+                assert f'touch {work}/marker' in Fixture.approvals[0]['detail']['context']
             assert (pathlib.Path(work) / 'marker').exists() == (mode == 'remote')
             print(f'{mode}: real ACP permission and race passed')
         finally:
