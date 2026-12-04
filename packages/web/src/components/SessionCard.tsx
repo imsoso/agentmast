@@ -116,7 +116,10 @@ export function SessionCard({ session, approvals, inputRequests, onAnswerInput, 
 
       {inputRequests.map(request => <InputRequestForm key={request.id} request={request} connected={connected} onAnswer={onAnswerInput} />)}
 
-      {pendingInput > 0 && inputRequests.length === 0 && (
+      {session.managed && <div id={`managed-content-${session.id}`} />}
+
+
+      {pendingInput > 0 && inputRequests.length === 0 && !session.managedThreadId && (
         <div className="mt-4 rounded-xl border border-sky-400/25 bg-sky-400/5 px-3.5 py-3 text-sm text-sky-100">
           <p>{session.managed ? 'Pair this browser and answer in the managed session below.' : `Open this conversation in ${KIND_LABEL[session.kind]} to answer the question.`}</p>
           {session.kind === 'codex' && !session.managed && <p className="mt-1 text-xs text-sky-200/75">If the question is no longer visible, send a message there to continue.</p>}

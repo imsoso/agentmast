@@ -140,7 +140,8 @@ export function App() {
               </div>
             </div>
           )}
-          {!demo && <ManagedCodex token={operatorToken} onConnectionChange={setManagedConnected} />}
+          {!demo && <ManagedCodex token={operatorToken} onConnectionChange={setManagedConnected}
+            cards={Object.fromEntries(sessions.filter(session => session.managedThreadId).map(session => [session.managedThreadId!, session.id]))} />}
         </section>
 
         <aside aria-label="Usage and approval preview" className="min-w-0 space-y-4">

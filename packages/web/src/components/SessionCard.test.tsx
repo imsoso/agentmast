@@ -34,3 +34,9 @@ it('keeps Codex authorization next to the session approval and explains an unava
   const unrelated = renderToStaticMarkup(<SessionCard session={{ ...session, kind: 'zcode', status: 'waiting_terminal', pendingInputCount: 0 }} approvals={[]} inputRequests={[]} connected now={2} onDecide={() => {}} onAnswerInput={() => {}} onCodexApprove={() => {}} codexApproveUnavailable />);
   expect(unrelated).not.toContain('Approve in AgentMast');
 });
+
+it('provides a managed content target without directing an authenticated user to a different client', () => {
+  const managed = card({ ...session, managed: true, managedThreadId: 'thread', status: 'waiting_input' });
+  expect(managed).toContain('managed-content-test');
+  expect(managed).not.toContain('Open this conversation in Codex');
+});

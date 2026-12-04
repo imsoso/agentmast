@@ -119,8 +119,9 @@ export class SharedSessions {
   }
 
   async resume(threadId: string): Promise<Thread> {
-    if (this.closed || !uuid.test(threadId) || this.threads.has(threadId) || this.resuming.has(threadId)) throw new Error('Session cannot be resumed');
-    if (this.threads.size + this.creating >= 32) throw new Error('Session limit reached');
+    const existing = this.threads.get(threadId);
+    if (this.closed || !uuid.test(threadId) || (existing && existing.status !== 'disconnected') || this.resuming.has(threadId)) throw new Error('Session cannot be resumed');
+    if (!existing && this.threads.size + this.creating >= 32) throw new Error('Session limit reached');
     this.creating++;
     this.resuming.add(threadId);
     try {
@@ -430,6 +431,8 @@ export class SharedSessions {
     this.server = undefined;
     this.fileItems.clear();
     this.permissionRequests.clear();
+    this.streams.clear();
+    this.interrupting.clear();
     if (this.generation) this.lifecycle.invalidate(this.generation);
     let changed = false;
     for (const thread of this.threads.values()) if (thread.status !== 'disconnected') { thread.status = 'disconnected'; changed = true; }

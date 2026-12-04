@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ManagedQuestions, type ManagedInput } from './ManagedQuestions';
 import { ManagedApprovalCard, type ManagedApproval } from './ManagedApproval';
 
@@ -7,7 +8,7 @@ type Thread = { id: string; cwd: string; status: 'open' | 'running' | 'disconnec
 
 type Snapshot = { threads: Thread[]; approvals: ManagedApproval[]; inputs: ManagedInput[] };
 
-export function ManagedCodex({ token, onConnectionChange }: { token: string; onConnectionChange: (connected: boolean) => void }) {
+export function ManagedCodex({ token, onConnectionChange, cards }: { token: string; onConnectionChange: (connected: boolean) => void; cards: Record<string, string> }) {
   const [connected, setConnected] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot>({ threads: [], approvals: [], inputs: [] });
   const [cwd, setCwd] = useState('');
@@ -15,8 +16,21 @@ export function ManagedCodex({ token, onConnectionChange }: { token: string; onC
   const [confirmedThread, setConfirmedThread] = useState('');
   const [recent, setRecent] = useState<Array<{ id: string; cwd: string; title: string }>>([]);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [resumeConfirmed, setResumeConfirmed] = useState<Record<string, boolean>>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [targets, setTargets] = useState<Record<string, HTMLElement>>({});
+  const cardMapping = JSON.stringify(cards);
+
+  useLayoutEffect(() => {
+    const mapping = JSON.parse(cardMapping) as Record<string, string>;
+    const next: Record<string, HTMLElement> = {};
+    for (const [threadId, cardId] of Object.entries(mapping)) {
+      const target = document.getElementById(`managed-content-${cardId}`);
+      if (target) next[threadId] = target;
+    }
+    setTargets(next);
+  }, [cardMapping]);
 
   useEffect(() => {
     if (!token) return;
@@ -71,7 +85,9 @@ export function ManagedCodex({ token, onConnectionChange }: { token: string; onC
       <p className="text-xs text-zinc-400">Before resuming, stop using that thread in all other Codex clients. AgentMast cannot verify whether another client is using it; active turns cannot be attached safely.</p>
       <label className="flex items-start gap-2 text-xs text-zinc-300"><input type="checkbox" disabled={!threadId.trim()} checked={!!threadId.trim() && confirmedThread === threadId.trim()} onChange={event => setConfirmedThread(event.target.checked ? threadId.trim() : '')} />I have stopped using this thread in all other Codex clients.</label>
       <p className="text-xs text-zinc-400">Command approvals, supported file changes, permission requests and blocking questions are available. Other requests interrupt the turn.</p>
-      {snapshot.threads.map(thread => <div key={thread.id} className="space-y-2 rounded border border-zinc-700 p-3">
+      {snapshot.threads.map(thread => {
+        const target = targets[thread.id];
+        const content = <div key={thread.id} className="mt-4 space-y-2 rounded border border-zinc-700 p-3">
         <p className="break-all font-mono text-xs text-zinc-400">{thread.cwd} · {thread.id} · {thread.status}{thread.result ? ` · ${thread.result}` : ''}</p>
         {thread.notice && <p className="text-amber-300">{thread.notice}</p>}
         <div className="max-h-80 space-y-2 overflow-auto">{thread.messages.map((message, index) => <div key={index}><strong>{message.role === 'user' ? 'You' : 'Codex'}</strong><pre className="whitespace-pre-wrap break-words font-sans">{message.text}</pre></div>)}</div>
@@ -84,9 +100,16 @@ export function ManagedCodex({ token, onConnectionChange }: { token: string; onC
           finally { setBusy(false); }
         }} />)}
         {thread.status === 'running' && <button disabled={busy} className="rounded bg-zinc-700 px-3 py-1 disabled:opacity-40" onClick={() => void run(() => post(`/api/managed/threads/${thread.id}/interrupt`, {}))}>Stop</button>}
+        {thread.status === 'disconnected' && <div className="space-y-2 text-xs text-zinc-300">
+          <p>Stop using this thread in all other Codex clients before resuming. AgentMast cannot verify other clients.</p>
+          <label className="flex gap-2"><input type="checkbox" checked={!!resumeConfirmed[thread.id]} onChange={event => { const checked = event.target.checked; setResumeConfirmed(previous => ({ ...previous, [thread.id]: checked })); }} />I have stopped using this thread in all other Codex clients.</label>
+          <button type="button" className="deck-button" disabled={busy || !resumeConfirmed[thread.id]} onClick={() => void run(async () => { await post('/api/managed/resume', { threadId: thread.id, otherClientsStopped: true }); setResumeConfirmed(previous => ({ ...previous, [thread.id]: false })); })}>Resume</button>
+        </div>}
         <div className="flex gap-2"><textarea aria-label={`Message for ${thread.id}`} value={drafts[thread.id] ?? ''} onChange={event => setDrafts(previous => ({ ...previous, [thread.id]: event.target.value }))} className="min-w-0 flex-1 rounded bg-zinc-900 p-2" rows={2} />
           <button disabled={busy || thread.status !== 'open' || !drafts[thread.id]?.trim()} className="rounded bg-emerald-800 px-3 disabled:opacity-40" onClick={() => void run(async () => { await post(`/api/managed/threads/${thread.id}/messages`, { text: drafts[thread.id] }); setDrafts(previous => ({ ...previous, [thread.id]: '' })); })}>Send</button></div>
-      </div>)}
+        </div>;
+        return target ? createPortal(content, target, thread.id) : content;
+      })}
     </div> : error && <p role="alert" className="text-sm text-amber-300">{error}</p>}
   </section>;
 }

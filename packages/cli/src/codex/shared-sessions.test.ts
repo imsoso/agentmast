@@ -130,6 +130,7 @@ readline.createInterface({input:process.stdin}).on('line', line => {
  if(msg.method==='thread/read')send({id:msg.id,result:{thread:{id:'${id}',status:{type:'notLoaded'},turns:[{items:[{type:'userMessage',content:[{type:'text',text:'hello'}]},{type:'agentMessage',text:'hi'}]}]}}});
  if(msg.method==='thread/resume')send({id:msg.id,result:{thread:{id:'${id}',cwd:'/workspace',ephemeral:false,status:{type:'idle'}}}});
 });
+
 `);
   chmodSync(executable, 0o700);
   const manager = new SharedSessions(executable, dir);
@@ -138,6 +139,34 @@ readline.createInterface({input:process.stdin}).on('line', line => {
     await expect(manager.resume(id)).rejects.toThrow('cannot be resumed');
     expect((await first).messages).toEqual([{ role: 'user', text: 'hello' }, { role: 'assistant', text: 'hi' }]);
     await expect(manager.resume(id)).rejects.toThrow('cannot be resumed');
+  } finally { await manager.close(); }
+});
+
+it('recovers a disconnected managed thread only after checking its upstream status', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentmast-recover-'));
+  dirs.push(dir);
+  const executable = join(dir, 'codex');
+  writeFileSync(executable, `#!${process.execPath}\n
+const readline = require('node:readline');
+const send = msg => process.stdout.write(JSON.stringify(msg) + '\\n');
+readline.createInterface({input:process.stdin}).on('line', line => {
+ const msg = JSON.parse(line);
+ if (msg.method === 'initialize') send({id:msg.id,result:{codexHome:process.env.CODEX_HOME}});
+ if (msg.method === 'thread/start') send({id:msg.id,result:{thread:{id:'${id}',cwd:'/workspace',ephemeral:false}}});
+ if (msg.method === 'turn/start') { send({id:msg.id,result:{turn:{id:'turn'}}}); setTimeout(() => process.exit(0), 20); }
+ if (msg.method === 'thread/read') send({id:msg.id,result:{thread:{id:'${id}',status:{type:'idle'},turns:[]}}});
+ if (msg.method === 'thread/resume') send({id:msg.id,result:{thread:{id:'${id}',cwd:'/workspace',ephemeral:false,status:{type:'idle'}}}});
+});
+`);
+  chmodSync(executable, 0o700);
+  const manager = new SharedSessions(executable, dir);
+  try {
+    await manager.create('/workspace');
+    await expect(manager.resume(id)).rejects.toThrow('cannot be resumed');
+    await manager.send(id, 'hello');
+    await vi.waitFor(() => expect(manager.snapshot().threads[0].status).toBe('disconnected'));
+    expect((await manager.resume(id)).status).toBe('open');
+    expect(manager.snapshot().threads).toHaveLength(1);
   } finally { await manager.close(); }
 });
 
