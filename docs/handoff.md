@@ -13,10 +13,12 @@
     ZCode 4.0.0 官方源码当前未将内部 `suggestedPermissionUpdates` 传给 PermissionRequest Hook；隔离真实 CLI 的 Bash 请求实测也未包含建议字段，因此不能向远端提供该请求的同类授权选项。
     隔离入口已验证：真实 CLI 以干净环境、临时 `os.homedir()` 视图和 `ZCODE_DATA_BASE_DIR` / `ZCODE_STORAGE_DIR` 启动，macOS 沙箱禁止读取或写入真实 `.zcode`、`.zcode-beta` 和钥匙串。模拟模型下的真实 TUI、Hook、daemon 和认证看板链路验证了看板先批准、终端先拒绝及旧按钮失效；真实模型和 Telegram 尚待验收。
   - **Codex（P0 双向门禁和 P0-2 已完成）**：`agentmast codex` 通过 daemon 串联代理保留原生 TUI；单次命令审批可由终端、鉴权网页或 Telegram 抢先处理。真实终端/TG 双向测试、原生 `resume` 与看板断线回退已验证，独立 Codex Desktop 当前会话并行可用。网页建会话、恢复、聊天及手动配对已移除；`agentmast up` / `agentmast open` 通过一次性票据自动授予 30 分钟网页凭据。代理会话已通过 `Bus` 发布状态并复用统一 `ApprovalList`；未知或上下文不完整的审批仍回原客户端。
-  - **Antigravity**：Hook 已接入活动与 transcript Token 观测；`agentmast acp-proxy` 已具备保守的单次审批串联仲裁。真实 `agy acp` 在临时 Gemini 配置、合成密钥及本地模拟模型下，通过真实 daemon 和认证看板 WebSocket 验证远程批准、模拟 IDE 抢先拒绝及旧审批失效；真实编辑器 / Telegram 审批和 Token 同步仍待验收。`allow_always` 生效范围单列验收，不在网页做新建或加载会话表单。
-- **接手首要待办**：P0 收敛与审批卡片字体调整已完成；P1 Codex 持久命令前缀、命令 / 主机会话授权及权限会话范围已实现，隔离真实 app-server 已验证前缀的跨会话范围和权限的跨轮范围。权限会话范围仅对已实测的 0.173.0-alpha.4.1 开放。继续按 [四平台统一看板与同类授权改造待办](./roadmap.md#四平台统一看板与同类授权改造待办) 推进。
-  - 真实 TUI + 代理 + 模拟 Telegram 的持久前缀 / 会话权限自动化已通过；测试方法见路线图。该测试未连接真实 Telegram。
-  - 持久前缀已完成真实 Telegram / TUI 验收；会话权限及命令 / 主机会话选项仍需真实 Telegram 验收。
+  - **Antigravity**：Hook 已接入活动与 transcript Token 观测；`agentmast acp-proxy` 已具备保守的单次审批串联仲裁与 `transcript.jsonl` Token / 回复摘录同步。真实 `agy acp` 在临时 Gemini 配置、合成密钥及本地模拟模型下，通过真实 daemon 和认证看板 WebSocket 验证远程批准、模拟 IDE 抢先拒绝、旧审批失效以及真实 Antigravity Token 同步；真实编辑器与 Telegram 审批仍待验收。`allow_always` 生效范围单列验收，不在网页做新建或加载会话表单。
+- **接手首要待办**：P0 收敛、审批卡片字体调整、Antigravity `acp-proxy` Token 同步、Telegram `Read`/`Bash`/`Write`/`Edit` 有界审批放开（含呈现摘要校验）以及 Codex 按能力协商与载荷结构门控已实现并通过自动化验证；P1 Codex 持久命令前缀已完成真实 Telegram / TUI 验收。继续按 [四平台统一看板与同类授权改造待办](./roadmap.md#四平台统一看板与同类授权改造待办) 完成以下真机 / 真实模型验收，以及剩余 P2 事项：
+  - **Codex 真实 Telegram 验收**：会话权限（`Grant for this session`）及命令 / 主机会话选项（`Allow command for session` / `Allow host for session`）。
+  - **Claude Code / ZCode 真实客户端与 Telegram 验收**：Claude Code 同类授权建议（`permission_suggestions`）与 `Edit`/`Write`/`Bash` 在真实客户端和 Telegram 中的审批；ZCode 真实模型和 Telegram 验收。
+  - **Antigravity 真实编辑器与 Telegram 验收**：`agentmast acp-proxy` 在真实 ACP 编辑器及 Telegram 中的单次审批与并发仲裁；通过后再推进 P2 `allow_always` 生效范围验收。
+  - **Codex 托管网络规则修订（P2）**：已在 `0.173.0-alpha.4.1` 核对 `proposedNetworkPolicyAmendments` / `applyNetworkPolicyAmendment` 结构，待在有受管网络 `requirements.toml` 的环境下验证实际效果后再开放。
 
 ## 复制到新编码对话的 Prompt
 
