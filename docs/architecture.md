@@ -1,8 +1,8 @@
 # AgentMast 架构与接口契约
 
-> 适用版本：v0.1.x。修订记录：v1.2（2026-12-04）对齐四平台真实代码与 [ADR-006](./decisions.md#adr-006-四平台审批架构原生自动审批优先按上游边界分工单看板收敛)：确立「原生自动审批优先、真正需要人工拍板才接管、覆盖同类与会话级授权、单看板收敛」原则，下线早期 `PreToolUse` 自有正则策略与 `node-pty`，并记录受管协议会话（`codex app-server` / `agy acp`）的收敛改造项（见 §9）。
+> 适用版本：v0.1.x。修订记录：v1.3（2026-12-04）对齐 [ADR-006](./decisions.md#adr-006-四平台审批架构原生自动审批优先按上游边界分工单看板收敛) 与 [ADR-007](./decisions.md#adr-007-零摩擦接入铁律废除网页建会话输-id-恢复与手动配对统一由原客户端发起)：确立「原生自动审批优先 + 真正需要人工拍板才接管 + 同类授权覆盖 + 原客户端发起的透明桥接（0 手动配对、0 填路径、0 输 Session）」原则，废除网页建会话 / 输 ID 恢复 / 手动配对表单。
 
-## 1. 技术栈（当前实现）
+## 1. 技术栈（当前实现与收敛目标）
 
 | 层 | 选型 |
 |---|---|
@@ -10,45 +10,44 @@
 | HTTP / WS | `node:http` + `ws`（不引框架，依赖越少越好） |
 | 存储 | 内存状态 + `~/.agentdeck/events.jsonl` 追加日志（敏感问答与审批输入仅驻内存） |
 | Claude Code / ZCode 接入 | 官方 Hooks（轻量 `dist/hook.js` 入口）；人工审批直接接入原生 `PermissionRequest` Hook |
-| Codex 接入 | 观测走官方 Hooks + rollout JSONL；自动审核后的人工审批与阻塞提问走 `codex app-server --stdio` 子进程 |
-| Antigravity 接入 | 观测走官方 Hooks（`PreToolUse` 返回 `allow` 委托原生策略）+ transcript JSONL；人工审批规划走 `agy acp`（Agent Client Protocol stdio JSON-RPC） |
+| Codex 接入 | 改造目标：本机回环共享 `codex app-server --listen ws://` + 透明终端入口 `agentmast codex`（当前代码过渡态为 `--stdio` 子进程，待按 §9 替换）；未挂载窗口由官方 Hooks + rollout JSONL 兜底观测 |
+| Antigravity 接入 | 面向 ACP 编辑器走 `agentmast acp-proxy`（透明 stdio JSON-RPC 代理包装 `agy acp`）；独立桌面端与 CLI 走官方 Hooks（`PreToolUse` 返回 `allow`）+ transcript JSONL 观测 |
 | Telegram | grammY，长轮询 |
 | Web | React 18 + Vite + Tailwind v4 + Motion |
 | 打包 | npm 包名为 `agentmast`，CLI 命令为 `agentmast`。tsup 打包 CLI，Web 构建产物放进 `dist/web` |
-| 测试 | Vitest：状态机、各端 Hook 契约快照、受管协议生命周期、鉴权与超时链路测试 |
+| 测试 | Vitest：状态机、各端 Hook 契约快照、协议桥接生命周期、鉴权与超时链路测试 |
 
 ## 2. 总体架构
 
 ```mermaid
 flowchart LR
-  subgraph HookAgents["本地 Agent 会话（Hook 通道）"]
+  subgraph HookAgents["本地 Agent 会话（Hook 直连通道）"]
     CC["Claude Code / ZCode\n（PermissionRequest 在自动规则之后）"]
-    OBS["Codex Desktop·CLI / Antigravity\n（Hook 仅上报活动与路径）"]
+    OBS["未挂载独立窗口：Codex Desktop / Antigravity\n（Hook 仅上报活动与路径）"]
   end
-  subgraph ManagedAgents["受管协议子进程（自动审核后才抛人工请求）"]
-    CAS["codex app-server --stdio"]
-    ACP["agy acp（规划接入）"]
+  subgraph BridgeAgents["原客户端发起 + 透明协议桥接（自动审核后才抛人工请求）"]
+    CXTUI["终端 codex（经 agentmast codex / --remote）"] <-->|"本机 WS JSON-RPC"| CAS["共享 codex app-server --listen ws:// + Daemon 桥接"]
+    IDE["ACP 编辑器（VS Code / Zed 等）"] <-->|"透明 stdio 代理"| ACP["agentmast acp-proxy <-> agy acp"]
   end
   CC -- "hook stdin JSON" --> HK["dist/hook.js（轻量入口）"]
   OBS -- "hook stdin JSON" --> HK
   HK -- "POST /api/events\nPOST /api/approvals（阻塞）\nPOST /api/input-requests（阻塞）" --> BUS["Daemon: Bus + 统一状态机"]
-  CAS <-->|"stdio JSON-RPC"| MGR["受管会话适配器\n（当前为 SharedSessions，待合流进 Bus）"]
-  ACP -.->|"stdio JSON-RPC"| MGR
-  MGR --> BUS
+  CAS --> BUS
+  ACP -.-> BUS
   RP["Replay 剧本"] --> BUS
   BUS <--> TG["Telegram Bot"]
-  BUS <--> WEB["Web 看板（Origin + 按需 operator-token）"]
+  BUS <--> WEB["Web 看板（本地 Origin 零感接入）"]
   BUS --> LOG["events.jsonl"]
   TR["transcript / sqlite"] --> TOK["Token 与回复摘录采集"] --> BUS
   BENCH["--benchmark 数据集"] --> BUS
 ```
 
-> **现状与收敛说明**：当前代码中 `SharedSessions`（`codex app-server`）仍走独立的 `/api/managed/*`、`/managed/ws`、`ManagedCodex.tsx` 与 `managed-codex.ts`；目标架构（见 §9）是将其收敛为 `Bus` 下的统一受管适配器，与后续 `agy acp` 共用单看板卡片、快捷键、Token 统计与 Telegram 推送流。
+> **现状与纠偏说明**：当前代码过渡态里的 `SharedSessions` + `ManagedCodex.tsx` 采用了独占 `--stdio` 并在网页暴露了配对码、工作目录输入、Session ID 恢复与聊天框；实操已确认该交互不可用，目标架构（见 §9 与 ADR-007）是彻底下线网页表单与手动配对，切换为透明桥接。
 
 ### 2.1 进程模型
-- `agentmast up`：常驻 daemon，同时运行 HTTP/WS、Telegram 长轮询、transcript 用量采集，并按需拉起受管协议子进程（`codex app-server`）。
+- `agentmast up`：常驻 daemon，运行 HTTP/WS、Telegram 长轮询、transcript 用量采集，并按需托管本机回环共享 `codex app-server --listen ws://`。
 - `dist/hook.js`（及 `agentmast hook`）：各客户端每次触发 Hook 时启动的短命进程。**不能加载重依赖**（见 §6.1.3）：从 stdin 读入 JSON，转发给 daemon，仅在原生 `PermissionRequest` 或 `AskUserQuestion` 需要远程接管时阻塞等待决定，其余事件非阻塞快速退出。
-- `agentmast pair <code>` / `agentmast operator-token issue|revoke`：本机一次性配对与管理操作者凭据，保护受管协议会话的控制与敏感内容。
+- `agentmast codex` / `agentmast acp-proxy`（改造待办）：透明终端包装与 ACP stdio 中间人代理，让用户在原本的终端目录或编辑器里无感启动会话，自动挂入 daemon 审批流。
 - `agentmast demo`：不加载真实 Hooks 和 Telegram 的 daemon，只播放预设剧本。
 
 ### 2.2 CLI 子命令总表
@@ -61,8 +60,9 @@ flowchart LR
 | `agentmast uninstall-hooks [--codex\|--zcode\|--antigravity] [--project]` | 已实现 | 卸载 AgentMast 安装的 Hook 并还原 |
 | `agentmast hook ...` | 已实现 | 由各客户端的 Hook 进程调用（安装配置直接指向 `dist/hook.js`） |
 | `agentmast telegram setup` | 已实现 | 配置 bot token，并在私聊完成限时配对 |
-| `agentmast pair <six-digit-code>` | 已实现 | 为当前浏览器完成本机操作者凭据一次性配对 |
-| `agentmast operator-token issue\|revoke` | 已实现 | 签发或吊销本机操作者凭据 |
+| `agentmast codex [args...]` | P0 待实现 | 在当前终端目录透明启动连入本机共享 `app-server` 的原生 Codex TUI |
+| `agentmast acp-proxy [-- agy acp ...]` | P1 待实现 | 透明包装 `agy acp` stdio JSON-RPC 流，旁路接管 ACP 审批 |
+| `agentmast pair` / `operator-token` | 待下线 | 随网页建会话表单一并移除（如需网页会话令牌改由 `up` 自动 URL 注入） |
 | `agentmast bench` / `pause` / `resume` | 路线图待办 | 实测基准生成与临时停用远程审批 |
 
 ## 3. 目录结构
@@ -306,13 +306,13 @@ Codex 的 `PermissionRequest` 在配置的审核者（如 `Approve for me`）之
 
 ZCode 打开或恢复已有对话时可能发出 `SessionStart`，Live 看板在收到实际活动时才建卡。`Stop` 表示当前轮结束；Antigravity 仍有后台任务（`fullyIdle === false`）时，看板继续显示运行中。
 
-### 6.3 受管协议适配器（Codex App-Server 与规划中的 Antigravity ACP）
+### 6.3 透明协议桥接适配器（Codex 共享 App-Server 与 Antigravity ACP Proxy）
 
-针对无法仅靠 Hook 拿到「自动审核后人工审批」的平台，daemon 通过 stdio JSON-RPC 管理官方协议子进程：
+针对无法仅靠 Hook 拿到「自动审核后人工审批」的平台，AgentMast 采用**原客户端发起 + 透明协议桥接**（[ADR-007](./decisions.md#adr-007-零摩擦接入铁律废除网页建会话输-id-恢复与手动配对统一由原客户端发起)），**不在网页端提供填目录新建会话、输 ID 恢复会话或聊天输入框**：
 
-- **Codex App-Server（已接入首期能力，见 [codex-app-server-design.md](./codex-app-server-design.md)）**：复用当前 `~/.codex` 配置与自动审核策略，在鉴权网页与已配对 Telegram 处理命令审批、完整 diff 文件审批、权限子集授权及阻塞式选择题。
-- **Antigravity ACP（待接入）**的首期只覆盖 `agy acp` 新建受管会话的网页单次批准和拒绝，远程处理原生策略评估后发出的 `session/request_permission`。会话恢复、同类授权及 Telegram 接入分别验收（见 §9）。
-- **架构边界约束**：受管协议子进程定位为 `Bus` 下的会话/审批适配器，不是独立的重型网页聊天客户端（收敛改造见 §9）。
+- **Codex 共享 WS 桥接**：daemon 托管本机回环 `codex app-server --listen ws://127.0.0.1:<port>` 并通过本地 WS 代理接入；用户在任意项目目录执行 `agentmast codex`（或配置 shell alias `codex`）直接启动连向该回环地址的原生 `codex --remote` TUI。沿用 `~/.codex` 原生配置与自动审核策略，遇到人工审批与阻塞式选择题时，原终端 TUI、本地看板与已配对 Telegram 同步可操作。
+- **Antigravity ACP 透明代理**：为支持 ACP 的编辑器提供 `agentmast acp-proxy`（透明转发编辑器 ↔ `agy acp` stdio JSON-RPC 流），旁路同步会话与 Token，并在触发 `session/request_permission` 时投递到主看板和 Telegram（支持 `allow_once` / `allow_always`）。
+- **未挂载封闭桌面端兜底**：直接独立启动的 Codex Desktop / Antigravity 2.0 桌面端窗口继续由 §6.2 轻量 Hook 采集状态与 Token，不诱导用户关闭客户端去网页手动恢复。
 
 ### 6.4 Replay（demo 模式）
 
@@ -375,21 +375,20 @@ Edit secrets file .env
 | 远程放行高危命令的安全争议 | 口碑风险 | Host + Origin + 本地 Token / `operator-token` 校验、Telegram 配对防爆破、一次性 ID、内容摘要校验、超时绝不放行 |
 | 省流数据被质疑 | 可信度 | 主指标用 `cost_usd`；公开任务、原始数据、复现命令、运行次数和客户端版本；模拟数据强制标 simulated |
 
-## 9. 后续架构收敛与改造章节（2026-12-04 审阅基线）
+## 9. 后续架构收敛与改造章节（2026-12-04 实操纠偏基线）
 
-当前代码已经守住「不劫持全部工具调用、先走原生自动审批」的核心底线，但围绕「一个看板 + Telegram 统一接管 4 个平台工作流，并覆盖『批准类似请求』」仍有 5 项架构改造待推进（对应执行清单已接入 [roadmap.md](./roadmap.md#四平台统一看板与同类授权改造待办)）：
+实操验证确认：把 `ManagedCodex` 表单塞进卡片仍然需要「手动配对 + 填工作目录 + 选/输 Session ID 勾选恢复 + 网页聊天」，违背了零摩擦看板定位。后续改造以 [ADR-007](./decisions.md#adr-007-零摩擦接入铁律废除网页建会话输-id-恢复与手动配对统一由原客户端发起) 为准（对应执行清单见 [roadmap.md](./roadmap.md#四平台统一看板与同类授权改造待办)）：
 
-1. **受管协议会话合流回主看板（消除双轨分裂）**
-   - `SharedSessions` 当前经独立的 `/managed/ws` 和底部面板显示。将受管会话的状态和 Token 汇入 `Bus`，在主列表显示受管卡片，配对后可在卡片内审批、答题、恢复会话和续发消息。由受管协议适配器保留原生请求的身份关联和收尾处理。
-   - 服务端按操作者凭据过滤快照及增量事件。凭据缺失、无效或被撤销时，仅发布脱敏状态，拒绝正文访问及控制操作。仅将具备相应操作能力且持有有效凭据的网页计为该待办的可用网页。只剩未配对页面时，仍按协议的无渠道规则收尾。
-   - `suppressCodexHook` 应仅按已确认的受管线程 ID 或会话 ID 去重。验收受管线程创建及运行时的独立 Codex Hook 上报，并从主看板独立入口验证配对。
+1. **废除网页建会话/恢复/手动配对，切换 Codex 为本机共享 WS 透明桥接**
+   - 移除网页端 `ManagedCodex` 的工作目录输入、最近会话选择、线程 ID 恢复与确认勾选框、对话输入框，以及 `OperatorPairingDialog` / `agentmast pair` 手动配对流程（本地网页审批直接复用 `127.0.0.1` + `Host` + `Origin`，或由 `agentmast up` 打开浏览器时通过 `#token=...` 静默完成鉴权）。
+   - 将 daemon 独占的 `codex app-server --stdio` 改造为本机回环共享 `codex app-server --listen ws://127.0.0.1:<port>` + daemon WS 桥接，新增 `agentmast codex` 透明启动原生 `codex --remote` TUI（自动继承当前终端 `pwd`）。活跃线程自动作为标准 `SessionCard` 进入 `Bus`、`TokenRace`、`ApprovalList`（含 `1/2/3/4` 快捷键）与统一 Telegram 推送流；终端、看板、Telegram 任一端处理审批后同步收尾。
 2. **补齐各平台「Approve for 类似的所有请求 / 会话级授权」**
-   - **Codex（App-Server）**按原生决定分别处理命令前缀规则、会话授权及托管网络规则。命令前缀使用 `acceptWithExecpolicyAmendment`，会话授权使用上游允许的 `acceptForSession` 或权限请求的 `scope: "session"`。网络规则使用 `applyNetworkPolicyAmendment` 单独验收，展示网络目标、协议和实际规则范围。
+   - **Codex（App-Server）**：按原生决定分别处理命令前缀规则（展示 `proposedExecpolicyAmendment` 前缀与持久范围，回传 `acceptWithExecpolicyAmendment`）、会话授权（向网页和 Telegram 开放 `acceptForSession` 及权限请求的 `scope: "session"`）以及托管网络规则（`proposedNetworkPolicyAmendments` → `applyNetworkPolicyAmendment`）。
    - **Claude Code（及 ZCode Hook）**：解析 Claude Code `PermissionRequest` 输入中的 `permission_suggestions`，在网页和 Telegram 审批卡片提供对应的规则追加 / 会话级放行按钮，批准时通过 `hookSpecificOutput.decision.updatedPermissions` 原样回传；核对 ZCode `PermissionRequest` 是否暴露同类授权字段并按能力对齐。
-   - **Antigravity（ACP）**按上游提供的选项及其 `optionId` 回传用户选择。首期验收单次允许和拒绝，随后验证 `allow_always` 的具体生效范围。
-3. **接入 Antigravity `agy acp` 受管审批闭环**
-   - 首期验证新建受管会话、原生沙箱与 Auto 策略先行、人工请求的完整上下文，以及网页提交或取消后的上游终态。首期通过后分别验收已保存会话恢复、Telegram 通道和同类授权。只有协商到 `loadSession` 能力且确认会话归属后才调用 `session/load`。
+   - **Antigravity（ACP Proxy）**：按上游 `session/request_permission` 提供的选项及其 `optionId` 回传用户选择（含 `allow_once` 与 `allow_always`）。
+3. **以透明 `agentmast acp-proxy` 接入 Antigravity ACP 审批**
+   - 不在网页做新建或 `session/load` 恢复表单；提供 `agentmast acp-proxy` 包装 `agy acp` stdio JSON-RPC 流供 ACP 编辑器调用，保留原生沙箱与 Auto 策略先行，仅将触发 `session/request_permission` 的人工确认投递到主看板和 Telegram。
 4. **放宽 Telegram 人工审批覆盖面**
-   - `telegram/render.ts` 仅在消息安全且完整呈现待审批操作、全部相关变更及授权范围时提供批准按钮。摘要、截断及缺失上下文的请求引导用户打开鉴权看板审阅，服务端拒绝来自该消息的批准决定。
+   - `telegram/render.ts` 在消息安全且完整呈现待审批操作、全部相关变更及授权范围时，为 Claude Code / ZCode 的 `Edit`、`Write`、`Bash` 等请求开放批准按钮；摘要、截断及缺失上下文的请求引导用户打开本地看板审阅。
 5. **按协议能力验证 Codex 版本**
-   - 以按能力维护的验证记录替换固定 Alpha 版本正则。分别验证审批或答题的实际效果、上游终态和失败回退，再启用对应能力。运行时还须校验载荷和上下文，未验证的能力保持关闭，向操作者显示原因并按协议安全收尾。
+   - 移除固定两个 Alpha 版本号的死锁正则，基于协议结构与上下文完整性动态放行已验证能力，未知或残缺载荷保守关闭批准按钮而不粗暴中断正常会话。

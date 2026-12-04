@@ -44,19 +44,20 @@
 ### 核心能力（已落地与收敛中）
 - 四平台统一看板：Idle / Running / Waiting Approval / Waiting Terminal / Waiting Input / Turn Done / Done 状态，支持已完成与闲置折叠、长时间无事件显示「失联」标记
 - 轻量 Hooks 一键安装 / 卸载（`--codex` / `--zcode` / `--antigravity`，默认 Claude Code）：安装前备份原配置；`dist/hook.js` 独立轻量入口，不拖慢日常工具调用
-- 原生优先的按需审批接管：
-  - Claude Code、ZCode：接入原生 `PermissionRequest` Hook
-  - Codex：Hook 保留观测，托管 `codex app-server` 接管自动审核后的人工审批与阻塞提问（待从独立底栏合流回主看板，见 [roadmap.md](./roadmap.md#四平台统一看板与同类授权改造待办)）
-  - Antigravity 通过 Hook 观测，首期规划用 `agy acp` 接入新建受管会话的网页单次审批
-- 审批与问答使用本地鉴权网页及已配对 Telegram，适用的网页审批支持 `1/2/3/4` 数字快捷键。会话级和同类规则授权按平台和渠道分别验收。 [路线图](./roadmap.md#四平台统一看板与同类授权改造待办)
+- **原生优先、零摩擦挂载的按需审批接管**（0 手动浏览器配对、0 填工作目录、0 输 Session ID）：
+  - Claude Code、ZCode：终端或桌面端照常使用，通过原生 `PermissionRequest` Hook 无感接管人工审批
+  - Codex：通过本机回环共享 `codex app-server --listen ws://` + 透明终端入口（`agentmast codex` 继承当前目录启动原生 TUI）旁路接管自动审核后的人工审批与阻塞提问；未挂载的独立桌面窗口保留 Hook 观测
+  - Antigravity：面向支持 ACP 的编辑器提供透明 `agentmast acp-proxy`（包装 `agy acp`）旁路接管 `session/request_permission`；独立桌面端与 CLI 保留 Hook 观测
+- 审批与问答使用本地网页及已配对 Telegram，适用的网页审批支持 `1/2/3/4` 数字快捷键。会话级和同类规则授权按平台和渠道分别验收。 [路线图](./roadmap.md#四平台统一看板与同类授权改造待办)
 - Token 面板：实时采集（Claude / Codex / Antigravity transcript 与 ZCode 本地库）+ Live/Demo 数据集赛跑对比
 - Demo 模式：内置 30 秒剧本，按 R 重播，网页内带模拟手机预览
 
 ### 明确不做
 - 不逆向、不修改官方客户端二进制
 - 不自建 `PreToolUse` 正则拦截策略去覆盖或抢跑客户端原生自动审批
+- **不在网页端做手动配对码（`agentmast pair`）、手动输入 `cwd` 新建会话、手动输入/勾选恢复 `threadId` 或网页聊天输入框**（会话一律在用户原本的终端 / IDE 中发起）
 - 不做注册登录、多租户、计费、云托管
-- 不做多 Agent 任务拆分派发，也不把看板膨胀为重型网页 IDE / 独立聊天客户端
+- 不做多 Agent 任务拆分派发
 - 不做自研裁剪算法的深度优化：基准组重点在**量化展示**
 
 ### 推迟到后续版本

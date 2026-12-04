@@ -10,9 +10,9 @@
 | [architecture.md](./architecture.md) | 技术栈、架构图、领域模型、接口契约、Hook / 受管协议分工及 §9 后续收敛改造 |
 | [demo-storyboard.md](./demo-storyboard.md) | 30 秒分镜、剧本时间轴、录制与后期指南、发布文案 |
 | [roadmap.md](./roadmap.md) | 四平台统一看板与同类授权改造待办、客户端验收、推广待办与 Token 基准方法 |
-| [decisions.md](./decisions.md) | 技术决策记录 ADR-001～006（含原生自动审批优先与单看板收敛原则） |
+| [decisions.md](./decisions.md) | 技术决策记录 ADR-001～007（原生自动审批优先、单看板收敛与原客户端零摩擦桥接铁律） |
 
-> v1.2（2026-12-04）：对齐四平台「原生自动审批优先 + Hook/协议服务按能力分工 + 单看板收敛 + 同类授权覆盖」口径，并将后续收敛改造接入 `roadmap.md` 与 `handoff.md`。
+> v1.3（2026-12-04）：新增 ADR-007 实操纠偏——废除网页端手动配对、填目录新建会话与输 Session ID 恢复表单，统一改为原客户端发起 + 透明协议桥接（Codex 共享 `--listen ws://` + `agentmast codex`、Antigravity `agentmast acp-proxy`）。
 
 > 用 [roadmap.md](./roadmap.md) 跟踪尚未验收的功能，修改领域模型和接口时参考 [architecture.md §4–5](./architecture.md#4-领域模型)。
 

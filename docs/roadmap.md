@@ -26,9 +26,9 @@
 
 ### Bug 待办
 
-- [ ] **普通 Codex Desktop / CLI 会话的原生审批与远程审批共存**（2026-12-03）。`PermissionRequest` Hook 先于原生审核运行，且未提供可在 turn 中切换的当前审核者。独立会话由原端审批，待上游提供审核后的接入点再评估远程处理。由 AgentMast 创建或恢复的受管线程按下方 App Server 待办验收。
-- [ ] **Claude Code 人工审批真实客户端验收**。已接入 `PermissionRequest` 到网页及符合条件的 Telegram 命令审批；提问和计划交互不走通用授权。检查原生权限规则、拒绝、无接收端回退和真实客户端并发决定，并验证手机端投递；同类授权暂回 Claude 原生界面。
-- [ ] **Antigravity 已有会话的原生人工审批**。公开 Hook 位于权限策略之前，SDK `ask_user` 只适用于 SDK 管理的会话。已有会话接入在新建受管会话的网页单次审批通过后单独验收。
+- [ ] **未挂载独立 Codex Desktop 窗口的原生审批边界**（2026-12-03）。`PermissionRequest` Hook 先于原生审核运行，且未提供可在 turn 中切换的当前审核者。未经过共享 WS 桥接的独立窗口由原端审批；终端与可配置客户端统一走下方共享 `app-server` 桥接方案。
+- [ ] **Claude Code 人工审批真实客户端验收**。已接入 `PermissionRequest` 到网页及符合条件的 Telegram 命令审批；提问和计划交互不走通用授权。检查原生权限规则、拒绝、无接收端回退和真实客户端并发决定，并验证手机端投递；同类授权见下方 `permission_suggestions` 透传待办。
+- [ ] **Antigravity 独立桌面端与 CLI 的原生审批边界**。公开 Hook 位于权限策略之前，SDK `ask_user` 只适用于 SDK 管理的会话。支持 ACP 的编辑器通过下方 `agentmast acp-proxy` 接入远程审批，独立桌面端窗口保留无感 Hook 观测。
 
 - [ ] **AgentMast 系统通知未弹出**（2026-12-03）。用户反馈审批或提问提醒不弹。现场只读检查：Live 看板已连接、应用内通知开关及 Chrome 站点权限已开启；macOS 的 Chrome 桌面通知已开启，但“工作”专注模式开启且未允许 Chrome，普通 Chrome 通知被静音；屏幕镜像或共享时系统也设置为关闭通知。源码已覆盖 `Needs input` 和原生权限提示，增加测试通知入口及浏览器投递错误反馈，并测试去重、关闭、点击定位和隐私。用户选择保持专注模式设置；看板测试通知入口会提示检查系统权限和专注模式。系统横幅仍待用户选择合适设置后验收。
 
@@ -37,29 +37,24 @@
 
 ### 四平台统一看板与同类授权改造待办
 
-对应 [ADR-006](./decisions.md#adr-006-四平台审批架构原生自动审批优先按上游边界分工单看板收敛) 与 [架构收敛章节](./architecture.md#9-后续架构收敛与改造章节2026-12-04-审阅基线)。目标是把当前「主看板 + 独立 Managed Codex 底栏」的双轨实现收敛回单一看板与单一 Telegram 工作流，并补齐各端「批准类似所有请求 / 会话级授权」：
+对应 [ADR-006](./decisions.md#adr-006-四平台审批架构原生自动审批优先按上游边界分工单看板收敛)、[ADR-007](./decisions.md#adr-007-零摩擦接入铁律废除网页建会话输-id-恢复与手动配对统一由原客户端发起) 与 [架构收敛章节](./architecture.md#9-后续架构收敛与改造章节2026-12-04-实操纠偏基线)。目标是实现四平台「0 手动浏览器配对、0 填工作目录、0 输 Session ID、原客户端照常对话 + 单一看板与 Telegram 按需接管人工审批（含同类请求放行）」：
 
-- [ ] **P0｜修复 Codex Hook 去重与操作者配对入口**。仅对已确认归属的受管 `threadId` / `sessionId` 去重。分别验证受管线程创建中和运行中，独立 Codex Desktop / CLI 会话的事件和 Token 仍进入看板。在主看板 Header 或设置区提供配对入口，普通 Codex 卡片无需进入 `waiting_terminal` 即可发起配对。
-  - 已实现按已确认 ID 去重，并在归属确认后移除抢先到达的 Hook 卡片；主看板 Header 可独立发起现有配对。合成测试覆盖创建中和运行中不同 ID、活动与 Token 事件、归属确认后去重，以及隔离回环配对协议。隔离 Live 实例在无等待审批时通过 Header 发起配对，终端确认后网页显示已配对。真实 Codex Desktop / CLI 并行活动与 Token 仍待验收。
-- [ ] **P0｜受管协议会话合流回主看板**。把受管状态和用量接入 `Bus`、`SessionCard` 和 `TokenRace`，复用 `ApprovalList`、适用的数字快捷键及 Telegram 推送流程。具备操作者凭据的浏览器可以在卡片内恢复会话或续发消息。验收卡片内操作后移除独立底栏。
-  - 进行中：主列表展示受管状态；HTTP 和 WS 按凭据生成匿名或完整卡片，合成测试覆盖缺失、无效和撤销凭据下的脱敏状态及控制拒绝，未配对网页不计为受管操作渠道。隔离浏览器与模拟 Codex 已验证配对、建会话、卡片内续发、命令单次批准与拒绝、阻塞答题、上游完成状态和待审批时刷新恢复；另一未配对浏览器只看到匿名状态。TokenRace 总数及四项分解与模拟通知一致。模拟 app-server 断线后，卡片显示历史及停用其他客户端的确认，确认后可恢复并续发。隔离回环代理中断网页受管 WS 后，页面无需刷新即可重新鉴权、恢复同一待审批请求并成功拒绝；自动测试覆盖快照清理、重连和取消。Telegram 敏感题纯通知不计渠道、竞争提交和重连超时已有模拟测试。仍需逐请求渠道的完整验收、快捷键、其余卡片交互及底栏移除，以及真实 Codex 和 Telegram 验收。
-  - 验收覆盖 HTTP 快照和 WS 增量事件。合法 Origin 但凭据缺失、无效或已撤销时，服务端只返回脱敏卡片状态，并拒绝读取受控正文及提交控制操作。撤销凭据后立即停止向该连接推送受控内容。
-  - 按请求计算可用渠道。网页须持有有效凭据且具备处理该请求的能力，Telegram 须成功投递可操作卡片。仅有未配对网页或纯通知时，按该协议的重连窗口和超时规则安全收尾。
-- [ ] **P1｜Codex 同类命令与会话级授权**。在鉴权网页及已配对 Telegram 完整展示 `proposedExecpolicyAmendment` 的命令前缀及持久生效范围，经用户明确选择后提交 `acceptWithExecpolicyAmendment`。在上游允许且渠道完整展示上下文时，向 Telegram 开放 `acceptForSession`，并为 `item/permissions/requestApproval` 增加经验证的 `session` 权限范围。
+- [ ] **P0｜废除网页手动配对、填目录新建与输 Session 恢复表单（实操纠偏）**。彻底下线 `ManagedCodex.tsx` / `OperatorPairingDialog.tsx` 中的 6 位码手动配对弹窗、工作目录（`cwd`）新建输入、最近会话选择、线程 ID（`threadId`）Resume 与确认勾选框、以及网页发消息聊天框（清理 `/api/operator/pairing/*` 与网页建会话/发消息路由）。本地网页与 Claude Code / ZCode 对齐，依靠 `127.0.0.1` + `Host` + `Origin` 零感接入（若需会话令牌则由 `agentmast up` 自动打开浏览器时通过 URL `#token=...` 静默注入并清除地址栏，用户全程 **0 手动配对**）。
+- [ ] **P0｜Codex 切换为本机共享 `--listen ws://` + 透明终端入口 `agentmast codex`**。将 daemon 独占的 `codex app-server --stdio` 改造为本机回环共享 `codex app-server --listen ws://127.0.0.1:<port>` + daemon 本地 WS 旁路桥接，提供 `agentmast codex [args...]` 子命令（直接继承当前终端 `pwd` 启动连向该回环 WS 的原生 `codex --remote` TUI）。用户在原终端正常对话，共享桥接发现的活跃会话直接作为标准 `SessionCard` 汇入 `Bus`、`TokenRace`、`ApprovalList`（含 `1/2/3/4` 快捷键）与统一 Telegram 推送流；终端 TUI、本地看板、Telegram 任一端处理自动审核后的人工审批或阻塞答题后，三端同步收尾。保留已完成的按归属 ID 精确去重逻辑，不干扰未挂载的独立 Codex Desktop 窗口 Hook 观测。
+- [ ] **P1｜Codex 同类命令与会话级授权**。在本地看板及已配对 Telegram 完整展示 `proposedExecpolicyAmendment` 的命令前缀及持久生效范围，经用户明确选择后提交 `acceptWithExecpolicyAmendment`。在上游允许且渠道完整展示上下文时，向 Telegram 开放 `acceptForSession`，并为 `item/permissions/requestApproval` 增加经验证的 `session` 权限范围。
 - [ ] **P1｜Claude Code（及 ZCode）原生「同类 / 会话级授权」透传**。在 `native-approval.ts` 与审批卡片中读取 Claude Code `PermissionRequest` stdin 提供的 `permission_suggestions`，在网页和 Telegram 提供对应的会话级 / 规则追加批准选项，选中后通过 `hookSpecificOutput.decision.updatedPermissions` 原样回传，减少切回原终端点选范围的操作；同步核查 ZCode `PermissionRequest` 是否提供同类授权字段并按能力对齐。
-- [ ] **P1｜Antigravity 受管新会话的网页单次审批**。先在隔离环境验证 `agy acp` 登录、原生沙箱与 Auto 优先、`session/request_permission` 的完整上下文和上游收尾。首期验收新建受管会话、网页单次允许和拒绝、取消及超时。按请求提供的 `optionId` 回传用户选择。
-- [ ] **P2｜Antigravity 会话恢复与审批扩展**。首期通过后分别验收 `session/load` 恢复已保存会话、Telegram 审批和答题，以及上游实际提供的 `allow_always` 选项。恢复前协商能力并确认会话归属，任何活跃会话的附加另行验证。
+- [ ] **P1｜Antigravity 透明代理 `agentmast acp-proxy` 接入（不在网页建会话）**。面向支持 ACP 的编辑器实现 `agentmast acp-proxy` 子命令，透明转发编辑器 ↔ `agy acp` stdio JSON-RPC 流，旁路同步会话与 Token，保留 Antigravity 原生沙箱与 Auto 策略先行，仅在触发 `session/request_permission` 时投递到主看板和 Telegram，并按请求提供的 `optionId` 回传 `allow_once`、`allow_always` 或拒绝决定；绝不在网页端做新建或手动输入 ID 加载 Antigravity 会话的表单。
 - [ ] **P2｜Codex 托管网络规则修订**。单独验证 `proposedNetworkPolicyAmendments` 与 `applyNetworkPolicyAmendment`。完整展示网络目标、协议、规则作用域和允许或拒绝的实际效果。依据该请求提供的决定和规则选项提交，经验证后再开放到相应渠道。
-- [ ] **P2｜放宽 Telegram 人工审批工具覆盖面**。对 `Edit`、`Write`、`Bash` 等请求，只有消息完整展示操作路径、命令、文件变更及适用的授权范围，并通过长度和安全预览校验后，才开放批准。摘要、截断或上下文缺失时只提示打开已鉴权的看板审阅。服务端校验回调来源和当前请求对应的完整展示记录。
-- [ ] **P2｜按已验证能力开放 Codex 版本**。把 `codex/app-server.ts` 的固定 Alpha 版本正则改为按协议能力记录已验证版本。分别验证文件审批、权限审批和阻塞式答题的载荷、实际效果、上游终态及异常回退，再开放对应能力。运行时继续校验结构及上下文，未验证的能力保持关闭并显示原因。
+- [ ] **P2｜放宽 Telegram 人工审批工具覆盖面**。对 `Edit`、`Write`、`Bash` 等请求，只有消息完整展示操作路径、命令、文件变更及适用的授权范围，并通过长度和安全预览校验后，才开放批准。摘要、截断或上下文缺失时只提示打开本地看板审阅。服务端校验回调来源和当前请求对应的完整展示记录。
+- [ ] **P2｜按协议结构与能力放行 Codex 版本**。把 `codex/app-server.ts` 的固定 Alpha 版本正则改为基于协议载荷结构与已验证能力的门控，避免日常升级 Codex CLI 后审批与阻塞答题静默关闭或触发 `turn/interrupt`。
 
-### Codex app-server 后续待办
+### Codex app-server 协议细节与真机验收待办
 
-当前受管会话支持鉴权网页及 Telegram 的命令、受限文件变更审批、权限子集本轮授权和阻塞式答题；详细范围见 [接入设计](./codex-app-server-design.md)。以下条目均尚未完成：
+在完成上方 P0「切换为本机共享 `--listen ws://` + `agentmast codex` 透明桥接、移除网页建会话/恢复表单」后，逐项验收以下协议边界（详细上下文规则见 [接入设计](./codex-app-server-design.md)）：
 
-- [ ] **真实 Telegram 端到端验收**。用受管 Codex 会话与已配对的 Telegram 验证命令和文件审批、权限子集确认、非敏感答题、拒绝和超时；验证网页 / Telegram 抢先处理、投递失败重试、断线恢复及过期消息。敏感问题只发无正文提醒，不记录答案或私有内容。当前仅完成模拟与管理器集成测试。
-- [ ] **上线并验收投递重试修复**。构建包含 `ba28bd0` 的版本；重启前确认无活跃 turn 或待处理请求，重启后恢复空闲受管线程并核验服务。当前运行中的 daemon 尚未加载该修复。
-- [ ] **已有活跃 Desktop 会话安全接入**。确认 Desktop 和其他客户端是否支持共享同一个 app-server、待审批请求重放与冲突收尾，并在不干扰真实会话的条件下验证。独立进程对活跃线程可能报告 `notLoaded`，不可将它当作空闲证明；现阶段恢复需要操作者确认其他客户端已停止使用。
+- [ ] **真实 Telegram 端到端验收**。用 `agentmast codex` 启动的真实终端会话与已配对的 Telegram 验证命令和文件审批、权限子集确认、非敏感答题、拒绝和超时；验证原终端 TUI / 网页 / Telegram 抢先处理、投递失败重试、断线恢复及过期消息。敏感问题只发无正文提醒，不记录答案或私有内容。
+- [ ] **上线并验收投递重试修复**。构建包含 `ba28bd0` 的版本并重启 daemon 核验投递重试逻辑。
+- [ ] **Codex Desktop 共享 `app-server` 可行性跟进**。跟进上游 Codex Desktop 是否开放连接本机共享 `app-server`（如 `--listen ws://` / `unix://`）的官方配置项，验证安全后再将桌面端并入同一桥接通道；未支持前仅用 Hook 观测，不做网页手动 `thread/resume`。
 - [ ] **目录授权及文件边界验证**。确认 `grantRoot` 是否实际生效、范围和取消行为，验证前继续拒绝；分别验证空文件、无末尾换行的新增 / 删除以及其他版本的新建、删除、移动，未验证前不开放批准。会话级授权也须单独验证。
 - [ ] **非阻塞结构化问题**。基于实际协议验证题目与 turn 的生命周期、答案关联、取消及隐私，再决定网页和 Telegram 能否支持；未知请求继续保守处理。
 - [ ] **Codex 升级兼容性验收**。升级后复核版本门控、请求上下文、审批决定、上游收尾、敏感题目隐私和失败回退；未经验证的版本保持相应能力关闭。
@@ -104,7 +99,7 @@ GitHub 仓库描述草案：`Local dashboard for Claude Code, Codex, ZCode, and 
 | Stop 后远程续命令 | 新增 `waiting_continue` 状态和 `POST /api/continuations` 长轮询接口；`stopWaitSec > 0` 时推送「会话完成」卡片，回复后用 `{"decision":"block","reason":…}` 让 Agent 继续；超时链路同样满足严格递增 |
 | `agentmast pause` / `resume` | 暂停期间所有远程审批与远程提问直接回退原客户端，看板和 Telegram 都显示暂停状态 |
 | 裁剪策略增强 | UserPromptSubmit 时注入预取的相关文件摘要，作为 bench 的第三组对照 |
-| 会话详情抽屉 | 最近 50 条事件 + diff 预览；受管协议会话在抽屉内提供轻量的恢复与续发入口 |
+| 会话详情抽屉 | 最近 50 条事件 + 审批上下文 / diff 只读预览 |
 | Docker | `docker run -p 7788:7788 agentmast demo` 可用 |
 | 浏览器审批通知 | 已实现。用户在 Live 看板开启并授予权限后，待审批请求和 `Needs input` 会触发系统通知。审批按 ID 去重；提问按会话和数量变化去重，回答后或闲置时关闭。点击定位对应审批或会话，通知只展示 Agent 和项目名。 |
 | 审批通道回退 | Live 模式下，只有看板已连接或 Telegram 能交付审批按钮时才继续远程审批。最后一个看板断开时给刷新留 3 秒，仍无可用通道就交回原生审批。 |

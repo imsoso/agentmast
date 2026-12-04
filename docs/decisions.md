@@ -38,29 +38,39 @@
 - **被否方案**：只报总 token（会注水）；只报 input token（忽略了缓存和输出，不完整）。
 - **后果**：标题数字可能比「−86%」这类宣传数字低，但站得住。视频和 README 都以费用口径为准，token 口径一并公开。
 
-## ADR-005 安全模型：本地多通道鉴权 + 受控会话操作者凭据
+## ADR-005 安全模型：本地回环零感鉴权 + 完整上下文校验
 
-- **状态**：已采纳（2026-12-01，2026-12-04 补充操作者凭据）
+- **状态**：已采纳（2026-12-01，2026-12-04 随 ADR-007 废除手动浏览器配对码）
 - **决定**：
   - 所有 HTTP 和 WS 请求校验 Host 白名单，防 DNS rebinding。
-  - 普通看板请求校验本地 Origin；Hook 请求校验本地 `~/.agentdeck/token`；受管协议会话（如 `codex app-server` / 后续 `agy acp`）的敏感正文与控制动作额外校验本机一次性配对签发的 `operator-token`。
+  - 本地网页请求校验 Origin（`http://127.0.0.1:<port>` / `localhost:<port>`）；Hook 与本地桥接 CLI 请求校验 `~/.agentdeck/token`。若本地网页通道需附加能力令牌，由 `agentmast up` 自动唤起浏览器时通过 URL fragment（`#token=...`）静默写入会话内存并清除地址栏，**不再要求用户手动执行 `agentmast pair <6位码>`**。
   - Telegram 配对码 5 分钟有效、最多错 5 次；仅接受已配对私聊及原消息回调。
-  - 批准前，渠道须完整展示操作及授权范围，daemon 校验该展示记录与当前请求。Telegram 的摘要卡片仅引导用户打开已鉴权的看板。超时或断连按原生权限流程或受管协议规则收尾。
-  - 受管请求仅将持有效操作者凭据且支持相应操作的网页，以及成功投递可操作卡片的 Telegram 计为可用渠道。
+  - 批准前，渠道须完整展示操作及授权范围，daemon 校验该展示记录与当前请求。Telegram 的摘要卡片仅引导用户打开本地看板。超时或断连按原生权限流程或桥接协议规则安全收尾。
 
 ## ADR-006 四平台审批架构：原生自动审批优先、按上游边界分工、单看板收敛
 
-- **状态**：已采纳（2026-12-04）
+- **状态**：已采纳（2026-12-04，交互形态由 ADR-007 进一步收紧）
 - **背景**：最初用 `PreToolUse` 拦截工具调用会抢跑客户端内置的沙箱、权限缓存与自动审核（如 Codex `Approve for me`、Antigravity Sandbox/Auto），把无需人工介入的操作全部变成弹窗；而四个目标平台（Claude Code、Codex、ZCode、Antigravity）的 Hook 触发时机并不一致。
 - **决定**：
   1. **原生自动审批优先，真正需要人工拍板才接管**：下线自有正则策略拦截器与 `node-pty` 屏幕识别，一律先让原客户端执行自身的自动审批和沙箱规则。
   2. **按上游真实能力边界分流传输层**：
      - **Claude Code / ZCode**：官方 `PermissionRequest` Hook 位于原生权限评估之后，直接通过轻量 Hook 长轮询接管人工审批。
-     - **Codex**：官方 `PermissionRequest` Hook 在 `approvalsReviewer` 之前触发（`openai/codex#23465`），因此 Hook 只做会话活动与 Token 观测；人工审批通过托管 `codex app-server`（stdio JSON-RPC）接收自动审核之后的 `requestApproval` 事件。
-     - **Antigravity** 的 `PreToolUse` 返回 `allow`，由客户端继续执行原生权限评估。待接入的 `agy acp` 通过 `session/request_permission` 提供人工审批，首期验证新建受管会话的网页单次决定。
-  3. **上层收敛为单一看板与单一 Telegram 工作流**：`codex app-server` 与 `agy acp` 仅作为后台协议 Adapter，其会话状态、Token 用量、待审批和待答题必须归一化汇入同一个 `Bus`、`SessionCard`、`ApprovalList` 与 Telegram 推送流；不按协议拆出平行的底部聊天面板，也不演变为重型网页对话壳（仅在受管卡片抽屉内保留必要的恢复/续发入口）。
+     - **Codex**：官方 `PermissionRequest` Hook 在 `approvalsReviewer` 之前触发（`openai/codex#23465`），Hook 仅作未挂载独立会话的兜底观测；完整远程审批走本机共享 `codex app-server --listen ws://` 桥接（见 ADR-007）。
+     - **Antigravity**：`PreToolUse` 返回 `allow` 委托原生策略；远程审批通过透明 `agentmast acp-proxy` 包装 `agy acp` 接收 `session/request_permission`（见 ADR-007）。
+  3. **上层收敛为单一看板与单一 Telegram 工作流**：协议桥接层仅作为后台 Adapter，其会话状态、Token 用量、待审批和待答题全部归一化汇入同一个 `Bus`、`SessionCard`、`ApprovalList` 与 Telegram 推送流。
   4. **完整覆盖「批准类似请求 / 会话级授权」**：远程审批不只提供单次 Allow，须透传上游原生提供的范围原语——包括 Codex 的 `acceptForSession`、`proposedExecpolicyAmendment` → `acceptWithExecpolicyAmendment` 及 `session` 权限范围，Claude Code 的 `permission_suggestions` → `updatedPermissions`，以及 Antigravity ACP 的 `allow_once` / `allow_always`。
-- **后果**：底层同时维护轻量 Hook 与受管 JSON-RPC 子进程两类适配器，但前端看板、快捷键、Token 面板与 Telegram 体验保持完全统一；待收敛改造项纳入 `docs/roadmap.md` 跟踪。
+- **后果**：底层维护轻量 Hook 与透明协议桥接两类适配器，但前端看板、快捷键、Token 面板与 Telegram 体验完全统一。
+
+## ADR-007 零摩擦接入铁律：废除网页建会话、输 ID 恢复与手动配对，统一由原客户端发起
+
+- **状态**：已采纳（2026-12-04 实操审阅新增）
+- **背景**：实操验证表明，无论放在底部面板还是塞进 `SessionCard`，基于 `codex app-server --stdio` 独占子进程的网页受管模式都迫使用户经历「终端敲 `agentmast pair` 6 位码 → 网页手填 `cwd` 绝对路径新建会话，或先停掉原客户端再找 `threadId` 勾选确认框 Resume → 在网页小输入框里打字对话」，完全破坏了日常终端/IDE 工作流，实际不可用。
+- **决定**：
+  1. **彻底移除网页端「填目录新建会话」「选/输 Session ID 恢复会话」「勾选已停用其他客户端确认框」「网页发消息聊天框」以及手动 `agentmast pair` 配对弹窗**：看板严格只展示自动发现的活跃会话，并提供审批决定与阻塞问题作答。
+  2. **Codex 改为本机共享 `--listen ws://` + 透明终端入口**：`agentmast up` 在本机回环地址托管或桥接共享的 `codex app-server --listen ws://127.0.0.1:<port>`；提供透明 CLI 包装（如 `agentmast codex` 或可选 shell alias，自动继承当前终端 `pwd` 并以 `codex --remote ws://...` 启动原生 Codex TUI）。用户在原终端正常对话，终端、看板与 Telegram 共享同一实时会话，自动审核照常运行，遇到人工审批时三端任意一处点选即刻放行。
+  3. **Antigravity 改为透明 `acp` stdio 代理（`agentmast acp-proxy`）**：为支持 ACP 的 IDE 提供透明包装 `agy acp` 的中间人子命令，在转发编辑器 ↔ `agy acp` JSON-RPC 流的同时旁路同步状态并接管 `session/request_permission`；**绝不在网页做新建或加载 Antigravity 会话的表单**。
+  4. **未挂载独立桌面端的诚实边界**：对内部私自启动封闭子进程的独立 Codex Desktop / Antigravity 2.0 桌面端窗口，若未经过透明桥接，仅通过轻量 Hook 无感展示卡片状态、Token 与「回原窗口处理」提示，绝不诱导用户关闭桌面端去网页手动搬运会话。
+- **后果**：四个平台在用户侧统一收敛为「0 手动配对、0 填目录、0 输 Session ID、不在网页聊代码」的纯粹看板 + 手机遥控器体验。
 
 ## 待定（后续版本评估）
 

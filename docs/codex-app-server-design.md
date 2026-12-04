@@ -1,5 +1,7 @@
 # Codex App Server 接入设计
 
+> **2026-12-04 实操纠偏（[ADR-007](./decisions.md#adr-007-零摩擦接入铁律废除网页建会话输-id-恢复与手动配对统一由原客户端发起)）**：下文记录的「daemon 独占 `--stdio` + 手动 `agentmast pair` 配对 + 网页填 `cwd` 新建 / 输 `threadId` 恢复 / 网页聊天框」方案在实操验证中因操作链路过重（需配对、选目录、搬运 Session）已被判定不可用并进入废弃替换流程。**后续目标架构改为：本机共享 `codex app-server --listen ws://127.0.0.1:<port>` + 透明终端入口 `agentmast codex`（直接继承当前目录运行原生 `codex --remote` TUI），彻底移除网页新建/恢复表单与手动浏览器配对**；下方已验证的审批上下文校验、完整 diff 校验、请求生命周期收尾与隐私规则在新传输层上继续复用。
+
 设计已评审，正在分阶段实现。用户已明确要求使用当前 Codex 存储，不再使用隔离环境。daemon 通过鉴权的网页通道新建和恢复线程、发送文本并处理部分命令审批，沿用 Codex 当前配置。已支持经验证版本的阻塞式结构化答题、具有完整 diff 的普通文件更新的单次与会话级审批，以及简单权限请求的逐项选择和本轮授权；新建、删除和移动仅在 0.173.0-alpha.4.1 开放单次批准；目录授权和非阻塞答题尚未开放批准。权限请求只支持明确的绝对路径和网络访问，无法完整识别的规则只能拒绝；不会修改用户配置以启用该实验功能。当前 Codex 0.173.0-alpha.4.1 已实测权限请求、阻塞式选择题和文件更新审批，包括单次拒绝、允许及会话级授权范围；新建、删除和移动已验证单次拒绝和允许。恢复前须确保其他客户端未使用同一线程；跨进程活跃状态尚无法可靠验证。其余鉴权和审批收尾要求继续适用。目标是沿用 Codex 的有效权限策略，让 AgentMast 管理的会话支持网页和 Telegram 审批、会话授权及结构化答题。
 
 网页可按需列出最近 25 条非归档线程，选择后填入恢复入口。列表仅提供发现能力；其状态不证明其他客户端已经停止使用，恢复前仍须由操作者确认。
@@ -85,14 +87,14 @@ flowchart LR
 - 需要通过协议实验确定的实现参数包括支持版本和能力、各类型请求的缺省决定、重连与终态等待时长，以及子进程资源回收策略。
 - 非阻塞提问、Telegram 表单能力和隐私设置如何接入？
 
-## 后续架构收敛与能力补齐（2026-12-04 审阅结论）
+## 后续架构收敛与能力补齐（2026-12-04 实操审阅结论）
 
-引入 `codex app-server`（以及后续 Antigravity 的 `agy acp`）是由上游 Hook 触发时机决定的正确选型，但当前实现与「一个看板 + Telegram 统一接管 4 平台工作流、覆盖同类请求放行」的目标存在以下待收敛偏离，具体执行项见 [路线图待办](./roadmap.md#四平台统一看板与同类授权改造待办)：
+引入 `codex app-server`（以及后续 Antigravity 的 `agy acp`）是由上游 Hook 触发时机决定的正确选型，但实操验证表明「独占 `--stdio` + 网页配对/填路径/输 ID 恢复」严重破坏日常开发流。后续改造必须对齐 [ADR-007](./decisions.md#adr-007-零摩擦接入铁律废除网页建会话输-id-恢复与手动配对统一由原客户端发起) 与 [路线图待办](./roadmap.md#四平台统一看板与同类授权改造待办)：
 
-1. **把受管会话接入主看板**。将 `SharedSessions` 的状态和用量纳入主列表与 `TokenRace`，复用审批组件、适用的快捷键和 Telegram 推送。按[操作者鉴权](#操作者鉴权)验收脱敏快照、受控事件、控制操作和渠道可用性。配对后可从受管卡片恢复和续发。
-2. **修复 Hook 去重与配对入口**。`suppressCodexHook` 在受管线程创建或运行时会误屏蔽独立 Codex Desktop / CLI 会话。只按已确认归属的受管 `threadId` / `sessionId` 去重，在主看板提供独立的配对入口。
-3. **补齐命令前缀规则和会话级授权**。展示 `proposedExecpolicyAmendment` 的实际前缀和持久生效范围，通过 `acceptWithExecpolicyAmendment` 回传。按上游提供的选项及渠道的完整展示能力开放 `acceptForSession`，并为 `item/permissions/requestApproval` 扩展经验证的 `session` 权限范围。
+1. **废除网页建会话、输 ID 恢复、发消息框与手动配对，改为本机共享 WS 透明桥接**。将 daemon 独占的 `codex app-server --stdio` 替换为本机回环共享的 `codex app-server --listen ws://127.0.0.1:<port>` + daemon WS 旁路代理，提供透明 CLI 命令 `agentmast codex`（在用户当前终端目录直接唤起 `codex --remote ws://127.0.0.1:<port>` 原生 TUI）。移除网页端 `ManagedCodex` 的工作目录输入、最近会话选择、线程 ID Resume 确认框、对话消息输入框及 `agentmast pair` 手动配对弹窗；若本地网页需要附加会话令牌，由 `agentmast up` 打开浏览器时通过 `#token=...` 自动注入。
+2. **复用已验证的审批校验与主看板卡片**。共享 WS 桥接发现的活跃线程直接作为标准 `SessionCard` 进入 `Bus`、`TokenRace`、`ApprovalList`（含 `1/2/3/4` 快捷键）与统一 Telegram 推送流；终端原生 TUI、网页看板与 Telegram 任一端先处理后，其余各端同步收敛，不再出现跨进程 `thread/resume` 争用。
+3. **补齐命令前缀规则和会话级授权**。展示 `proposedExecpolicyAmendment` 的实际前缀和持久生效范围，通过 `acceptWithExecpolicyAmendment` 回传。按上游提供的选项及渠道的完整展示能力向网页和 Telegram 开放 `acceptForSession`，并为 `item/permissions/requestApproval` 扩展经验证的 `session` 权限范围。
 4. **单独验证托管网络规则修订**。本机 `0.173.0-alpha.4.1` 生成的协议通过 `proposedNetworkPolicyAmendments` 提供候选规则，以 `applyNetworkPolicyAmendment` 回传。展示网络目标、协议、规则范围及允许或拒绝的效果。先验证上游实际效果与收尾，再向相应渠道开放决定。
-5. **按已验证能力管理 Codex 版本**。当前 `app-server.ts` 对文件审批、权限审批和阻塞答题只接受 `0.171.0-alpha.13.2` 与 `0.173.0-alpha.4.1`，文件新建、删除、移动的放行范围更窄。逐项验证请求载荷、批准或答题的效果、拒绝、超时和上游终态，再为该版本启用对应能力。保留运行时载荷与上下文校验，未验证的能力继续关闭并向操作者显示原因。
+5. **按已验证能力管理 Codex 版本，Antigravity 同样采用透明 `acp-proxy`**。解除固定 Alpha 版本号死锁，运行时继续校验载荷与上下文；Antigravity 后续以 `agentmast acp-proxy` 透明包装 `agy acp` 供支持 ACP 的 IDE 调用，不在网页提供新建或加载对话表单。
 
 参考：[Codex App Server](https://learn.chatgpt.com/docs/app-server)、[PermissionRequest 审核者问题](https://github.com/openai/codex/issues/23465)、[共享 App Server 的 CLI / Telegram 示例](https://github.com/zhang0098/codex-telegram-bridge)。
