@@ -1,7 +1,9 @@
+import { existsSync } from 'node:fs';
 import { request } from 'node:http';
 import { spawn } from 'node:child_process';
+import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
-import { basename, isAbsolute } from 'node:path';
+import { basename, isAbsolute, join, resolve } from 'node:path';
 import { HOOK_APPROVAL_WAIT_MS } from '../approval-limits.js';
 import { readDaemonPort, readToken } from '../local-state.js';
 import { parseAcpApproval, type AcpApproval } from './approval-context.js';
@@ -11,6 +13,33 @@ type Pending = { view: AcpApproval; settled: boolean; remoteEnabled: boolean; ca
 type Json = Record<string, unknown>;
 const object = (value: unknown): value is Json => !!value && typeof value === 'object' && !Array.isArray(value);
 const id = (value: unknown): value is Id => typeof value === 'string' && value.length > 0 && value.length <= 512 || typeof value === 'number' && Number.isSafeInteger(value);
+const UUID = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+
+function readFlag(args: string[], names: string[]): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (names.includes(arg) && i + 1 < args.length) return args[i + 1];
+    for (const name of names) {
+      if (arg.startsWith(`${name}=`)) return arg.slice(name.length + 1);
+    }
+  }
+}
+
+function resolveTranscriptPath(command: string[], sessionId: string): string | undefined {
+  if (!UUID.test(sessionId)) return;
+  const args = command.slice(1);
+  const geminiFlag = readFlag(args, ['--gemini-dir', '--gemini_dir']);
+  const appDataFlag = readFlag(args, ['--app-data-dir', '--app_data_dir']);
+  if (!geminiFlag && !appDataFlag) {
+    const idePath = join(homedir(), '.gemini', 'antigravity', 'brain', sessionId, '.system_generated', 'logs', 'transcript.jsonl');
+    if (existsSync(idePath)) return idePath;
+    return join(homedir(), '.gemini', 'antigravity-cli', 'brain', sessionId, '.system_generated', 'logs', 'transcript.jsonl');
+  }
+  const geminiDir = geminiFlag ? resolve(process.cwd(), geminiFlag) : join(homedir(), '.gemini');
+  const appDataDir = appDataFlag ?? 'antigravity-cli';
+  const baseDir = isAbsolute(appDataDir) ? appDataDir : join(geminiDir, appDataDir);
+  return join(baseDir, 'brain', sessionId, '.system_generated', 'logs', 'transcript.jsonl');
+}
 
 /** The daemon only sees complete context and returns an action, never an ACP option ID. */
 function remoteDecision(view: AcpApproval, done: (action: string | undefined) => void): () => void {
@@ -61,7 +90,8 @@ export function runAcpProxy(args: string[]): Promise<number> {
   const event = (sessionId: string, type: string, extra: Json = {}) => {
     if (queuedEvents >= 128) return;
     queuedEvents++;
-    eventQueue = eventQueue.then(() => postEvent({sessionId,kind:'antigravity',type,ts:Date.now(),...extra})).finally(() => { queuedEvents--; });
+    const transcriptPath = resolveTranscriptPath(command, sessionId);
+    eventQueue = eventQueue.then(() => postEvent({sessionId,kind:'antigravity',type,ts:Date.now(),...(transcriptPath ? {transcriptPath} : {}),...extra})).finally(() => { queuedEvents--; });
   };
   const key = (value: Id) => JSON.stringify(value);
   const callKey = (session: string, call: string) => JSON.stringify([session,call]);
@@ -71,7 +101,14 @@ export function runAcpProxy(args: string[]): Promise<number> {
   let closed = false;
   const interrupt = () => child.kill();
   process.once('SIGINT', interrupt); process.once('SIGTERM', interrupt);
-  const close = () => { if (closed) return; closed = true; process.off('SIGINT', interrupt); process.off('SIGTERM', interrupt); for (const entry of pending.values()) entry.cancel(); pending.clear(); calls.clear(); sessionRequests.clear(); directories.clear(); turns.clear(); input.close(); output.close(); };
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    process.off('SIGINT', interrupt); process.off('SIGTERM', interrupt);
+    for (const sessionId of directories.keys()) event(sessionId, 'session_end');
+    for (const entry of pending.values()) entry.cancel();
+    pending.clear(); calls.clear(); sessionRequests.clear(); directories.clear(); turns.clear(); input.close(); output.close();
+  };
   input.on('line', line => {
     let message: unknown; try { message = JSON.parse(line); } catch { write(child.stdin,line); return; }
     if (object(message)) {
@@ -148,8 +185,9 @@ export function runAcpProxy(args: string[]): Promise<number> {
     }
     write(process.stdout,line);
   });
-  return new Promise(resolve => {
-    child.once('error', () => { close(); resolve(1); });
-    child.once('close', code => { close(); resolve(code ?? 1); });
+  const flush = () => Promise.race([eventQueue, new Promise<void>(resolveTimeout => { setTimeout(resolveTimeout, 1500).unref(); })]);
+  return new Promise(resolveExit => {
+    child.once('error', () => { close(); void flush().then(() => resolveExit(1)); });
+    child.once('close', code => { close(); void flush().then(() => resolveExit(code ?? 1)); });
   });
 }

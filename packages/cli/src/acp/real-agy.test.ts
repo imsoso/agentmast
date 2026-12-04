@@ -48,6 +48,13 @@ it.skipIf(process.env.AGENTMAST_REAL_AGY_TEST !== '1').each(['remote', 'native']
     expect(result.stdout).toContain(`${mode}: real ACP permission and race passed`);
     expect(messages.filter(message => message.type === 'approval_created')).toHaveLength(1);
     expect(messages.some(message => message.type === 'approval_resolved')).toBe(true);
+    if (mode === 'remote') {
+      await vi.waitFor(() => expect(messages.some(message => message.type === 'session_update'
+        && message.session?.kind === 'antigravity'
+        && message.session?.tokens?.input > 0
+        && message.session?.tokens?.output > 0
+        && message.session?.lastReply === 'done')).toBe(true), { timeout: 5000 });
+    }
     if (mode === 'native') {
       socket.send(JSON.stringify({ type: 'decide', decision: { approvalId: approval.id, action: 'approve' } }));
       await vi.waitFor(() => expect(messages.some(message => message.type === 'toast' && message.text.includes('no longer pending'))).toBe(true));
