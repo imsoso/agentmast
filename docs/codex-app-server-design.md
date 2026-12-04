@@ -83,4 +83,13 @@ flowchart LR
 - 需要通过协议实验确定的实现参数包括支持版本和能力、各类型请求的缺省决定、重连与终态等待时长，以及子进程资源回收策略。
 - 非阻塞提问、Telegram 表单能力和隐私设置如何接入？
 
+## 后续架构收敛与能力补齐（2026-12-04 审阅结论）
+
+引入 `codex app-server`（以及后续 Antigravity 的 `agy acp`）是由上游 Hook 触发时机决定的正确选型，但当前实现与「一个看板 + Telegram 统一接管 4 平台工作流、覆盖同类请求放行」的目标存在以下待收敛偏离，具体执行项见 [路线图待办](./roadmap.md#四平台统一看板与同类授权改造待办)：
+
+1. **收敛双轨状态与界面，避免演变为独立网页聊天壳**：当前 `SharedSessions`、`/managed/ws`、`ManagedCodex.tsx` 和 `managed-codex.ts` 独立于主看板 `Bus` 之外，导致受管 Codex 会话不进入主 `Sessions` 卡片区、快捷键与 `TokenRace` 统计。后续需把 `SharedSessions` 下沉为 `Bus` 的受管协议适配器（与未来的 `agy acp` 适配器共用托管会话接口），统一使用 `SessionCard`、`ApprovalList` 与同一套 Telegram 推送流；保留未配对不暴露受控正文的鉴权边界，仅在受管卡片内提供轻量的恢复/续发入口。
+2. **修复 `suppressCodexHook` 误伤与配对入口不可达**：当前 `suppressCodexHook` 在任一受管线程处于 `running` 时返回 `true`，会全局吞掉本机其他独立 Codex Desktop / CLI 会话的 Hook 事件和 Token 采集；须收窄为仅按已确认归属的受管 `threadId` / `sessionId` 去重。同时普通 Codex Hook 已将 `PermissionRequest` 标记为 `notifyKind = 'other'`，不再进入 `waiting_terminal`，须在主看板提供不依赖该状态的操作者配对入口。
+3. **补齐「Approve for 类似的所有请求」与跨端会话级授权**：上游协议已在 `item/commandExecution/requestApproval` 提供 `proposedExecpolicyAmendment` 和 `proposedNetworkPolicyAmendments`，支持以 `acceptWithExecpolicyAmendment` 持久放行同类前缀命令；`item/permissions/requestApproval` 也支持 `session` 授权范围。后续需在完整展示规则原文的前提下，向鉴权网页和已配对 Telegram 同步开放 `acceptForSession`、规则 amendment 批准及 `session` 级权限授权，不再把 Telegram 一刀切限制为仅单次批准。
+4. **去除 Alpha 版本号硬编码锁死**：当前 `app-server.ts` 仅硬编码匹配 `0.171.0-alpha.13.2` 与 `0.173.0-alpha.4.1`，升级 Codex CLI 会导致文件审批、权限审批和阻塞式答题降级并触发 `turn/interrupt`。后续改为「最低支持版本 + 协议载荷结构校验」门控，仅对未知字段或不完整上下文保守关闭批准按钮。
+
 参考：[Codex App Server](https://learn.chatgpt.com/docs/app-server)、[PermissionRequest 审核者问题](https://github.com/openai/codex/issues/23465)、[共享 App Server 的 CLI / Telegram 示例](https://github.com/zhang0098/codex-telegram-bridge)。

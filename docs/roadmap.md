@@ -37,6 +37,18 @@
 - [x] **ZCode 切换旧对话**（2026-12-02）。用户在桌面端完成验收。切换只触发 `SessionStart` 时不会新增卡片，已跟踪会话的状态和用量继续保留。两个历史 ID 的隔离回放也验证了独立对话开始工作时分别建卡。
 - [x] **Live 看板会话分组**。完成的会话立即移入默认折叠的 `Completed sessions`。未完成且连续 10 分钟无活动的会话移入 `Inactive sessions`，等待审批的会话保留在主列表。会话由当前 daemon 持有，重启时清空看板内存，刷新页面会读取当前快照。
 
+### 四平台统一看板与同类授权改造待办
+
+对应 [ADR-006](./decisions.md#adr-006-四平台审批架构原生自动审批优先按上游边界分工单看板收敛) 与 [架构收敛章节](./architecture.md#9-后续架构收敛与改造章节2026-12-04-审阅基线)。目标是把当前「主看板 + 独立 Managed Codex 底栏」的双轨实现收敛回单一看板与单一 Telegram 工作流，并补齐各端「批准类似所有请求 / 会话级授权」：
+
+- [ ] **P0｜修复 `suppressCodexHook` 全局误屏蔽与配对入口不可达**。收窄 `packages/cli/src/codex/shared-sessions.ts` 的 `suppressCodexHook`，仅屏蔽已确认归属的受管 `threadId` / `sessionId`，不得因任一受管线程处于 `running` 而吞掉本机其他独立 Codex Desktop / CLI 会话的 Hook 事件和 Token 采集；同时在主看板 Header 或设置区提供独立的操作者配对入口，不依赖普通 Codex Hook 已不再触发的 `waiting_terminal` 状态按钮。
+- [ ] **P0｜受管协议会话合流回主看板（消除双轨分裂）**。将 `SharedSessions` 重构为 `Bus` 下的统一受管协议适配器接口（供 `codex app-server` 与后续 `agy acp` 共用）：受管会话统一生成主列表 `SessionCard`、计入 `TokenRace`、复用 `ApprovalList` 与 `1/2/3/4` 数字快捷键及统一 Telegram 推送流；未持有 `operator-token` 时仅展示脱敏卡片状态，完成配对后解锁受控审批正文及卡片抽屉内的轻量恢复/续发操作，移除底部独立聊天面板 `ManagedCodex.tsx`。
+- [ ] **P1｜Codex「Approve for 类似的所有请求」与跨端会话级授权**。在 `approval-context.ts` / `shared-sessions.ts` 解析并完整展示上游 `proposedExecpolicyAmendment` 与 `proposedNetworkPolicyAmendments`，支持在鉴权网页和 Telegram 提交 `acceptWithExecpolicyAmendment` 持久放行同类前缀命令；解除 `managed-codex.ts` 对 `acceptForSession` 的过滤，在上下文完整时向 Telegram 开放会话级批准；在 `permission-context.ts` 支持协议允许的 `session` 级权限范围。
+- [ ] **P1｜Claude Code（及 ZCode）原生「同类 / 会话级授权」透传**。在 `native-approval.ts` 与审批卡片中读取 Claude Code `PermissionRequest` stdin 提供的 `permission_suggestions`，在网页和 Telegram 提供对应的会话级 / 规则追加批准选项，选中后通过 `hookSpecificOutput.decision.updatedPermissions` 原样回传，减少切回原终端点选范围的操作；同步核查 ZCode `PermissionRequest` 是否提供同类授权字段并按能力对齐。
+- [ ] **P1｜Antigravity `agy acp` 受管审批接入**。复用合流后的 stdio JSON-RPC 受管适配器接入 `agy acp`，支持新建会话与 `session/load` 恢复已有对话；保留 Antigravity 原生沙箱与 Auto 策略先行，仅在触发 `session/request_permission` 时投递到主看板和 Telegram，并映射 `allow_once`、`allow_always` 与拒绝决定。
+- [ ] **P2｜放宽 Telegram 人工审批工具覆盖面**。调整 `telegram/render.ts` 中「Claude Code 仅限 `Bash`、ZCode 仅限 `Read`」的硬限制：在消息长度预算与控制字符校验下，为 `Edit`、`Write`、`Bash` 等人工审批生成完整路径、命令或限长 diff 预览并提供审批按钮；仅在超出预算或上下文缺失时回退为「打开本地看板审阅」。
+- [ ] **P2｜解除 Codex Alpha 版本号硬编码锁死**。将 `codex/app-server.ts` 中仅匹配 `0.171.0-alpha.13.2` / `0.173.0-alpha.4.1` 的版本正则改为「最低支持版本 + 运行时载荷结构校验」，避免日常升级 Codex CLI 后文件审批、权限审批和阻塞提问静默关闭并触发 `turn/interrupt`。
+
 ### Codex app-server 后续待办
 
 当前受管会话支持鉴权网页及 Telegram 的命令、受限文件变更审批、权限子集本轮授权和阻塞式答题；详细范围见 [接入设计](./codex-app-server-design.md)。以下条目均尚未完成：
@@ -86,10 +98,9 @@ GitHub 仓库描述草案：`Local dashboard for Claude Code, Codex, ZCode, and 
 |---|---|
 | CI | lint、typecheck、vitest、hook 契约快照、hook 延迟统计；PR 必须全绿才能合并 |
 | Stop 后远程续命令 | 新增 `waiting_continue` 状态和 `POST /api/continuations` 长轮询接口；`stopWaitSec > 0` 时推送「会话完成」卡片，回复后用 `{"decision":"block","reason":…}` 让 Agent 继续；超时链路同样满足严格递增 |
-| `agentmast pause` / `resume` | 暂停期间所有规则按 `pass` 处理，看板和 Telegram 都显示暂停状态 |
-| `--mode permission-request` | 只在原生权限系统要弹确认时推送，复用用户已有的权限配置 |
+| `agentmast pause` / `resume` | 暂停期间所有远程审批与远程提问直接回退原客户端，看板和 Telegram 都显示暂停状态 |
 | 裁剪策略增强 | UserPromptSubmit 时注入预取的相关文件摘要，作为 bench 的第三组对照 |
-| 会话详情抽屉 | 最近 50 条事件 + diff 预览；PTY 会话用 xterm.js 只读回放 |
+| 会话详情抽屉 | 最近 50 条事件 + diff 预览；受管协议会话在抽屉内提供轻量的恢复与续发入口 |
 | Docker | `docker run -p 7788:7788 agentmast demo` 可用 |
 | 浏览器审批通知 | 已实现。用户在 Live 看板开启并授予权限后，待审批请求和 `Needs input` 会触发系统通知。审批按 ID 去重；提问按会话和数量变化去重，回答后或闲置时关闭。点击定位对应审批或会话，通知只展示 Agent 和项目名。 |
 | 审批通道回退 | Live 模式下，只有看板已连接或 Telegram 能交付审批按钮时才继续远程审批。最后一个看板断开时给刷新留 3 秒，仍无可用通道就交回原生审批。 |

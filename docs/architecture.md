@@ -1,90 +1,95 @@
 # AgentMast 架构与接口契约
 
-> 适用版本：v0.1。修订记录：v1.1（2026-12-01）根据审阅修正以下内容：WS 鉴权、并发审批、hook 冷启动、超时链路、Stop 等待移到 v0.2、Token 统计口径、状态机异常路径、Telegram 细节、CLI 总表。
-> Claude Code Hook 的字段名和事件名需在开发时对照官方文档核实，并在 README 中写明已测试的 Claude Code 版本。
+> 适用版本：v0.1.x。修订记录：v1.2（2026-12-04）对齐四平台真实代码与 [ADR-006](./decisions.md#adr-006-四平台审批架构原生自动审批优先按上游边界分工单看板收敛)：确立「原生自动审批优先、真正需要人工拍板才接管、覆盖同类与会话级授权、单看板收敛」原则，下线早期 `PreToolUse` 自有正则策略与 `node-pty`，并记录受管协议会话（`codex app-server` / `agy acp`）的收敛改造项（见 §9）。
 
-## 1. 技术栈（已定稿）
+## 1. 技术栈（当前实现）
 
 | 层 | 选型 |
 |---|---|
 | 运行时 | Node ≥ 20 + TypeScript，单进程 daemon |
 | HTTP / WS | `node:http` + `ws`（不引框架，依赖越少越好） |
-| 存储 | 内存状态 + `~/.agentdeck/events.jsonl` 追加日志 |
-| Claude Code 接入 | 官方 Hooks，入口为轻量的 `hook` 子命令（见 §6.1.3） |
-| Codex / 通用 CLI 接入 | `node-pty` + `@xterm/headless`（作为可选依赖） |
+| 存储 | 内存状态 + `~/.agentdeck/events.jsonl` 追加日志（敏感问答与审批输入仅驻内存） |
+| Claude Code / ZCode 接入 | 官方 Hooks（轻量 `dist/hook.js` 入口）；人工审批直接接入原生 `PermissionRequest` Hook |
+| Codex 接入 | 观测走官方 Hooks + rollout JSONL；自动审核后的人工审批与阻塞提问走 `codex app-server --stdio` 子进程 |
+| Antigravity 接入 | 观测走官方 Hooks（`PreToolUse` 返回 `allow` 委托原生策略）+ transcript JSONL；人工审批规划走 `agy acp`（Agent Client Protocol stdio JSON-RPC） |
 | Telegram | grammY，长轮询 |
 | Web | React 18 + Vite + Tailwind v4 + Motion |
 | 打包 | npm 包名为 `agentmast`，CLI 命令为 `agentmast`。tsup 打包 CLI，Web 构建产物放进 `dist/web` |
-| 测试 | Vitest：状态机、策略、hook 契约快照（用真实样本）、超时链路集成测试 |
+| 测试 | Vitest：状态机、各端 Hook 契约快照、受管协议生命周期、鉴权与超时链路测试 |
 
 ## 2. 总体架构
 
 ```mermaid
 flowchart LR
-  subgraph Agents["本地 Agent 会话"]
-    CC1["Claude Code #1"]
-    CC2["Claude Code #2"]
-    CX["Codex / 通用 CLI"]
+  subgraph HookAgents["本地 Agent 会话（Hook 通道）"]
+    CC["Claude Code / ZCode\n（PermissionRequest 在自动规则之后）"]
+    OBS["Codex Desktop·CLI / Antigravity\n（Hook 仅上报活动与路径）"]
   end
-  CC1 -- "hook stdin JSON" --> HK["agentmast hook（轻量入口）"]
-  CC2 -- "hook stdin JSON" --> HK
-  CX -- "PTY 输出" --> PW["agentmast run"]
+  subgraph ManagedAgents["受管协议子进程（自动审核后才抛人工请求）"]
+    CAS["codex app-server --stdio"]
+    ACP["agy acp（规划接入）"]
+  end
+  CC -- "hook stdin JSON" --> HK["dist/hook.js（轻量入口）"]
+  OBS -- "hook stdin JSON" --> HK
+  HK -- "POST /api/events\nPOST /api/approvals（阻塞）\nPOST /api/input-requests（阻塞）" --> BUS["Daemon: Bus + 统一状态机"]
+  CAS <-->|"stdio JSON-RPC"| MGR["受管会话适配器\n（当前为 SharedSessions，待合流进 Bus）"]
+  ACP -.->|"stdio JSON-RPC"| MGR
+  MGR --> BUS
   RP["Replay 剧本"] --> BUS
-  HK -- "POST /api/events 或 /api/approvals（阻塞）" --> BUS["Daemon: Bus + 状态机"]
-  PW -- "WS（token 鉴权）上报 / 接收按键指令" --> BUS
-  BUS --> POL["策略引擎"]
   BUS <--> TG["Telegram Bot"]
-  BUS <--> WEB["Web 看板（Origin 鉴权）"]
+  BUS <--> WEB["Web 看板（Origin + 按需 operator-token）"]
   BUS --> LOG["events.jsonl"]
-  TR["transcript JSONL"] --> TOK["Token 统计（按 message id 去重）"] --> BUS
-  BENCH["agentmast bench"] --> DS["数据集 JSON"] --> BUS
+  TR["transcript / sqlite"] --> TOK["Token 与回复摘录采集"] --> BUS
+  BENCH["--benchmark 数据集"] --> BUS
 ```
 
+> **现状与收敛说明**：当前代码中 `SharedSessions`（`codex app-server`）仍走独立的 `/api/managed/*`、`/managed/ws`、`ManagedCodex.tsx` 与 `managed-codex.ts`；目标架构（见 §9）是将其收敛为 `Bus` 下的统一受管适配器，与后续 `agy acp` 共用单看板卡片、快捷键、Token 统计与 Telegram 推送流。
+
 ### 2.1 进程模型
-- `agentmast up`：常驻 daemon，同时运行 HTTP/WS、Telegram 长轮询和 transcript 监听。
-- `agentmast hook <event>`：Claude Code 每次触发 hook 时启动一个短命进程。**这个入口不能加载重依赖**（见 §6.1.3）：从 stdin 读入 JSON，转发给 daemon，按需阻塞等待决定，然后把结果写到 stdout 并退出。
-- `agentmast run -- <cmd>`：PTY 包装器，在前台运行目标 CLI，带 token 通过 WS 连到 daemon。
-- `agentmast demo`：不加载 hooks 和 Telegram 的 daemon，只播放剧本。
+- `agentmast up`：常驻 daemon，同时运行 HTTP/WS、Telegram 长轮询、transcript 用量采集，并按需拉起受管协议子进程（`codex app-server`）。
+- `dist/hook.js`（及 `agentmast hook`）：各客户端每次触发 Hook 时启动的短命进程。**不能加载重依赖**（见 §6.1.3）：从 stdin 读入 JSON，转发给 daemon，仅在原生 `PermissionRequest` 或 `AskUserQuestion` 需要远程接管时阻塞等待决定，其余事件非阻塞快速退出。
+- `agentmast pair <code>` / `agentmast operator-token issue|revoke`：本机一次性配对与管理操作者凭据，保护受管协议会话的控制与敏感内容。
+- `agentmast demo`：不加载真实 Hooks 和 Telegram 的 daemon，只播放预设剧本。
 
 ### 2.2 CLI 子命令总表
 
-| 命令 | 版本 | 说明 |
+| 命令 | 状态 | 说明 |
 |---|---|---|
-| `agentmast demo [--scenario video] [--loop] [--speed] [--delay] [--port] [--no-open]` | v0.1 | 播放内置剧本，不需要任何配置 |
-| `agentmast up [--port] [--no-open]` | v0.1 | 启动实时模式的 daemon |
-| `agentmast install-hooks` / `agentmast uninstall-hooks` | v0.1 | 默认配置 Claude Code。加 `--codex`、`--zcode` 或 `--antigravity` 选择对应客户端，加 `--project` 限定项目。写入前先备份 |
-| `agentmast hook` | v0.1 | 由各客户端的 Hook 进程调用 |
-| `agentmast policy test <tool> <command-or-path>` | v0.1 | 离线验证一条命令会命中哪条规则 |
-| `agentmast telegram setup` | v0.1 | 配置 bot token，并完成配对 |
-| `agentmast bench <task> [--runs 3] [--variants baseline,trimmed,fewer]` | v0.1 | 跑 A/B 基准，产出 measured 数据集 |
-| `agentmast run -- <cmd...>` | v0.1 P1（beta） | PTY 包装器 |
-| `agentmast pause [--for 30m]` / `resume` | v0.2 | 临时停用远程审批，所有规则按 `pass` 处理 |
+| `agentmast demo [--scenario video] [--loop] [--speed 1] [--delay 1.5] [--port 7788] [--no-open]` | 已实现 | 播放内置剧本，不需要任何配置 |
+| `agentmast up [--port 7788] [--approval-timeout 300] [--benchmark <dataset.json>] [--no-open]` | 已实现 | 启动实时模式的 daemon |
+| `agentmast install-hooks [--codex\|--zcode\|--antigravity] [--project]` | 已实现 | 安装对应客户端 Hook（默认 Claude Code），写入前自动备份 |
+| `agentmast uninstall-hooks [--codex\|--zcode\|--antigravity] [--project]` | 已实现 | 卸载 AgentMast 安装的 Hook 并还原 |
+| `agentmast hook ...` | 已实现 | 由各客户端的 Hook 进程调用（安装配置直接指向 `dist/hook.js`） |
+| `agentmast telegram setup` | 已实现 | 配置 bot token，并在私聊完成限时配对 |
+| `agentmast pair <six-digit-code>` | 已实现 | 为当前浏览器完成本机操作者凭据一次性配对 |
+| `agentmast operator-token issue\|revoke` | 已实现 | 签发或吊销本机操作者凭据 |
+| `agentmast bench` / `pause` / `resume` | 路线图待办 | 实测基准生成与临时停用远程审批 |
 
 ## 3. 目录结构
 
 ```
 agentdeck/
 ├─ packages/
-│  ├─ shared/                 # 类型 + 纯函数状态机（前后端共用，不单独发布）
-│  │  └─ src/{types.ts, state-machine.ts, policy.ts}
+│  ├─ shared/                 # 共享类型 + 纯函数状态机（前后端共用，打包进 CLI）
+│  │  └─ src/{types.ts, state-machine.ts, index.ts}
 │  ├─ cli/                    # 发布包 `agentmast`
 │  │  └─ src/
 │  │     ├─ bin.ts            # 命令分发：只做 argv 解析，其余模块一律动态 import()
-│  │     ├─ hook-entry.ts     # hook 子命令：只依赖 node:http / node:fs，不 import shared 以外的模块
-│  │     ├─ config.ts         # 读写 ~/.agentdeck/config.json
-│  │     ├─ daemon/{bus.ts, server.ts, auth.ts}
-│  │     ├─ adapters/{claude-hooks.ts, pty-wrapper.ts, replay.ts}
-│  │     ├─ telegram/{bot.ts, render.ts, pairing.ts}
-│  │     ├─ tokens/{transcript.ts, bench.ts}
+│  │     ├─ hook-entry.ts     # 独立打包为 dist/hook.js 的轻量入口
+│  │     ├─ local-state.ts    # ~/.agentdeck 状态目录、token、端口与原子写入
+│  │     ├─ approval-limits.ts
+│  │     ├─ daemon/{bus.ts, server.ts, approval-routing.ts, input-requests.ts, zcode-approvals.ts}
+│  │     ├─ adapters/{hook-transport.ts, claude-hooks.ts, codex-hooks.ts, zcode-hooks.ts, antigravity-hooks.ts, native-approval.ts, replay.ts}
+│  │     ├─ codex/{app-server.ts, shared-sessions.ts, approval-context.ts, permission-context.ts, user-input.ts, request-lifecycle.ts, operator-credentials.ts, operator-pairing.ts}
+│  │     ├─ telegram/{bot.ts, managed-codex.ts, input-notices.ts, render.ts, pairing.ts, poll.ts, config.ts}
+│  │     ├─ tokens/{transcripts.ts, usage.ts, zcode-usage.ts, benchmark.ts}
 │  │     ├─ install/hooks.ts
 │  │     └─ scenarios/{video.ts, datasets.ts}
 │  └─ web/
-│     └─ src/{App.tsx, ws.ts, format.ts,
-│             components/{SessionCard, TokenRace, PhoneMock, ApprovalList, Header, Toasts}.tsx}
-├─ fixtures/hooks/            # 真实 Claude Code hook stdin 样本（脱敏），用于契约快照测试
-├─ bench/tasks/               # A/B 基准任务定义
+│     └─ src/{App.tsx, ws.ts, format.ts, approval-shortcuts.ts, approval-notifications.ts,
+│             components/{SessionCard, ApprovalList, InputRequestForm, ManagedCodex, ManagedApproval, ManagedQuestions, OperatorPairingDialog, TokenRace, PhoneMock, Header, Toasts, Icon}.tsx}
 ├─ docs/
-└─ README.md / README.zh-CN.md
+└─ README.md
 ```
 
 ## 4. 领域模型
@@ -221,11 +226,9 @@ stateDiagram-v2
 ```ts
 | { type: 'hello'; role: 'web' | 'pty'; supportsInput?: boolean }
 | { type: 'answer_input'; id: string; answers?: string[] } // 无 answers 时回原客户端
-| { type: 'decide'; decision: { approvalId: string; action: 'approve' | 'reject' | 'reply' | 'defer'; text?: string } }
+| { type: 'decide'; decision: { approvalId: string; action: 'approve' | 'reject' | 'reply' | 'defer'; text?: string }; source?: 'phone_mock' }
 | { type: 'demo_restart' }                                // 只在 demo 模式下生效
-| { type: 'pty_event'; event: AgentEvent }                 // 只接受 role=pty 的连接
 ```
-服务端发给 PTY 连接：`{ type: 'inject_keys'; sessionId: string; keys: string }`
 
 ### 5.3 安全约束
 
@@ -233,10 +236,10 @@ stateDiagram-v2
 |---|---|
 | Host 白名单 | 所有 HTTP 和 WS 请求的 `Host` 必须是 `127.0.0.1:<port>`、`localhost:<port>` 或 `[::1]:<port>`，否则返回 421。这是为了防 DNS rebinding：rebinding 之后同源 GET 不带 Origin，单靠 Origin 校验挡不住 |
 | Origin（浏览器） | 浏览器同源 GET 不带 `Origin`，因此 GET 请求在携带 `Origin` 时才校验其为本地地址；POST 请求必须带本地 `Origin` 且要求 `Content-Type: application/json` |
-| Token（非浏览器） | hook 和 PTY 带 `X-AgentDeck-Token`，值来自 `~/.agentdeck/token`（权限 0600，首次启动时生成），用常量时间比较 |
-| WS 握手 | 在 upgrade 阶段**二选一**：带合法本地 Origin 的连接视为 Web 角色；带合法 Token 的视为 PTY 角色；**两者都没有就拒绝**。Web 角色可以发 `decide`，但不能发 `pty_event`；PTY 角色反过来 |
-| 审批 ID | UUID，一次性：第一个决定生效，后面重复的返回 404 或提示「已处理」 |
-| 策略的定位 | **规则匹配只是体验层的过滤，不是安全边界。** `bash -c`、变量拼接、别名、脚本文件都能绕过正则。README 的威胁模型要明说：AgentMast 帮你**少漏看**危险操作，不替代沙箱或权限系统 |
+| Token（Hook） | Hook 请求带 `X-AgentDeck-Token`，值来自 `~/.agentdeck/token`（权限 0600，首次启动时生成），用常量时间比较 |
+| 操作者凭据（受管协议） | 受管协议会话通过 `agentmast pair <6位配对码>` 完成本机一次性配对，HTTP 携带 `x-agentmast-operator-token`、WS 首帧完成认证；未鉴权通道不得接收受控正文或发起控制指令 |
+| WS 握手 | 在 upgrade 阶段校验 Host 与合法本地 Origin（或本地 Token），缺少凭据即拒绝 |
+| 审批 ID 与上下文摘要 | 审批 ID 一次性生效；受管文件/权限/规则修订批准须校验内容哈希，防止未完整展示或中途变更的上下文被误放行 |
 
 ### 5.4 超时链路（必须满足严格递增）
 
@@ -248,121 +251,68 @@ stateDiagram-v2
 
 启动时校验：`approvalTimeoutSec` 必须 ≤ 580，否则拒绝启动并给出提示。
 
-## 6. Adapter 契约
+## 6. Adapter 契约（原生自动审批优先）
+
+四个平台遵循统一的接入分工：先由各客户端执行自身的沙箱、白名单与自动审核，AgentMast **不在 `PreToolUse` 用自有正则拦截普通工具调用**，只在真正需要人类拍板时接管。
 
 ### 6.1 Claude Code Hooks
 
 #### 6.1.1 安装
-`agentmast install-hooks [--project]` 把下面的配置合并进 `~/.claude/settings.json`（加 `--project` 则写入 `.claude/settings.json`）。写入前备份为 `settings.json.agentdeck-bak`。每条配置带 `agentdeck` 标识，`uninstall-hooks` 只删除自己加的条目。
+`agentmast install-hooks [--project]` 把 Hook 配置合并进 `~/.claude/settings.json`（加 `--project` 则写入 `.claude/settings.json`）。写入前备份为 `settings.json.agentdeck-bak`。每条配置带 `--agentdeck-hook` 标识，`uninstall-hooks` 只删除自己加的条目。`command` 直接写入当前 `process.execPath` 和 `dist/hook.js` 的绝对路径，不依赖非交互 shell 的 `PATH`；`PreToolUse`（用于接收 `AskUserQuestion`）与 `PermissionRequest` 超时设为 600s，其余非阻塞事件设为 2s。
 
-```json
-{
-  "hooks": {
-    "SessionStart":     [{ "hooks": [{ "type": "command", "command": "agentmast hook session-start" }] }],
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "agentmast hook prompt" }] }],
-    "PreToolUse":       [{ "matcher": "*", "hooks": [{ "type": "command", "command": "agentmast hook pre-tool", "timeout": 600 }] }],
-    "PostToolUse":      [{ "matcher": "*", "hooks": [{ "type": "command", "command": "agentmast hook post-tool" }] }],
-    "Notification":     [{ "hooks": [{ "type": "command", "command": "agentmast hook notify" }] }],
-    "Stop":             [{ "hooks": [{ "type": "command", "command": "agentmast hook stop" }] }],
-    "SessionEnd":       [{ "hooks": [{ "type": "command", "command": "agentmast hook session-end" }] }]
-  }
-}
-```
-`command` 直接写入当前 `process.execPath` 和同目录 `dist/hook.js` 的绝对路径（形如 `"/abs/path/to/node" "/abs/path/to/dist/hook.js" pre-tool`），不要写 `npx` 或依赖 `PATH` 查找 `agentmast`——既避免非交互 shell 下找不到 nvm/fnm、兼容 Windows，也省去经过 `bin.ts` 分发的一跳。
-
-#### 6.1.2 事件映射
+#### 6.1.2 事件映射与原生审批输出
 hook 输入里的公共字段：`session_id`、`transcript_path`、`cwd`、`hook_event_name`。
 
 | Hook | 归一化事件 | 是否阻塞 | 输出 |
 |---|---|---|---|
 | SessionStart | `session_start`（title = cwd 的目录名） | 否 | 无 |
 | UserPromptSubmit | `prompt` | 否 | 无 |
-| PreToolUse | `tool_pre`；命中 `remote` 规则时走审批 | **仅命中策略时阻塞** | 见下表 |
-| PostToolUse | `tool_post`；daemon 增量读 transcript 得到 `usage` | 否 | 无 |
+| PreToolUse | `tool_pre`；仅当工具为 `AskUserQuestion` 且具备可用远程答题通道时走 `/api/input-requests` | **仅 `AskUserQuestion` 可阻塞** | 答题完成时返回 `updatedInput.answers` |
+| PermissionRequest | 经 `/api/approvals` 进入远程审批（排除 `AskUserQuestion` / `ExitPlanMode`） | **阻塞等待决定** | 见下表 |
+| PostToolUse / PostToolUseFailure | `tool_post`；daemon 增量读 transcript 得到 `usage` | 否 | 无 |
 | Notification | `notify`，按消息类型映射 `notifyKind` | 否 | 无 |
-| Stop | `stop` | 否（v0.1） | 无。远程续命令见 v0.2 |
+| Stop | `stop` | 否 | 无 |
 | SessionEnd | `session_end` | 否 | 无 |
 
-PreToolUse 的输出：
+`PermissionRequest` 的输出（Claude Code 与支持原生调用 ID 的 ZCode 共用 `hookSpecificOutput.decision` 结构）：
 
 | 决定 | stdout |
 |---|---|
-| approve | `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"Approved via Telegram"}}` |
-| reject | `permissionDecision: "deny"`，reason 为 `"Rejected by user"` |
-| reply | `permissionDecision: "deny"`，reason 为用户输入的文字（Claude 会把它当作反馈，改变做法） |
-| 超时 / daemon 不在线 / 策略是 pass | **不输出，exit 0**，交给 Claude Code 原生流程 |
-| 策略是 deny | `permissionDecision: "deny"`，reason 为规则说明（不推送给人） |
+| approve | `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`（后续待透传 `permission_suggestions` → `updatedPermissions` 以覆盖同类/会话级放行，见 §9） |
+| reject | `decision: {"behavior":"deny","message":"Rejected in AgentMast."}` |
+| reply | `decision: {"behavior":"deny","message":"<用户输入的反馈>"}` |
+| defer / 超时 / 无可用通道 / daemon 不在线 | **不输出，exit 0**，交回客户端原生权限弹窗 |
 
 **故障处理**：连接 daemon 的超时为 300ms，连不上就静默退出。所有异常都被吞掉，exit 0。**hook 绝不能因为 AgentMast 自己的问题把 Agent 卡死，也不能替用户自动放行。**
 
 #### 6.1.3 冷启动预算
 - 实测：本机空跑 `node -e ''` 约 40ms，这是下限。
-- `hook-entry.ts` 只依赖 `node:http`、`node:fs` 和 shared 里的纯类型，打包成独立的小文件 `dist/hook.js`。`bin.ts` 识别到 `hook` 子命令后直接加载它，**不加载** daemon、grammY、ws 或剧本模块。
-- 策略匹配放在 daemon 里做，hook 不读配置文件、不编译正则。
-- 目标：非阻塞 hook 的额外延迟 p50 < 100ms、p95 < 150ms；CI 里跑 50 次取统计值。
-- 备选（v0.2 评估）：非阻塞事件直接用 `curl -s --max-time 0.3 -H ... --data-binary @-` 上报，约 5–10ms，但不支持 Windows。
+- `hook-entry.ts` 只依赖 `node:http`、`node:fs` 和 shared 里的纯类型，打包成独立的小文件 `dist/hook.js`，不加载 daemon、grammY、ws 或剧本模块。
+- 目标：非阻塞 hook 的额外延迟 p50 < 100ms、p95 < 150ms。
 
 #### 6.1.4 契约测试
-- `fixtures/hooks/*.json` 是**用真实 Claude Code 录下来的** stdin 样本（脱敏），每种事件至少一份，并记录对应的 Claude Code 版本。
-- 快照测试：样本 → 归一化后的 `AgentEvent`；决定 → stdout JSON。
-- 集成测试：启动 daemon + hook 子进程，模拟审批等待 6 分钟（用假时钟或缩短配置），断言结果是 `204` 加静默退出，而不是报错。
+- 快照与单测覆盖各客户端 Hook 样本 → 归一化 `AgentEvent`，以及审批决定 → stdout JSON。
+- 集成测试覆盖审批超时、断连回退与 `204` 静默退出。
 
-> 备选：`PermissionRequest` hook 只在原生权限系统要弹确认时触发，可以复用用户已有的权限设置。v0.1 用 PreToolUse + 自有策略，行为可控；v0.2 增加 `--mode permission-request`。
+### 6.2 Codex、ZCode 与 Antigravity Hooks
 
-#### ZCode 与 Antigravity Hooks
-
-Codex 的 `PermissionRequest` 在配置的审核者之前调用，且不带当前审核者；审核者还能在 turn 中途更改。AgentMast 对 Codex 不截获决定，交回原生审核，以保留自动审核及原生授权范围。该事件本身不表示一定需要人工审批，因此不会据此发出人工审批通知。
+Codex 的 `PermissionRequest` 在配置的审核者（如 `Approve for me`）之前调用，且不带当前审核者；审核者还能在 turn 中途更改。因此 AgentMast 在 Hook 层对 Codex **不截获决定**，交回原生审核以保留自动审核及原生授权范围，人工审批改由 §6.3 受管协议层处理。
 
 先启动 `agentmast up`，再为需要的客户端安装 Hook，并开启新会话。
 
-- **ZCode** 用 `agentmast install-hooks --zcode` 安装到 `~/.zcode/cli/config.json`。加 `--project` 使用项目的 `.zcode/config.json`，或复用已有的 `zcode.json`。在 ZCode 的 Settings → Hooks 启用 Hook 并信任项目配置。会话状态进入看板。ZCode 的原生 `PermissionRequest` 支持从网页或已配对的 Telegram 接受决定。超时或选择回原应用时恢复原生权限确认。[ZCode Hooks](https://zcode.z.ai/en/docs/hooks)
-- **Antigravity** 用 `agentmast install-hooks --antigravity` 安装到 `~/.gemini/config/hooks.json`。加 `--project` 使用 `.agents/hooks.json`。看板追踪会话、模型调用和工具活动。工具权限由 Antigravity 处理。[Antigravity Hooks](https://antigravity.google/docs/hooks)
+- **Codex** 用 `agentmast install-hooks --codex` 安装到 `~/.codex/hooks.json`（加 `--project` 写入 `.codex/hooks.json`），在客户端信任后上报会话状态、工具活动与 rollout Token 用量。
+- **ZCode** 用 `agentmast install-hooks --zcode` 安装到 `~/.zcode/cli/config.json`（加 `--project` 使用 `.zcode/config.json` 或复用已有的 `zcode.json`）。只有 `PermissionRequest` 自带原生工具调用 ID 时，AgentMast 才会受理该请求并在重复 Hook 之间复用同一决定；缺少调用 ID 的请求交由 ZCode 原生确认。[ZCode Hooks](https://zcode.z.ai/en/docs/hooks)
+- **Antigravity** 用 `agentmast install-hooks --antigravity` 安装到 `~/.gemini/config/hooks.json`（加 `--project` 使用 `.agents/hooks.json`）。`PreToolUse` 固定输出 `{"decision":"allow"}` 以委托给 Antigravity 自身的沙箱与 Auto 权限策略；看板追踪会话、模型调用、工具活动与 transcript 用量。[Antigravity Hooks](https://antigravity.google/docs/hooks)
 
-ZCode 的项目级卸载会检查两个配置位置。只有 `PermissionRequest` 自带原生工具调用 ID 时，AgentMast 才会受理该请求，并在重复 Hook 之间复用同一决定。缺少调用 ID 的请求交由 ZCode 原生确认。Telegram 只展示可安全预览的读取路径，其他请求提示到本地看板查看完整参数。Windows 上的 Antigravity Hook 从 `cmd.exe` 显式启动 PowerShell 并传递标准输入。
+ZCode 打开或恢复已有对话时可能发出 `SessionStart`，Live 看板在收到实际活动时才建卡。`Stop` 表示当前轮结束；Antigravity 仍有后台任务（`fullyIdle === false`）时，看板继续显示运行中。
 
-ZCode 打开或恢复已有对话时可能发出 `SessionStart`。Live 看板在收到 Prompt、工具调用、权限请求等实际活动时才建卡。再次打开已跟踪的对话不会重置状态或用量。卡片仍按原生会话 ID 区分。
+### 6.3 受管协议适配器（Codex App-Server 与规划中的 Antigravity ACP）
 
-`Stop` 表示当前轮结束。Antigravity 仍有后台任务时，看板继续显示运行中。
+针对无法仅靠 Hook 拿到「自动审核后人工审批」的平台，daemon 通过 stdio JSON-RPC 管理官方协议子进程：
 
-### 6.2 审批策略（`~/.agentdeck/config.json` 的 `policy` 字段）
-
-```json
-{
-  "approvalTimeoutSec": 300,
-  "policy": {
-    "default": "pass",
-    "rules": [
-      { "id": "force-push", "tool": "Bash", "command": "\\bgit\\s+push\\b.*(--force\\b|--force-with-lease\\b|\\s-[a-zA-Z]*f\\b)", "risk": "high",   "action": "remote" },
-      { "id": "rm-rf",      "tool": "Bash", "command": "\\brm\\s+(-[a-zA-Z]*([rR][a-zA-Z]*f|f[a-zA-Z]*[rR])|(-[a-zA-Z]+\\s+)*(-r|-R|--recursive)\\b.*\\s(-f|--force)\\b|(-[a-zA-Z]+\\s+)*(-f|--force)\\b.*\\s(-r|-R|--recursive)\\b)", "risk": "high", "action": "remote" },
-      { "id": "publish",    "tool": "Bash", "command": "\\b(npm|pnpm|yarn)\\s+publish\\b",  "risk": "high",   "action": "remote" },
-      { "id": "secrets",    "tool": "Edit|Write|MultiEdit", "path": [".env*", "**/.env*", "**/*.pem"], "risk": "medium", "action": "remote" },
-      { "id": "migrations", "tool": "Edit|Write|MultiEdit", "path": ["**/migrations/**"],    "risk": "medium", "action": "remote" },
-      { "id": "no-sudo",    "tool": "Bash", "command": "(^|[;&|(]\\s*|\\$\\(\\s*)sudo\\b",   "risk": "high",   "action": "deny" }
-    ]
-  }
-}
-```
-- 规则按顺序匹配，命中第一条就停。`action` 取 `remote`、`pass` 或 `deny`。
-- 示例正则覆盖的写法：`rm -rf`、`rm -fr`、`rm -Rf`、`rm -r -f`、`rm --recursive --force`；`sudo` 出现在行首，或 `;`、`&&`、`|`、`(`、`$(` 之后。`policy.test.ts` 里正例和反例各至少 10 条。
-- 再次强调：这些规则是过滤器，不是安全边界（见 §5.3）。
-
-### 6.3 PTY 包装器（beta）
-
-- 用 `node-pty` 启动子进程，原样透传终端输入输出。同时把输出喂给 `@xterm/headless`，每 200ms 读一次屏幕最后 15 行。
-- 识别器（每种 CLI 一份配置）：
-
-```ts
-interface PromptMatcher {
-  kind: AgentKind;
-  approval: RegExp;
-  idle: RegExp;
-  approveKeys: string;
-  rejectKeys: string;
-  extractCommand?: (screen: string) => string | undefined;
-}
-```
-- Reply 的实现：先发送拒绝的按键，再把用户的文字和回车注入到输入框。
-- 已知局限：TUI 文案一改就可能失效，所以识别器配置化，README 写明已测试的版本。识别不了的情况统一显示为 Running。
+- **Codex App-Server（已接入首期能力，见 [codex-app-server-design.md](./codex-app-server-design.md)）**：复用当前 `~/.codex` 配置与自动审核策略，在鉴权网页与已配对 Telegram 处理命令审批、完整 diff 文件审批、权限子集授权及阻塞式选择题。
+- **Antigravity ACP（待接入）**：通过 `agy acp`（stdio JSON-RPC）创建或 `session/load` 恢复会话，接收原生策略评估后的 `session/request_permission`，映射 `allow_once`、`allow_always` 与拒绝决定。
+- **架构边界约束**：受管协议子进程定位为 `Bus` 下的会话/审批适配器，不是独立的重型网页聊天客户端（收敛改造见 §9）。
 
 ### 6.4 Replay（demo 模式）
 
@@ -417,11 +367,28 @@ Edit secrets file .env
 
 | 风险 | 影响 | 对策 |
 |---|---|---|
-| Claude Code hook 字段或事件变化 | 接入失效 | 锁定已测试版本；用真实样本做契约快照测试；解析时只依赖少数字段 |
-| hook 冷启动拖慢每次工具调用 | 体验变差 | 独立的轻量入口 + 绝对路径 + CI 延迟统计（§6.1.3） |
-| PreToolUse 阻塞期间终端不能直接回答 | 本地体验变差 | 网页端可以直接审批；v0.2 提供 `agentmast pause` |
-| 超时链路配错 | hook 被杀或报错 | 默认值严格递增 + 启动时校验 + 6 分钟集成测试（§5.4） |
-| PTY 识别不准 | Codex 状态错乱 | 标 beta；识别器配置化；识别不了统一显示 Running |
-| 远程放行危险命令的安全争议 | 口碑风险 | Host + Origin + Token 三层校验、配对码防爆破、一次性 ID、超时不放行；威胁模型写明规则不是安全边界 |
-| 省流数据被质疑 | 可信度 | 主指标用 `cost_usd`；公开任务、原始数据、复现命令、运行次数和 Claude Code 版本；模拟数据强制标 simulated |
-| 订阅额度规则不公开 | 进度条失真 | 额度条用可配置的「示意额度」`limitBudget`，界面上注明 |
+| 各客户端 Hook 或受管协议字段变化 | 接入失效或审批降级 | 用真实样本与协议 fixture 做快照测试；解析未知字段时保守关闭批准而非盲目放行或直接硬锁小版本号 |
+| hook 冷启动拖慢每次工具调用 | 体验变差 | 独立的轻量入口 `dist/hook.js` + 绝对路径 + 非阻塞事件 300ms 快速超时（§6.1.3） |
+| 远程通道断连时阻塞客户端原生确认 | 本地体验变差 | `ApprovalRouting` 检测无可用网页（含 3s 刷新窗口）且 Telegram 未成功投递时立即 `defer` 退回原客户端 |
+| 超时链路配错 | hook 被杀或报错 | 默认值严格递增（300s < 590s < 600s）+ 启动时校验 + 集成测试（§5.4） |
+| 受管子进程与原桌面客户端争用同一会话 | 状态冲突 | 恢复空闲线程前要求操作者明确确认原客户端已停止使用；按 `(进程代次, requestId, threadId, turnId)` 关联待办，不重放旧决定 |
+| 远程放行高危命令的安全争议 | 口碑风险 | Host + Origin + 本地 Token / `operator-token` 校验、Telegram 配对防爆破、一次性 ID、内容摘要校验、超时绝不放行 |
+| 省流数据被质疑 | 可信度 | 主指标用 `cost_usd`；公开任务、原始数据、复现命令、运行次数和客户端版本；模拟数据强制标 simulated |
+
+## 9. 后续架构收敛与改造章节（2026-12-04 审阅基线）
+
+当前代码已经守住「不劫持全部工具调用、先走原生自动审批」的核心底线，但围绕「一个看板 + Telegram 统一接管 4 个平台工作流，并覆盖『批准类似请求』」仍有 5 项架构改造待推进（对应执行清单已接入 [roadmap.md](./roadmap.md#四平台统一看板与同类授权改造待办)）：
+
+1. **受管协议会话合流回主看板（消除双轨分裂）**
+   - 现状：`SharedSessions`（`codex app-server`）维护独立内存状态、`/managed/ws`、`ManagedCodex.tsx` 和 `managed-codex.ts`，未进入 `Bus`、主 `Sessions` 卡片区、快捷键与 `TokenRace`；且 `suppressCodexHook` 在任一受管线程 `running` 时会误屏蔽本机所有其他 Codex 会话的 Hook 与用量采集，操作者配对按钮也因普通 Codex Hook 不进入 `waiting_terminal` 而无法从卡片触发。
+   - 改造：抽象统一的受管协议适配器接口（供 `codex app-server` 与后续 `agy acp` 复用），将会话状态、Token、待审批和待答题全部汇入 `Bus` 与 `SessionCard` / `ApprovalList`；未完成 `operator-token` 配对的浏览器仅看脱敏卡片状态，配对后解锁审批正文与卡片抽屉内的轻量恢复/续发操作，移除底部独立聊天面板。
+2. **补齐各平台「Approve for 类似的所有请求 / 会话级授权」**
+   - **Codex（App-Server）**：解析并完整展示 `proposedExecpolicyAmendment` 与 `proposedNetworkPolicyAmendments`，在鉴权网页和 Telegram 支持提交 `acceptWithExecpolicyAmendment` 持久放行同类命令；在 Telegram 同步开放完整上下文下的 `acceptForSession`；在 `item/permissions/requestApproval` 放开协议允许的 `session` 授权范围。
+   - **Claude Code（及 ZCode Hook）**：解析 Claude Code `PermissionRequest` 输入中的 `permission_suggestions`，在网页和 Telegram 审批卡片提供对应的规则追加 / 会话级放行按钮，批准时通过 `hookSpecificOutput.decision.updatedPermissions` 原样回传；核对 ZCode `PermissionRequest` 是否暴露同类授权字段并按能力对齐。
+   - **Antigravity（ACP）**：接入 `agy acp` 的 `session/request_permission` 时直接映射 `allow_once` 与 `allow_always`。
+3. **接入 Antigravity `agy acp` 受管审批闭环**
+   - 复用合流后的 stdio JSON-RPC 受管适配器管理 `agy acp`，支持新建会话与 `session/load` 恢复已有对话，保留原生沙箱与 Auto 策略先行，仅将触发 `session/request_permission` 的人工确认投递到看板和 Telegram。
+4. **放宽 Telegram 人工审批覆盖面**
+   - 调整 `telegram/render.ts` 中「Claude Code 仅限 `Bash`、ZCode 仅限 `Read`」的硬限制：在消息长度预算与安全预览约束内，为 `Edit` / `Write` / `Bash` 等真实人工审批提供路径、命令或限长 diff 摘要与操作按钮；仅在超出预算或上下文不完整时回退为「打开本地看板审阅」。
+5. **解除 Codex Alpha 版本号硬编码**
+   - 将 `codex/app-server.ts` 中仅匹配两个固定 alpha 版本号的正则替换为最低版本门槛加运行时载荷结构校验，避免客户端小版本升级导致文件/权限审批能力静默关闭并触发 `turn/interrupt`。

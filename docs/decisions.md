@@ -2,15 +2,12 @@
 
 2026-12-01 全部采纳推荐方案。
 
-## ADR-001 监听机制：Claude Code 用 Hook，其他 CLI 用 PTY 兜底
+## ADR-001 监听机制：轻量 Hook 观测（审批策略与 PTY 部分已由 ADR-006 取代）
 
-- **状态**：已采纳
-- **背景**：要感知多个 Agent 的状态，并在关键操作前拦截和远程放行；前提是不逆向、不改二进制。
-- **决定**：Claude Code 走官方 Hooks。PreToolUse 可以阻塞，并返回 allow / deny 和理由，Reply 也借这个通道实现。Codex 和通用 CLI 用 `node-pty` 包装器 + 屏幕正则识别，标 beta。
-- **被否方案**：
-  - 全部用 PTY：TUI 文案一改就失效，录 demo 时容易翻车。
-  - 抓 tmux 屏幕：延迟高，按键注入不可靠。
-- **后果**：Claude Code 的体验最好；Codex 的支持弱一档，在 README 里如实说明。需要维护一套 hook 契约测试。
+- **状态**：部分取代（轻量 Hook 架构保留；`PreToolUse` 自有正则拦截与 `node-pty` 屏幕抓取已废弃，见 ADR-006）
+- **背景**：要感知多个 Agent 的状态，并在关键操作需要人工确认时远程处理；前提是不逆向、不改二进制，也不拖慢日常工具调用。
+- **保留决定**：`hook` 子命令打包成只依赖 Node 内置模块的独立轻量入口（`dist/hook.js`），连接本机 daemon 超时快速静默退出，绝不因 AgentMast 自身故障卡死客户端。
+- **演进原因**：早期设想用 `PreToolUse` + 自有正则策略拦截高危命令、用 `node-pty` 识别 Codex 屏幕提示；实测发现自有拦截会抢跑客户端原生的自动审批/沙箱策略，而各客户端现已分别提供 `PermissionRequest` Hook、`codex app-server` 与 `agy acp` 标准接口，故转向 ADR-006。
 
 ## ADR-002 Token 数据：实测 A/B 数据集 + 回放
 
@@ -41,21 +38,34 @@
 - **被否方案**：只报总 token（会注水）；只报 input token（忽略了缓存和输出，不完整）。
 - **后果**：标题数字可能比「−86%」这类宣传数字低，但站得住。视频和 README 都以费用口径为准，token 口径一并公开。
 
-## ADR-005 安全模型：三层校验 + 规则不是安全边界
+## ADR-005 安全模型：本地多通道鉴权 + 受控会话操作者凭据
 
-- **状态**：已采纳（2026-12-01，根据审阅新增）
+- **状态**：已采纳（2026-12-01，2026-12-04 补充操作者凭据）
 - **决定**：
   - 所有 HTTP 和 WS 请求校验 Host 白名单，防 DNS rebinding。
-  - 浏览器请求校验 Origin；hook 和 PTY 校验本地 Token；WS 握手两者必须满足其一。
-  - Telegram 配对码 5 分钟有效、最多错 5 次。
-  - 威胁模型明确：规则匹配只是减少漏看的过滤器，不是沙箱。
-- **后果**：D1 和 D3 多出约半天的鉴权工作和测试用例；换来「远程放行危险命令」这个卖点经得起安全圈的追问。
+  - 普通看板请求校验本地 Origin；Hook 请求校验本地 `~/.agentdeck/token`；受管协议会话（如 `codex app-server` / 后续 `agy acp`）的敏感正文与控制动作额外校验本机一次性配对签发的 `operator-token`。
+  - Telegram 配对码 5 分钟有效、最多错 5 次；仅接受已配对私聊及原消息回调。
+  - 审批请求必须展示完整且未截断的审阅上下文（以内容哈希校验），超时或断连绝不自动放行。
 
-## 待定（v0.2 再决定）
+## ADR-006 四平台审批架构：原生自动审批优先、按上游边界分工、单看板收敛
+
+- **状态**：已采纳（2026-12-04）
+- **背景**：最初用 `PreToolUse` 拦截工具调用会抢跑客户端内置的沙箱、权限缓存与自动审核（如 Codex `Approve for me`、Antigravity Sandbox/Auto），把无需人工介入的操作全部变成弹窗；而四个目标平台（Claude Code、Codex、ZCode、Antigravity）的 Hook 触发时机并不一致。
+- **决定**：
+  1. **原生自动审批优先，真正需要人工拍板才接管**：下线自有正则策略拦截器与 `node-pty` 屏幕识别，一律先让原客户端执行自身的自动审批和沙箱规则。
+  2. **按上游真实能力边界分流传输层**：
+     - **Claude Code / ZCode**：官方 `PermissionRequest` Hook 位于原生权限评估之后，直接通过轻量 Hook 长轮询接管人工审批。
+     - **Codex**：官方 `PermissionRequest` Hook 在 `approvalsReviewer` 之前触发（`openai/codex#23465`），因此 Hook 只做会话活动与 Token 观测；人工审批通过托管 `codex app-server`（stdio JSON-RPC）接收自动审核之后的 `requestApproval` 事件。
+     - **Antigravity**：官方无权限评估后的 `PermissionRequest` Hook，`PreToolUse` 返回 `allow` 仅用于交回原生权限系统；人工审批通过托管 `agy acp`（Agent Client Protocol stdio JSON-RPC）接收 `session/request_permission`。
+  3. **上层收敛为单一看板与单一 Telegram 工作流**：`codex app-server` 与 `agy acp` 仅作为后台协议 Adapter，其会话状态、Token 用量、待审批和待答题必须归一化汇入同一个 `Bus`、`SessionCard`、`ApprovalList` 与 Telegram 推送流；不按协议拆出平行的底部聊天面板，也不演变为重型网页对话壳（仅在受管卡片抽屉内保留必要的恢复/续发入口）。
+  4. **完整覆盖「批准类似请求 / 会话级授权」**：远程审批不只提供单次 Allow，须透传上游原生提供的范围原语——包括 Codex 的 `acceptForSession`、`proposedExecpolicyAmendment` → `acceptWithExecpolicyAmendment` 及 `session` 权限范围，Claude Code 的 `permission_suggestions` → `updatedPermissions`，以及 Antigravity ACP 的 `allow_once` / `allow_always`。
+- **后果**：底层同时维护轻量 Hook 与受管 JSON-RPC 子进程两类适配器，但前端看板、快捷键、Token 面板与 Telegram 体验保持完全统一；待收敛改造项纳入 `docs/roadmap.md` 跟踪。
+
+## 待定（后续版本评估）
 
 | 问题 | 倾向 |
 |---|---|
-| 是否把 PermissionRequest 作为默认模式 | 先作为可选项，收集用户反馈后再决定 |
-| 非阻塞 hook 是否改用 `curl` 上报 | 用 v0.1 的延迟数据评估；只有 p95 明显超标时才做 |
-| npm 发布名与 CLI 命令 | `agentmast` |
-| License | MIT |
+| 非阻塞 hook 是否改用 `curl` 上报 | 用延迟数据评估；只有 p95 明显超标时才做 |
+| Codex Desktop / CLI 共享 `app-server` socket | 跟进上游 `--listen unix://` / Desktop 共享机制，验证安全后再接入活跃桌面会话 |
+| npm 发布名与 CLI 命令 | `agentmast`（已定） |
+| License | MIT（已定） |
