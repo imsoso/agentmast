@@ -8,6 +8,34 @@ import { OperatorCredentials } from '../codex/operator-credentials.js';
 import { Bus } from './bus.js';
 import { startServer } from './server.js';
 
+it('does not count an unpaired dashboard or invalid managed connection as an actionable channel', async ({ skip }) => {
+  const directory = mkdtempSync(join(tmpdir(), 'agentmast-unpaired-channel-'));
+  const credentials = new OperatorCredentials(directory);
+  credentials.issue();
+  const approvals = vi.fn();
+  const inputs = vi.fn();
+  const sessions = { snapshot: () => ({ threads: [], approvals: [], inputs: [] }), subscribe: () => () => {}, setWebAvailable: approvals, setInputWebAvailable: inputs, close: async () => {} } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+  const bus = new Bus({ mode: 'live' });
+  let server: Awaited<ReturnType<typeof startServer>>;
+  try { server = await startServer({ bus, port: 0, operatorCredentials: credentials, sharedSessions: sessions }); }
+  catch (error) { rmSync(directory, { recursive: true, force: true }); if ((error as NodeJS.ErrnoException).code === 'EPERM') return skip(); throw error; }
+  const sockets: WebSocket[] = [];
+  try {
+    const base = server.url.replace('http:', 'ws:');
+    const web = new WebSocket(`${base}/ws`, { origin: server.url });
+    sockets.push(web);
+    await new Promise<void>(resolve => web.once('open', () => resolve()));
+    web.send(JSON.stringify({ type: 'hello', role: 'web', supportsInput: true }));
+    const invalid = new WebSocket(`${base}/managed/ws`, { origin: server.url });
+    sockets.push(invalid);
+    await new Promise<void>(resolve => invalid.once('open', () => resolve()));
+    invalid.send(JSON.stringify({ type: 'authenticate', token: 'a'.repeat(64), supportsApprovals: true, supportsInput: true }));
+    await new Promise<void>(resolve => invalid.once('close', () => resolve()));
+    expect(approvals).not.toHaveBeenCalled();
+    expect(inputs).not.toHaveBeenCalled();
+  } finally { for (const socket of sockets) socket.terminate(); server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true }); }
+}, 10_000);
+
 it('filters managed dashboard cards in HTTP and websocket snapshots and after revocation', async ({ skip }) => {
   const directory = mkdtempSync(join(tmpdir(), 'agentmast-dashboard-auth-'));
   const credentials = new OperatorCredentials(directory);
@@ -60,12 +88,15 @@ it('requires an operator credential and a trusted origin for managed HTTP and We
   const sockets: WebSocket[] = [];
   try {
     const get = (headers: Record<string, string> = {}) => fetch(`${server.url}/api/managed/state`, { headers });
+    const control = (credential?: string) => fetch(`${server.url}/api/managed/threads`, { method: 'POST', headers: { origin, 'content-type': 'application/json', ...(credential ? { 'x-agentmast-operator-token': credential } : {}) }, body: '{}' });
     expect((await get({ origin })).status).toBe(403);
     const badHostStatus = await new Promise<number | undefined>((resolve, reject) => {
       httpGet(`${server.url}/api/managed/state`, { headers: { origin, host: 'evil.example', 'x-agentmast-operator-token': token } }, res => { res.resume(); resolve(res.statusCode); }).on('error', reject);
     });
     expect(badHostStatus).toBe(421);
     expect((await get({ origin, 'x-agentmast-operator-token': 'a'.repeat(64) })).status).toBe(403);
+    expect((await control()).status).toBe(403);
+    expect((await control('a'.repeat(64))).status).toBe(403);
     expect((await get({ origin: 'http://evil.example', 'x-agentmast-operator-token': token })).status).toBe(403);
     const response = await get({ origin, 'x-agentmast-operator-token': token });
     expect(response.status).toBe(200);
@@ -94,6 +125,7 @@ it('requires an operator credential and a trusted origin for managed HTTP and We
     const closed = new Promise<void>(resolve => valid.once('close', () => resolve()));
     credentials.revoke();
     expect((await get({ origin, 'x-agentmast-operator-token': token })).status).toBe(403);
+    expect((await control(token)).status).toBe(403);
     await closed;
   } finally {
     for (const socket of sockets) socket.terminate();
