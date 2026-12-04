@@ -11,6 +11,17 @@ it('shows the execution environment on a command approval', () => {
   expect(html).toContain('Allow once');
 });
 
+it('shows the exact persistent rule and only offers it with a complete reviewed context', () => {
+  const approval: ManagedApproval = { id:'approval', threadId:'thread', status:'pending', contextHash:'a'.repeat(64), view:{ kind:'command', cwd:'/workspace', command:'git status', contextComplete:true, available:['accept'], execPolicyPrefix:['git','status'] } };
+  const render = (value: ManagedApproval) => renderToStaticMarkup(<ManagedApprovalCard approval={value} busy={false} onDecide={() => {}} />);
+  const html = render(approval);
+  expect(html).toContain('[&quot;git&quot;,&quot;status&quot;]');
+  expect(html).toContain('across sessions');
+  expect(html).toContain('Allow similar persistently');
+  expect(render({ ...approval, contextHash:undefined })).not.toContain('Allow similar persistently');
+  expect(render({ ...approval, view:{ ...approval.view, contextComplete:false } })).not.toContain('Allow similar persistently');
+});
+
 it('shows the complete diff and only offers approval with an exact review hash', () => {
   const approval: ManagedApproval = { id:'approval', threadId:'thread', status:'pending', contextHash:'a'.repeat(64), view:{ kind:'file', contextComplete:true, available:['accept','acceptForSession','decline'], changes:[{path:'/tmp/file',operation:'update',diff:'@@ -1 +1 @@\n-old\n+new\n'}] } };
   const render = (value: ManagedApproval) => renderToStaticMarkup(<ManagedApprovalCard approval={value} busy={false} onDecide={() => {}} />);

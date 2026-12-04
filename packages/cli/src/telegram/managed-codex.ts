@@ -34,14 +34,19 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
           [{ text: 'Deny all', callback_data: `mc:${approval.id}:decline` }]);
         continue;
       }
-      const text = view.kind === 'command'
+      const baseText = view.kind === 'command'
         ? `AgentMast · Codex command approval\n\nDirectory: ${view.cwd ?? '(unavailable)'}${view.environmentId ? `\nEnvironment: ${view.environmentId}` : ''}\nCommand: ${view.command ?? '(unavailable)'}${view.reason ? `\nReason: ${view.reason}` : ''}${view.network ? `\nNetwork: ${view.network.protocol} · ${view.network.host}` : ''}`
         : `AgentMast · Codex file change approval${view.reason ? `\nReason: ${view.reason}` : ''}\n\n${view.changes.map(change => `${change.movePath ? 'move' : change.operation}: ${change.path}${change.movePath ? ` → ${change.movePath}` : ''}\n${change.diff}`).join('\n')}`;
+      const prefixText = view.kind === 'command' && view.execPolicyPrefix && view.contextComplete
+        ? `\n\nPersistent Codex rule: allow future commands beginning with this exact prefix, across sessions until removed:\n${JSON.stringify(view.execPolicyPrefix)}` : '';
+      const showPrefix = !!prefixText && baseText.length + prefixText.length <= 3500;
+      const text = showPrefix ? baseText + prefixText : baseText;
       const choices = view.available.filter(choice => choice !== 'acceptForSession' && (choice !== 'accept' || view.contextComplete));
       if (text.length > 3500 || !choices.length) continue;
       pending.add(approval.id);
-      publish({ id: approval.id, threadId: approval.threadId, kind: view.kind, hash, sending: false }, text,
-        choices.map(choice => ({ text: choice === 'accept' ? 'Allow once' : choice === 'decline' ? 'Deny' : 'Cancel', callback_data: `mc:${approval.id}:${choice}` })));
+      const buttons = choices.map(choice => ({ text: choice === 'accept' ? 'Allow once' : choice === 'decline' ? 'Deny' : 'Cancel', callback_data: `mc:${approval.id}:${choice}` }));
+      if (showPrefix) buttons.push({ text: 'Allow similar persistently', callback_data: `mc:${approval.id}:prefix` });
+      publish({ id: approval.id, threadId: approval.threadId, kind: view.kind, hash, sending: false }, text, buttons);
     }
     for (const input of snapshot.inputs) {
       if (input.status !== 'pending') continue;
@@ -105,12 +110,12 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
 
   bot.use(async (ctx, next) => {
     const callback = ctx.callbackQuery;
-    const match = callback?.data?.match(/^mc:([\w-]+):(accept|decline|cancel|grant)$/);
+    const match = callback?.data?.match(/^mc:([\w-]+):(accept|decline|cancel|grant|prefix)$/);
     if (match) {
       const entry = entries.get(match[1]);
       const messageId = callback?.message?.message_id;
       const result = entry && available && (entry.kind === 'command' || entry.kind === 'file') && entry.messageId === messageId
-        ? sessions.decideTelegram(entry.threadId, entry.id, match[2], entry.hash)
+        ? sessions.decideTelegram(entry.threadId, entry.id, match[2] === 'prefix' ? 'acceptPrefix' : match[2], entry.hash)
         : entry && available && entry.kind === 'permission' && ((match[2] === 'grant' && entry.confirmId === messageId && entry.selection) || (match[2] === 'decline' && entry.messageId === messageId))
           ? sessions.permissionTelegram(entry.threadId, entry.id, match[2], entry.selection, entry.hash) : 'not_found';
       await ctx.answerCallbackQuery(result === 'submitted' ? 'Submitting decision.' : 'This request is no longer available.');

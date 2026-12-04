@@ -16,6 +16,8 @@ export type CommandReview = Identity & {
   command?: string;
   cwd?: string;
   environmentId?: 'local';
+  /** Exact upstream-offered command prefix, never supplied by a client. */
+  execPolicyPrefix?: string[];
   reason?: string;
   network?: { host: string; protocol: string };
   /** False means even a renderer capable of displaying this view cannot approve. */
@@ -70,6 +72,21 @@ export function parseCommandApproval(params: unknown): CommandReview {
   if (!withinLimit(value)) view.contextComplete = false;
   if (Array.isArray(value.availableDecisions)) {
     view.available = [...new Set(value.availableDecisions.filter((v): v is Choice => typeof v === 'string' && decisions.has(v)))];
+    const prefix = value.proposedExecpolicyAmendment;
+    if (view.contextComplete && !view.network && !!view.cwd && isAbsolute(view.cwd)
+      && [view.command, view.cwd, view.reason].every(part => part === undefined || !/[\p{Cc}\p{Cf}]/u.test(part))
+      && Array.isArray(prefix) && prefix.length > 0 && prefix.length <= 32
+      && prefix.every(part => typeof part === 'string' && part.length > 0 && part.length <= 512 && !/[\p{Cc}\p{Cf}]/u.test(part))
+      && Buffer.byteLength(JSON.stringify(prefix)) <= 2000) {
+      const matches = value.availableDecisions.filter(decision => {
+        const outer = object(decision);
+        if (!outer || Object.keys(outer).length !== 1) return false;
+        const amendment = object(outer.acceptWithExecpolicyAmendment);
+        return !!amendment && Object.keys(amendment).length === 1
+          && JSON.stringify(amendment.execpolicy_amendment) === JSON.stringify(prefix);
+      });
+      if (matches.length === 1) view.execPolicyPrefix = [...prefix];
+    }
   }
   return view;
 }
@@ -78,7 +95,11 @@ export function parseCommandApproval(params: unknown): CommandReview {
  * The presentation proof is produced by a trusted channel adapter, not by a
  * browser or Telegram callback. It must describe this exact, untruncated view.
  */
-export function commandDecision(view: CommandReview, decision: unknown, presented: { complete: boolean; sessionScope: boolean }): { decision: Choice } | undefined {
+export function commandDecision(view: CommandReview, decision: unknown, presented: { complete: boolean; sessionScope: boolean; persistentPrefix?: boolean }): { decision: Choice | { acceptWithExecpolicyAmendment: { execpolicy_amendment: string[] } } } | undefined {
+  if (decision === 'acceptPrefix') {
+    if (!view.contextComplete || !presented.complete || !presented.persistentPrefix || !view.execPolicyPrefix?.length) return;
+    return { decision: { acceptWithExecpolicyAmendment: { execpolicy_amendment: [...view.execPolicyPrefix] } } };
+  }
   if (typeof decision !== 'string' || !view.available.includes(decision as Choice)) return;
   if (decision === 'accept' || decision === 'acceptForSession') {
     if (!view.contextComplete || !presented.complete || (decision === 'acceptForSession' && !presented.sessionScope)) return;

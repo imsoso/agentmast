@@ -624,6 +624,34 @@ if(m.method==='turn/start'){send({method:'turn/started',params:{threadId:'${id}'
   }
 });
 
+it('shows and submits the exact persistent command prefix through Telegram only once', async () => {
+  const { ProxyTelegramSessions } = await import('../codex/proxy-telegram-sessions.js');
+  const { installManagedCodexTelegram } = await import('./managed-codex.js');
+  const { bot, calls, tap } = fixture();
+  const sessions = new ProxyTelegramSessions();
+  const upstream = vi.fn((_message: string) => true);
+  const connection: import('../codex/proxy-transport.js').ProxyConnection = { sendClient: () => true, sendUpstream: upstream, close: () => {} };
+  sessions.attach(connection);
+  const telegram = installManagedCodexTelegram(bot, 41, sessions, () => {});
+  telegram.setAvailable(true);
+  const prefix = ['git', 'status'];
+  const offered = { acceptWithExecpolicyAmendment: { execpolicy_amendment: prefix } };
+  try {
+    connection.onMessage?.('upstream', Buffer.from(JSON.stringify({ id:22, method:'item/commandExecution/requestApproval', params:{ threadId:'thread', turnId:'turn', itemId:'item', kind:'command', command:'git status', cwd:'/workspace', proposedExecpolicyAmendment:prefix, availableDecisions:['accept', offered, 'decline'] } })), false);
+    const approval = sessions.snapshot().approvals[0];
+    await vi.waitFor(() => expect(calls.some(call => call.method === 'sendMessage')).toBe(true));
+    await settled();
+    const sent = calls.find(call => call.method === 'sendMessage')!;
+    expect(sent.payload.text).toContain(JSON.stringify(prefix));
+    expect(sent.payload.text).toContain('across sessions until removed');
+    expect(JSON.stringify(sent.payload.reply_markup)).toContain('Allow similar persistently');
+    await tap(sent.messageId!, `mc:${approval.id}:prefix`);
+    await tap(sent.messageId!, `mc:${approval.id}:prefix`);
+    expect(upstream).toHaveBeenCalledOnce();
+    expect(JSON.parse(upstream.mock.calls[0][0]).result).toEqual({ decision:offered });
+  } finally { telegram.dispose(); connection.onClose?.(); }
+});
+
 it.each(['telegram', 'terminal'] as const)('closes the competing proxied Telegram button when %s wins', async winner => {
   const { ProxyTelegramSessions } = await import('../codex/proxy-telegram-sessions.js');
   const { installManagedCodexTelegram } = await import('./managed-codex.js');

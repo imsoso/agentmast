@@ -113,7 +113,7 @@ export class ProxyTelegramSessions {
   decideTelegram(threadId: string, id: string, decision: string, contextHash: string): string {
     const entry = this.entries.get(id);
     if (!entry || !entry.delivered || entry.approval.status !== 'pending' || entry.approval.threadId !== threadId) return 'not_found';
-    if (!['accept', 'decline', 'cancel'].includes(decision)) return 'invalid';
+    if (!['accept', 'decline', 'cancel', 'acceptPrefix'].includes(decision)) return 'invalid';
     return entry.decide(id, decision, contextHash);
   }
   permissionTelegram(): string { return 'not_found'; }

@@ -27,6 +27,32 @@ describe('Codex approval context', () => {
     }
   });
 
+  it('retains a reusable command prefix only when the exact bounded rule is offered upstream', () => {
+    const prefix = ['git', 'status'];
+    const offered = (value: unknown) => ({ acceptWithExecpolicyAmendment: { execpolicy_amendment: value } });
+    const view = (proposal: unknown, options: unknown[]) => parseCommandApproval({ ...command, proposedExecpolicyAmendment: proposal, availableDecisions: options });
+    expect(view(prefix, ['accept', offered(prefix)]).execPolicyPrefix).toEqual(prefix);
+    expect(view(prefix, ['accept', offered(['git'])]).execPolicyPrefix).toBeUndefined();
+    expect(view(prefix, ['accept']).execPolicyPrefix).toBeUndefined();
+    expect(view(prefix, [offered(prefix), offered(prefix)]).execPolicyPrefix).toBeUndefined();
+    expect(view(['git', 'bad\nline'], [offered(['git', 'bad\nline'])]).execPolicyPrefix).toBeUndefined();
+    expect(view([], [offered([])]).execPolicyPrefix).toBeUndefined();
+    expect(view(prefix, [{ acceptWithExecpolicyAmendment: { execpolicy_amendment: prefix, extra: true } }]).execPolicyPrefix).toBeUndefined();
+    expect(parseCommandApproval({ ...command, environmentId: 'remote', proposedExecpolicyAmendment: prefix, availableDecisions: [offered(prefix)] }).execPolicyPrefix).toBeUndefined();
+    for (const change of [{ command: 'git\nstatus' }, { cwd: 'relative' }, { reason: 'hidden\u202e' }, { networkApprovalContext: { host: 'example.test', protocol: 'https' } }]) {
+      expect(parseCommandApproval({ ...command, ...change, proposedExecpolicyAmendment: prefix, availableDecisions: [offered(prefix)] }).execPolicyPrefix).toBeUndefined();
+    }
+    const review = view(prefix, ['accept', offered(prefix)]);
+    const proof = { ...shown, persistentPrefix: true };
+    const response = commandDecision(review, 'acceptPrefix', proof);
+    expect(response).toEqual({ decision: offered(prefix) });
+    expect(commandDecision(review, 'acceptPrefix', shown)).toBeUndefined();
+    expect(commandDecision(review, 'acceptPrefix', { ...proof, complete: false })).toBeUndefined();
+    expect(commandDecision(review, offered(['git']), proof)).toBeUndefined();
+    if (response && typeof response.decision !== 'string') response.decision.acceptWithExecpolicyAmendment.execpolicy_amendment.push('changed');
+    expect(review.execPolicyPrefix).toEqual(prefix);
+  });
+
   it('disables approval for missing or unrecognized context, while preserving explicit decline', () => {
     for (const change of [
       { command: null }, { cwd: null }, { kind: 'writeStdin' }, { extraPermission: 'unknown' },

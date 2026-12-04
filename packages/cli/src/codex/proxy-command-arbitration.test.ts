@@ -3,7 +3,7 @@ import { attachCommandArbitration } from './proxy-command-arbitration.js';
 import type { ProxyConnection } from './proxy-transport.js';
 
 const request = { id: 42, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread', turnId: 'turn', itemId: 'item', kind: 'command', command: 'pwd', cwd: '/workspace', availableDecisions: ['accept', 'decline'] } };
-function setup(timeoutMs = 120_000) {
+function setup(timeoutMs = 120_000, upstreamRequest: unknown = request) {
   const upstream = vi.fn((_data: string) => true);
   const client = vi.fn((_data: string) => true);
   const close = vi.fn();
@@ -12,7 +12,7 @@ function setup(timeoutMs = 120_000) {
   const connection: ProxyConnection = { sendUpstream: upstream, sendClient: client, close };
   const arbitration = attachCommandArbitration(connection, { publish, changed, timeoutMs });
   const receive = (direction: 'client' | 'upstream', msg: unknown) => connection.onMessage?.(direction, Buffer.from(JSON.stringify(msg)), false);
-  receive('upstream', request);
+  receive('upstream', upstreamRequest);
   const approval = publish.mock.calls[0][0] as { id: string; contextHash: string };
   return { receive, approval, arbitration, connection, upstream, client, close, changed };
 }
@@ -32,6 +32,21 @@ it.each(['terminal', 'remote'] as const)('dispatches one upstream answer when %s
   expect(changed).toHaveBeenCalledWith(approval.id, 'resolved');
   expect(native()).toBe(false);
   expect(remote()).toBe('resolved');
+  expect(upstream).toHaveBeenCalledOnce();
+  connection.onClose?.();
+});
+
+it('submits only the upstream persistent prefix once after a matching review', () => {
+  const prefix = ['git', 'status'];
+  const offered = { acceptWithExecpolicyAmendment: { execpolicy_amendment: prefix } };
+  const { receive, approval, arbitration, connection, upstream } = setup(120_000, {
+    ...request, params: { ...request.params, command:'git status', proposedExecpolicyAmendment:prefix, availableDecisions:['accept', offered, 'decline'] },
+  });
+  expect(arbitration.decide(approval.id, 'acceptPrefix', 'wrong')).toBe('not_found');
+  expect(arbitration.decide(approval.id, 'acceptPrefix', approval.contextHash)).toBe('submitted');
+  expect(JSON.parse(upstream.mock.calls[0][0]).result).toEqual({ decision: offered });
+  expect(receive('client', { id:42, result:{ decision:'decline' } })).toBe(false);
+  expect(arbitration.decide(approval.id, 'acceptPrefix', approval.contextHash)).toBe('submitting');
   expect(upstream).toHaveBeenCalledOnce();
   connection.onClose?.();
 });

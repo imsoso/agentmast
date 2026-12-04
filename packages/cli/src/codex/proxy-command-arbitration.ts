@@ -90,7 +90,7 @@ export function attachCommandArbitration(connection: ProxyConnection, options: {
     decide(id: string, decision: unknown, contextHash: string): string {
       const record = byApproval.get(id);
       if (closed || !record || record.fallback || digest(record.view) !== contextHash) return 'not_found';
-      const result = commandDecision(record.view, decision, { complete: true, sessionScope: false });
+      const result = commandDecision(record.view, decision, { complete: true, sessionScope: false, persistentPrefix: true });
       if (!result) return 'invalid';
       return lifecycle.submit(id, () => {
         if (!connection.sendUpstream(JSON.stringify({ id: record.rpcId, result }))) throw new Error('Upstream disconnected');

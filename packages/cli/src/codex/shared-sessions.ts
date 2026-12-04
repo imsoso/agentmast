@@ -76,7 +76,7 @@ export class SharedSessions {
   constructor(private readonly executable?: string, private readonly home = resolve(process.env.CODEX_HOME || join(homedir(), '.codex'))) {}
 
   snapshot(): { threads: Thread[]; approvals: Approval[]; inputs: Input[] } {
-    return { threads: [...this.threads.values()].map(thread => ({ ...thread, ...(thread.tokens ? { tokens: { ...thread.tokens } } : {}), messages: thread.messages.map(message => ({ ...message })) })), approvals: [...this.approvals.values()].map(approval => ({ ...approval, view: approval.view.kind === 'command' ? { ...approval.view, available: [...approval.view.available] } : approval.view.kind === 'file' ? { ...approval.view, changes: approval.view.changes.map(change => ({ ...change })), available: [...approval.view.available] } : { ...approval.view, choices: approval.view.choices.map(choice => ({ ...choice })), available: [...approval.view.available] } })), inputs: [...this.inputs.values()].map(input => ({ ...input, questions: input.questions.map(question => ({ ...question, options: question.options?.map(option => ({ ...option })) ?? null })) })) };
+    return { threads: [...this.threads.values()].map(thread => ({ ...thread, ...(thread.tokens ? { tokens: { ...thread.tokens } } : {}), messages: thread.messages.map(message => ({ ...message })) })), approvals: [...this.approvals.values()].map(approval => ({ ...approval, view: approval.view.kind === 'command' ? { ...approval.view, available: [...approval.view.available], ...(approval.view.execPolicyPrefix ? { execPolicyPrefix: [...approval.view.execPolicyPrefix] } : {}) } : approval.view.kind === 'file' ? { ...approval.view, changes: approval.view.changes.map(change => ({ ...change })), available: [...approval.view.available] } : { ...approval.view, choices: approval.view.choices.map(choice => ({ ...choice })), available: [...approval.view.available] } })), inputs: [...this.inputs.values()].map(input => ({ ...input, questions: input.questions.map(question => ({ ...question, options: question.options?.map(option => ({ ...option })) ?? null })) })) };
   }
   suppressCodexHook(threadId: string): boolean { return this.threads.has(threadId) || this.hookIds.has(threadId); }
   subscribe(listener: Listener): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
@@ -203,7 +203,7 @@ export class SharedSessions {
     if (approval.view.kind !== 'permission' && (selection !== undefined || scope !== undefined)) return 'invalid';
     const sameContext = typeof contextHash === 'string' && /^[a-f0-9]{64}$/.test(contextHash) && contextHash === approval.contextHash;
     const result = approval.view.kind === 'command'
-      ? commandDecision(approval.view, decision, { complete: true, sessionScope: true })
+      ? commandDecision(approval.view, decision, { complete: true, sessionScope: true, persistentPrefix: sameContext })
       : approval.view.kind === 'permission'
         ? (decision === 'decline' || sameContext ? permissionDecision(approval.view, decision, selection, scope) : undefined)
         : decision === 'decline' && approval.view.available.includes('decline') ? { decision: 'decline' }
@@ -232,9 +232,9 @@ export class SharedSessions {
     const approval = this.approvals.get(id);
     if (!approval || approval.threadId !== threadId || approval.view.kind === 'permission' || !this.server || !this.telegramDelivered.has(id)) return 'not_found';
     const hash = createHash('sha256').update(JSON.stringify(approval.view)).digest('hex');
-    if (hash !== contextHash || !['accept', 'decline', 'cancel'].includes(decision)) return 'invalid';
+    if (hash !== contextHash || !['accept', 'decline', 'cancel', 'acceptPrefix'].includes(decision)) return 'invalid';
     const response = approval.view.kind === 'command'
-      ? commandDecision(approval.view, decision, { complete: true, sessionScope: false })
+      ? commandDecision(approval.view, decision, { complete: true, sessionScope: false, persistentPrefix: true })
       : decision === 'decline' && approval.view.available.includes('decline') ? { decision: 'decline' }
         : decision === 'accept' && approval.view.available.includes('accept') && approval.view.contextComplete && approval.contextHash === hash ? { decision: 'accept' } : undefined;
     if (!response) return 'invalid';
@@ -396,7 +396,8 @@ export class SharedSessions {
     let view: CommandReview;
     try { view = parseCommandApproval(params); } catch { this.server?.close(); return; }
     const approvalId = this.lifecycle.create({ generation: this.generation, requestId: id, threadId: thread.id, turnId: p.turnId }, 120_000, this.webCount ? ['web'] : []);
-    this.approvals.set(approvalId, { id: approvalId, threadId: thread.id, view, status: 'pending' });
+    const contextHash = createHash('sha256').update(JSON.stringify(view)).digest('hex');
+    this.approvals.set(approvalId, { id: approvalId, threadId: thread.id, view, contextHash, status: 'pending' });
     this.changed();
   }
 
