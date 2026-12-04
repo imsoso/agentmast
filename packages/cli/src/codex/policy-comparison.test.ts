@@ -9,8 +9,9 @@ const base: PolicySnapshot = {
 const copy = (): PolicySnapshot => structuredClone(base);
 
 describe('Codex policy snapshot comparison', () => {
-  it('can report equal snapshots but does not authorize managed sessions', () => {
+  it('can report equal snapshots for any valid Codex CLI version without authorizing managed sessions', () => {
     expect(comparePolicySnapshots(base, copy())).toBe('matched-unverified');
+    expect(comparePolicySnapshots({ ...copy(), version: 'codex-cli 0.180.0' }, { ...copy(), version: 'codex-cli 0.180.0' })).toBe('matched-unverified');
   });
   it('detects configuration, administrator requirements and workspace differences', () => {
     const config = copy();

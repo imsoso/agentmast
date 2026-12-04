@@ -34,14 +34,17 @@ it('tracks only owned thread identities and gates web approval on a connected au
   expect(sessions.snapshot().threads[0].status).toBe('disconnected');
 });
 
-it.each([true, false])('only intercepts permission requests for a verified experimental protocol (verified=%s)', verified => {
+it.each([true, false])('only intercepts permission requests for an experimental protocol with complete structure (verified=%s)', verified => {
   const sessions = new ProxyTelegramSessions();
   const upstream = vi.fn((_data: string) => true);
   const connection: ProxyConnection = { sendClient: () => true, sendUpstream: upstream, close: () => {} };
   sessions.attach(connection);
   const receive = (direction: 'client' | 'upstream', message: unknown) => connection.onMessage?.(direction, Buffer.from(JSON.stringify(message)), false);
-  receive('client', { id:1, method:'initialize', params:{ capabilities:{ experimentalApi:true } } });
-  receive('upstream', { id:1, result:{ userAgent:verified ? 'Codex 0.173.0-alpha.4.1' : 'Codex 99.0' } });
+  receive('client', { id:1, method:'initialize', params:{ capabilities:{ experimentalApi:verified } } });
+  receive('upstream', { id:1, result:{ userAgent:'Codex 0.180.0' } });
+  const incomplete = receive('upstream', { id:54, method:'item/permissions/requestApproval', params:{ threadId:'owned', turnId:'turn', itemId:'item', cwd:'/workspace', permissions:{ fileSystem:{ entries:[{ path:{ type:'glob_pattern', pattern:'**' }, access:'read' }] } } } });
+  expect(incomplete).toBeUndefined();
+  expect(sessions.snapshot().approvals).toHaveLength(0);
   const result = receive('upstream', { id:55, method:'item/permissions/requestApproval', params:{ threadId:'owned', turnId:'turn', itemId:'item', cwd:'/workspace', permissions:{ fileSystem:{read:['/workspace/a']} } } });
   if (!verified) { expect(result).toBeUndefined(); expect(sessions.snapshot().approvals).toHaveLength(0); }
   else {

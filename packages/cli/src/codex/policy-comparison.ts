@@ -28,7 +28,7 @@ function canonical(value: unknown, depth = 0): string {
 }
 
 function policy(snapshot: PolicySnapshot): { configRead: unknown; requirementsRead: unknown } | undefined {
-  if (snapshot.version !== 'codex-cli 0.171.0-alpha.13.2' || !snapshot.cwd || !isAbsolute(snapshot.cwd)) return;
+  if (typeof snapshot.version !== 'string' || !/^codex(?:-cli)?\s+\d+\.\d+/.test(snapshot.version) || !snapshot.cwd || !isAbsolute(snapshot.cwd)) return;
   const response = record(snapshot.configRead);
   const config = record(response?.config);
   const requirements = record(snapshot.requirementsRead);

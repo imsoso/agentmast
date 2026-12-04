@@ -81,21 +81,25 @@ describe('Codex app-server transport', () => {
 });
 
 describe('blocking question capability', () => {
-  it('enables only the explicitly tested server version when experimental support is requested', async () => {
-    const known = fixture(server.replace('result: {codexHome: process.env.CODEX_HOME}', "result: {codexHome: process.env.CODEX_HOME, userAgent: 'Codex 0.171.0-alpha.13.2'}"));
-    const client = await CodexAppServer.start({ ...known, experimental:true });
-    expect(client.supportsBlockingQuestions).toBe(true);
-    expect(client.supportsPermissionApprovals).toBe(true);
-    expect(client.supportsExtendedFileApprovals).toBe(false);
-    await client.shutdown();
-    const permissionVersion = fixture(server.replace('result: {codexHome: process.env.CODEX_HOME}', "result: {codexHome: process.env.CODEX_HOME, userAgent: 'Codex 0.173.0-alpha.4.1'}"));
-    const permissionClient = await CodexAppServer.start({ ...permissionVersion, experimental:true });
-    expect(permissionClient.supportsPermissionApprovals).toBe(true);
-    expect(permissionClient.supportsBlockingQuestions).toBe(true);
-    expect(permissionClient.supportsFileApprovals).toBe(true);
-    expect(permissionClient.supportsExtendedFileApprovals).toBe(true);
-    await permissionClient.shutdown();
-    const unknown = await CodexAppServer.start({ ...fixture(server), experimental:true });
+  it('enables protocol capabilities from experimental negotiation regardless of release tag', async () => {
+    for (const userAgent of ['Codex 0.171.0-alpha.13.2', 'Codex 0.173.0-alpha.4.1', 'Codex 0.180.0']) {
+      const serverScript = fixture(server.replace('result: {codexHome: process.env.CODEX_HOME}', `result: {codexHome: process.env.CODEX_HOME, userAgent: ${JSON.stringify(userAgent)}}`));
+      const client = await CodexAppServer.start({ ...serverScript, experimental: true });
+      expect(client.supportsBlockingQuestions).toBe(true);
+      expect(client.supportsPermissionApprovals).toBe(true);
+      expect(client.supportsFileApprovals).toBe(true);
+      expect(client.supportsExtendedFileApprovals).toBe(true);
+      expect(client.supportsPermissionSession).toBe(true);
+      await client.shutdown();
+      const standard = await CodexAppServer.start({ ...serverScript, experimental: false });
+      expect(standard.supportsBlockingQuestions).toBe(false);
+      expect(standard.supportsPermissionApprovals).toBe(false);
+      expect(standard.supportsFileApprovals).toBe(false);
+      expect(standard.supportsExtendedFileApprovals).toBe(false);
+      expect(standard.supportsPermissionSession).toBe(false);
+      await standard.shutdown();
+    }
+    const unknown = await CodexAppServer.start({ ...fixture(server), experimental: true });
     expect(unknown.supportsBlockingQuestions).toBe(false);
     expect(unknown.supportsPermissionApprovals).toBe(false);
     expect(unknown.supportsExtendedFileApprovals).toBe(false);

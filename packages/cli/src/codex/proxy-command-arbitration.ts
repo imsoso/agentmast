@@ -57,8 +57,9 @@ export function attachCommandArbitration(connection: ProxyConnection, options: {
     }
     if (direction === 'upstream' && initializeId !== undefined && msg.id === initializeId && object(msg.result)) {
       const agent = msg.result.userAgent;
-      verifiedPermissions = experimental && typeof agent === 'string' && /(?:^|[^a-zA-Z0-9.-])(?:0\.171\.0-alpha\.13\.2|0\.173\.0-alpha\.4\.1)(?:$|[^a-zA-Z0-9.-])/.test(agent);
-      verifiedPermissionSession = experimental && typeof agent === 'string' && /(?:^|[^a-zA-Z0-9.-])0\.173\.0-alpha\.4\.1(?:$|[^a-zA-Z0-9.-])/.test(agent);
+      const capable = experimental && typeof agent === 'string' && agent.trim().length > 0;
+      verifiedPermissions = capable;
+      verifiedPermissionSession = capable;
       initializeId = undefined;
     }
     if (direction === 'upstream' && (msg.method === 'item/commandExecution/requestApproval' || (verifiedPermissions && msg.method === 'item/permissions/requestApproval')) && rpcId(msg.id)) {
