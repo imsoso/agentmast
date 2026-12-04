@@ -180,7 +180,7 @@ export function installTelegramApprovals(
     const applied = inputs?.resolve(id);
     await ctx.answerCallbackQuery(applied ? 'Continue in Claude Code.' : 'This question is no longer pending.');
   });
-  bot.callbackQuery(/^a:([\w-]+):(approve|reject|reply|defer)$/, async ctx => {
+  bot.callbackQuery(/^a:([\w-]+):(approve|reject|reply|defer|s[0-7])$/, async ctx => {
     const [, approvalId, action] = ctx.match;
     const target = pending.get(approvalId);
     const request = bus.getApproval(approvalId);
@@ -201,8 +201,10 @@ export function installTelegramApprovals(
         if (pending.has(approvalId)) replies.set(prompt.message_id, approvalId);
       }
     } else {
-      const decision = action === 'approve' ? 'approve' : action === 'defer' ? 'defer' : 'reject';
-      const applied = bus.decide({ approvalId, action: decision, by: 'telegram' });
+      const suggestion = action.startsWith('s') ? request.permissionSuggestions?.[Number(action.slice(1))] : undefined;
+      if (action.startsWith('s') && !suggestion) { await ctx.answerCallbackQuery('This approval is no longer available here.'); return; }
+      const decision = action === 'approve' || suggestion ? 'approve' : action === 'defer' ? 'defer' : 'reject';
+      const applied = bus.decide({ approvalId, action: decision, by: 'telegram', ...(suggestion ? { suggestionId:suggestion.id } : {}) });
       await ctx.answerCallbackQuery(applied ? (decision === 'approve' ? 'Approved' : decision === 'defer' ? 'Continue in the original client.' : 'Rejected') : 'This approval is no longer pending.');
     }
   });

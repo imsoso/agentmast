@@ -279,7 +279,7 @@ hook 输入里的公共字段：`session_id`、`transcript_path`、`cwd`、`hook
 
 | 决定 | stdout |
 |---|---|
-| approve | `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`（后续待透传 `permission_suggestions` → `updatedPermissions` 以覆盖同类/会话级放行，见 §9） |
+| approve | `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`；若用户明确选择了已展示的原生权限建议，则附带与原请求匹配的 `updatedPermissions`。未知或不完整的建议不开放远程选择。 |
 | reject | `decision: {"behavior":"deny","message":"Rejected in AgentMast."}` |
 | reply | `decision: {"behavior":"deny","message":"<用户输入的反馈>"}` |
 | defer / 超时 / 无可用通道 / daemon 不在线 | **不输出，exit 0**，交回客户端原生权限弹窗 |

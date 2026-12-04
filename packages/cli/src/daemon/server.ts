@@ -14,6 +14,7 @@ import { OperatorBootstrap } from '../codex/operator-bootstrap.js';
 import type { OperatorCredentials } from '../codex/operator-credentials.js';
 import type { SharedSessions } from '../codex/shared-sessions.js';
 import type { ProxyTelegramSessions } from '../codex/proxy-telegram-sessions.js';
+import { permissionSuggestions } from '../adapters/permission-suggestions.js';
 
 export interface ServerOptions {
   bus: Bus;
@@ -84,9 +85,13 @@ async function readJson<T>(req: IncomingMessage, limit = 1_000_000): Promise<T> 
   return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as T;
 }
 
-function readDecision(approvalId: unknown, value: unknown): Pick<Decision, 'approvalId' | 'action' | 'text'> | undefined {
+function readDecision(approvalId: unknown, value: unknown): Pick<Decision, 'approvalId' | 'action' | 'text' | 'suggestionId'> | undefined {
   if (typeof approvalId !== 'string' || !approvalId || !value || typeof value !== 'object') return;
-  const { action, text } = value as Record<string, unknown>;
+  const { action, text, suggestionId } = value as Record<string, unknown>;
+  if (suggestionId !== undefined) {
+    if (action !== 'approve' || typeof suggestionId !== 'string' || !/^[a-f0-9]{64}$/.test(suggestionId)) return;
+    return { approvalId, action, suggestionId };
+  }
   if (action === 'approve' || action === 'reject' || action === 'defer') return { approvalId, action };
   if (action === 'reply' && typeof text === 'string' && text.length <= MAX_APPROVAL_REPLY_LENGTH && text.trim()) {
     return { approvalId, action, text: text.trim() };
@@ -344,6 +349,14 @@ export function startServer(opts: ServerOptions) {
       const title = typeof body.title === 'string' ? body.title : undefined;
       const cwd = typeof body.cwd === 'string' ? body.cwd : undefined;
       const origin = body.origin === 'codex' || body.origin === 'zcode' || body.origin === 'claude-code' ? body.origin : undefined;
+      const suggestions = (origin === 'claude-code' || origin === 'zcode') && Array.isArray(body.permissionSuggestions) && body.permissionSuggestions.length <= 8
+        ? body.permissionSuggestions.flatMap(candidate => {
+          try {
+            if (!candidate || typeof candidate.display !== 'string') return [];
+            const [parsed] = permissionSuggestions([JSON.parse(candidate.display)]);
+            return parsed?.id === candidate.id && parsed.display === candidate.display ? [parsed] : [];
+          } catch { return []; }
+        }) : [];
       if (origin && bus.mode !== 'live') return send(res, 204);
       if (res.destroyed) return;
       const showNativePrompt = (kind: NonNullable<ApprovalRequest['origin']>) => {
@@ -364,7 +377,7 @@ export function startServer(opts: ServerOptions) {
         }
         if (origin) routing.track(id);
         const decision = bus.requestApproval({
-          id, sessionId, summary, detail, origin, timeoutSec, title, cwd,
+          id, sessionId, summary, detail, origin, timeoutSec, title, cwd, ...(suggestions.length ? { permissionSuggestions: suggestions } : {}),
           risk: origin ? 'unrated' : body.risk === 'low' || body.risk === 'high' ? body.risk : 'medium',
           turnId: typeof body.turnId === 'string' ? body.turnId : undefined,
         }, tool);

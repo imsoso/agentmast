@@ -9,7 +9,7 @@ import type { InputRequests } from './input-requests.js';
 
 type Post = (url: string, body: unknown, headers?: Record<string, string>) => Promise<{ status: number; body?: string }>;
 
-async function withLiveServer(test: (bus: Bus, post: Post, routing: ApprovalRouting, inputs: InputRequests) => Promise<void>, sharedSessions?: import('../codex/shared-sessions.js').SharedSessions, openCodexBridge?: () => Promise<{ url: string; token: string }>) {
+async function withLiveServer(test: (bus: Bus, post: Post, routing: ApprovalRouting, inputs: InputRequests) => Promise<void>, sharedSessions?: import('../codex/shared-sessions.js').SharedSessions, openCodexBridge?: () => Promise<{ url: string; token: string }>, operatorCredentials?: import('../codex/operator-credentials.js').OperatorCredentials) {
   const host = '127.0.0.1:17788';
   const token = 'test-token';
   const bus = new Bus({ mode: 'live' });
@@ -39,7 +39,7 @@ async function withLiveServer(test: (bus: Bus, post: Post, routing: ApprovalRout
 
   let stop: (() => void) | undefined;
   try {
-    const server = await startServer({ bus, port: 17788, token, approvalTimeoutSec: 30, sharedSessions, openCodexBridge });
+    const server = await startServer({ bus, port: 17788, token, approvalTimeoutSec: 30, sharedSessions, openCodexBridge, operatorCredentials });
     stop = server.close;
     await test(bus, post, server.routing, server.inputs);
   } finally {
@@ -129,6 +129,25 @@ it('routes a Claude Code permission to the web and defers when no receiver is av
     expect(bus.decide({ approvalId: approval.id, action: 'reject', by: 'web' })).toBe(true);
     expect(JSON.parse((await pending).body!)).toMatchObject({ action: 'reject', by: 'web' });
   });
+});
+
+it('preserves only a valid upstream permission update and returns the selected identifier', async () => {
+  const { permissionSuggestions } = await import('../adapters/permission-suggestions.js');
+  const { nativePermissionOutput } = await import('../adapters/native-approval.js');
+  const update = {type:'addRules',rules:[{toolName:'Bash',ruleContent:'npm test:*'}],behavior:'allow',destination:'session'};
+  const [suggestion] = permissionSuggestions([update]);
+  await withLiveServer(async (bus, post, routing) => {
+    routing.setWebAvailable(true);
+    const pending = post('/api/approvals', {sessionId:'claude',origin:'claude-code',summary:'Permission',detail:{tool:'Bash',command:'npm test'},permissionSuggestions:[suggestion,{...suggestion,display:'{}'}]});
+    await expect.poll(() => bus.snapshot().approvals).toHaveLength(1);
+    const approval = bus.snapshot().approvals[0];
+    expect(approval.permissionSuggestions).toEqual([suggestion]);
+    const headers = {'x-agentmast-operator-token':'operator',origin:'http://127.0.0.1:17788'};
+    expect((await post(`/api/approvals/${approval.id}/decide`, {action:'approve',suggestionId:'0'.repeat(64)}, headers)).status).toBe(404);
+    expect((await post(`/api/approvals/${approval.id}/decide`, {action:'approve',suggestionId:suggestion.id}, headers)).status).toBe(200);
+    const response = JSON.parse((await pending).body!);
+    expect(nativePermissionOutput(response,{permission_suggestions:[update]})).toEqual({hookSpecificOutput:{hookEventName:'PermissionRequest',decision:{behavior:'allow',updatedPermissions:[update]}}});
+  }, undefined, undefined, {verify:(token: unknown) => token === 'operator'} as unknown as import('../codex/operator-credentials.js').OperatorCredentials);
 });
 
 it('returns to the native prompt without creating a remote approval when no receiver is available', async () => {

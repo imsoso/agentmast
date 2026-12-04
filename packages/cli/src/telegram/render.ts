@@ -1,4 +1,4 @@
-import type { ApprovalRequest, Decision } from '@agentdeck/shared';
+import { describePermissionSuggestion, type ApprovalRequest, type Decision } from '@agentdeck/shared';
 
 export const MESSAGE_BUDGET = 3700;
 
@@ -11,6 +11,8 @@ export interface TelegramApproval {
 
 export function approvalText(approval: ApprovalRequest): string | undefined {
   const { detail } = approval;
+  const suggestions = approval.permissionSuggestions?.map((suggestion, index) => `Suggested permission update ${index + 1}: ${describePermissionSuggestion(suggestion.display)}\n${suggestion.display}`).join('\n\n');
+  const addSuggestions = (text: string) => suggestions ? `${text}\n\n${suggestions}` : text;
   if (approval.origin === 'zcode') {
     // Only a read with a bounded, explicit path can be reviewed from Telegram.
     if (detail.tool !== 'Read' || typeof detail.filePath !== 'string' || !detail.filePath.trim()
@@ -20,13 +22,13 @@ export function approvalText(approval: ApprovalRequest): string | undefined {
       if (!context || typeof context !== 'object' || Array.isArray(context)
         || Object.keys(context).some(key => key !== 'file_path')) return;
     } catch { return; }
-    return `NATIVE · ZCode permission request\nRead\n${detail.filePath}`;
+    return addSuggestions(`NATIVE · ZCode permission request\nRead\n${detail.filePath}`);
   }
   if (approval.origin === 'claude-code') {
     // Avoid transmitting file contents or unreviewed tool arguments in chat.
     if (detail.tool !== 'Bash' || !detail.command || detail.context || detail.diffPreview
       || detail.command.length > 1000 || /[\p{Cc}\p{Cf}]/u.test(detail.command)) return;
-    return `NATIVE · Claude Code permission request\nBash\n${detail.command}`;
+    return addSuggestions(`NATIVE · Claude Code permission request\nBash\n${detail.command}`);
   }
   return [
     `${approval.origin ? 'NATIVE' : approval.risk.toUpperCase()} · ${approval.summary}`,
@@ -55,12 +57,13 @@ export function renderApprovals(header: string, items: TelegramApproval[]) {
     text: [header, ...text].join('\n\n'),
     reply_markup: {
       inline_keyboard: items.filter(item => item.actionable && !item.decision)
-        .map(({ request }) => [
+        .flatMap(({ request }) => [[
           { text: 'Approve', callback_data: `a:${request.id}:approve` },
+          ...(request.permissionSuggestions?.length ? [{ text:'Approve update 1', callback_data:`a:${request.id}:s0` }] : []),
           { text: 'Reject', callback_data: `a:${request.id}:reject` },
           { text: 'Reply', callback_data: `a:${request.id}:reply` },
           ...(request.origin ? [{ text: `Use ${request.origin === 'zcode' ? 'ZCode' : request.origin === 'claude-code' ? 'Claude Code' : 'Codex'}`, callback_data: `a:${request.id}:defer` }] : []),
-        ]),
+        ], ...(request.permissionSuggestions ?? []).slice(1).map((_suggestion, index) => [{ text:`Approve update ${index + 2}`, callback_data:`a:${request.id}:s${index + 1}` }])]),
     },
     link_preview_options: { is_disabled: true } as const,
   };

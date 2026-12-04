@@ -156,6 +156,7 @@ export class Bus {
       risk: req.risk,
       ruleId: req.ruleId,
       origin: req.origin,
+      permissionSuggestions: req.permissionSuggestions,
       summary: req.summary,
       detail: req.detail,
       createdAt: now,
@@ -185,6 +186,7 @@ export class Bus {
   decide(d: Decision): boolean {
     const p = this.approvals.get(d.approvalId);
     if (!p || (d.action === 'defer' && (!p.req.origin || (d.by !== 'web' && d.by !== 'telegram' && d.by !== 'unavailable')))) return false;
+    if (d.suggestionId !== undefined && (d.action !== 'approve' || (d.by !== 'web' && d.by !== 'telegram') || !p.req.permissionSuggestions?.some(suggestion => suggestion.id === d.suggestionId))) return false;
     const resolvedAt = Date.now();
     if ((d.by === 'web' || d.by === 'telegram' || d.by === 'replay') && resolvedAt >= p.req.expiresAt) {
       this.decide({ approvalId: d.approvalId, action: 'reject', by: 'timeout' });

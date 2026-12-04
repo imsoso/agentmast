@@ -9,7 +9,7 @@
   1. 一张本地看板 + Telegram 统一接管 4 个平台（Claude Code、Codex、ZCode、Antigravity）工作流；**不自建 `PreToolUse` 正则拦截器抢跑原生自动审批**，先跑各端原生沙箱与自动审核（如 Codex `Approve for me`），真正要人类拍板时才接管，并覆盖单次、会话级与「批准类似请求」。
   2. **彻底禁止网页端「手动敲配对码（`agentmast pair`）+ 手动填 `cwd` 路径新建会话 + 手动选/输 `threadId` 勾选 Resume + 网页聊天输入框」**：实操验证确认这套交互不可用。会话必须永远从用户原本的终端 / IDE 发起，看板体验必须是 **0 手动配对、0 填路径、0 输 Session ID**。
 - **四平台当前进度与首要改造**：
-  - **Claude Code / ZCode**：已实现终端/桌面零感发起 + `PermissionRequest` Hook 接管（待补 `permission_suggestions` → `updatedPermissions` 同类授权与 TG 工具覆盖面）。
+  - **Claude Code / ZCode**：已实现终端/桌面零感发起 + `PermissionRequest` Hook 接管；网页与 Telegram 可选择完整展示的原生权限建议并通过 `updatedPermissions` 原样回传，未知授权范围只能在原客户端选择。真实客户端验收及 TG 工具覆盖面仍待补。
   - **Codex（P0 双向门禁和 P0-2 已完成）**：`agentmast codex` 通过 daemon 串联代理保留原生 TUI；单次命令审批可由终端、鉴权网页或 Telegram 抢先处理。真实终端/TG 双向测试、原生 `resume` 与看板断线回退已验证，独立 Codex Desktop 当前会话并行可用。网页建会话、恢复、聊天及手动配对已移除；`agentmast up` / `agentmast open` 通过一次性票据自动授予 30 分钟网页凭据。代理会话已通过 `Bus` 发布状态并复用统一 `ApprovalList`；未知或上下文不完整的审批仍回原客户端。
   - **Antigravity**：Hook 已接入活动与 transcript Token 观测；人工审批待实现串联仲裁代理 `agentmast acp-proxy`（首期验证 IDE 与远程渠道并存时仅向 `agy acp` 回传一次原始 `optionId`，`allow_always` 生效范围单列验收，不在网页做新建或加载会话表单）。
 - **接手首要待办**：P0 收敛与审批卡片字体调整已完成；P1 Codex 持久命令前缀、命令 / 主机会话授权及权限会话范围已实现，隔离真实 app-server 已验证前缀的跨会话范围和权限的跨轮范围。权限会话范围仅对已实测的 0.173.0-alpha.4.1 开放。继续按 [四平台统一看板与同类授权改造待办](./roadmap.md#四平台统一看板与同类授权改造待办) 推进。

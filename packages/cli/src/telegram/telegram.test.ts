@@ -157,6 +157,28 @@ describe('Telegram approvals', () => {
     }
   });
 
+  it.each(['claude-code', 'zcode'] as const)('displays and approves only the selected original %s permission update', async origin => {
+    const { permissionSuggestions } = await import('../adapters/permission-suggestions.js');
+    const { bot, calls, tap } = fixture();
+    const bus = new Bus({ mode:'live' });
+    const dispose = installTelegramApprovals(bot, { token, chatId:41, userId:41 }, bus, () => {});
+    const update = {type:'addRules',rules:[{toolName:origin === 'zcode' ? 'Read' : 'Bash',ruleContent:origin === 'zcode' ? '/workspace/a' : 'npm test:*'}],behavior:'allow',destination:'session'};
+    const [suggestion] = permissionSuggestions([update]);
+    try {
+      const pending = bus.requestApproval({id:'native-suggestion',sessionId:'session',origin,risk:'unrated',summary:'Permission request',detail:origin === 'zcode' ? {tool:'Read',filePath:'/workspace/a'} : {tool:'Bash',command:'npm test'},permissionSuggestions:[suggestion]});
+      await settled();
+      const sent = calls.find(call => call.method === 'sendMessage')!;
+      expect(sent.payload.text).toContain(suggestion.display);
+      expect(JSON.stringify(sent.payload.reply_markup)).toContain('Approve update 1');
+      await tap(sent.messageId!, 'a:native-suggestion:s1');
+      expect(bus.snapshot().approvals).toHaveLength(1);
+      await tap(sent.messageId!, 'a:native-suggestion:s0');
+      await expect(pending).resolves.toMatchObject({action:'approve',by:'telegram',suggestionId:suggestion.id});
+      await tap(sent.messageId!, 'a:native-suggestion:s0');
+      expect(bus.snapshot().approvals).toHaveLength(0);
+    } finally { bus.reset(); dispose(); }
+  });
+
   it('routes only replies to the specific ForceReply prompt', async () => {
     const { bot, calls, tap, reply } = fixture();
     const bus = new Bus({ mode: 'live' });

@@ -48,6 +48,14 @@ it('publishes a bounded reply preview without logging it or changing session act
 });
 
 describe('live approval lifecycle', () => {
+  it('rejects invented permission update identifiers without resolving the request', async () => {
+    const bus = new Bus({mode:'live'});
+    const pending = bus.requestApproval({id:'a',sessionId:'s',origin:'claude-code',risk:'unrated',summary:'Permission',detail:{tool:'Bash',command:'pwd'},permissionSuggestions:[{id:'allowed',display:'{}'}]});
+    expect(bus.decide({approvalId:'a',action:'approve',by:'web',suggestionId:'forged'})).toBe(false);
+    expect(bus.decide({approvalId:'a',action:'reject',by:'web',suggestionId:'allowed'})).toBe(false);
+    expect(bus.decide({approvalId:'a',action:'approve',by:'web',suggestionId:'allowed'})).toBe(true);
+    await expect(pending).resolves.toMatchObject({suggestionId:'allowed'});
+  });
   it('uses the first response for each independent approval', async () => {
     const bus = new Bus({ mode: 'live' });
     const first = createApproval(bus, 'first');

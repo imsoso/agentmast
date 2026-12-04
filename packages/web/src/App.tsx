@@ -71,7 +71,7 @@ export function App() {
     return () => window.removeEventListener('keydown', key);
   }, [demo, restart, togglePhone]);
 
-  const decide: OnDecide = (approvalId, action, text) => send({ type: 'decide', decision: { approvalId, action, text } });
+  const decide: OnDecide = (approvalId, action, text, suggestionId) => send({ type: 'decide', decision: { approvalId, action, text, suggestionId } });
   const decideFromPhone = (approvalId: string, action: DecisionAction, text?: string) =>
     send({ type: 'decide', source: 'phone_mock', decision: { approvalId, action, text } });
 

@@ -28,3 +28,11 @@ it('renders a managed command with the same compact visual hierarchy and complet
   expect(html).toContain('printf test');
   expect(html).toContain('Allow once');
 });
+
+it('shows each native update with its precise destination and complete rule', () => {
+  const approval = { ...request('native', 1), origin:'claude-code' as const, permissionSuggestions:[{id:'hash',display:JSON.stringify({type:'addRules',rules:[{toolName:'Bash',ruleContent:'npm test:*'}],behavior:'allow',destination:'session'})}] };
+  const html = renderToStaticMarkup(<ApprovalList approvals={[approval]} connected onDecide={() => {}} />);
+  expect(html).toContain('Add permission rules · current session only');
+  expect(html).toContain('npm test:*');
+  expect(html).toContain('Approve update 1');
+});

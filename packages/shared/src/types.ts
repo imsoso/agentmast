@@ -89,6 +89,7 @@ export interface ApprovalRequest {
   summary: string;
   ruleId?: string;
   origin?: 'codex' | 'zcode' | 'claude-code';
+  permissionSuggestions?: Array<{ id: string; display: string }>;
   detail: { tool: string; command?: string; filePath?: string; diffPreview?: string; context?: string; description?: string };
 }
 
@@ -114,6 +115,7 @@ export interface Decision {
   approvalId: string;
   action: DecisionAction;
   text?: string;
+  suggestionId?: string;
   by: 'web' | 'telegram' | 'timeout' | 'session_end' | 'cancelled' | 'unavailable' | 'replay';
   resolvedAt?: number;
 }
@@ -160,6 +162,6 @@ export type ServerMessage =
 /** clients -> daemon */
 export type ClientMessage =
   | { type: 'answer_input'; id: string; answers?: string[] }
-  | { type: 'decide'; decision: Pick<Decision, 'approvalId' | 'action' | 'text'>; source?: 'phone_mock' }
+  | { type: 'decide'; decision: Pick<Decision, 'approvalId' | 'action' | 'text' | 'suggestionId'>; source?: 'phone_mock' }
   | { type: 'hello'; role: 'web' | 'pty'; supportsInput?: boolean; operatorToken?: string }
   | { type: 'demo_restart' };

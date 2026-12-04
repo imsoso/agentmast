@@ -1,11 +1,11 @@
 import { useEffect, useId, useState } from 'react';
-import { MAX_APPROVAL_REPLY_LENGTH, type ApprovalRequest, type DecisionAction } from '@agentdeck/shared';
+import { describePermissionSuggestion, MAX_APPROVAL_REPLY_LENGTH, type ApprovalRequest, type DecisionAction } from '@agentdeck/shared';
 import { KIND_LABEL, RISK_STYLE } from '../format';
 import { approvalShortcut } from '../approval-shortcuts';
 import { Icon } from './Icon';
 import { ManagedApprovalCard, type ManagedApproval } from './ManagedApproval';
 
-export type OnDecide = (id: string, action: DecisionAction, text?: string) => void;
+export type OnDecide = (id: string, action: DecisionAction, text?: string, suggestionId?: string) => void;
 
 const approvalAnchor = (id: string) => `approval-${id}`;
 
@@ -50,20 +50,25 @@ function ApprovalItem({ approval, connected, onDecide, shortcutActive }: {
       {approval.detail.description && <p className="mt-2 break-words text-xs text-zinc-300">{approval.detail.description}</p>}
       <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-xs leading-5 text-zinc-300"><code>{approval.detail.diffPreview && native ? approval.detail.diffPreview : detail}</code></pre>
       {approval.detail.context && (
-        <details className="mt-2 rounded-md border border-zinc-700/70 px-2.5 py-1.5 text-xs text-zinc-300">
+        <details open={!!approval.permissionSuggestions?.length} className="mt-2 rounded-md border border-zinc-700/70 px-2.5 py-1.5 text-xs text-zinc-300">
           <summary className="cursor-pointer">{approval.detail.command || approval.detail.diffPreview ? 'Additional request details' : 'Tool arguments'}</summary>
           <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono">{approval.detail.context}</pre>
         </details>
       )}
+      {approval.permissionSuggestions?.map((suggestion, index) => <div key={suggestion.id} className="mt-2 rounded-md border border-zinc-700/70 p-2 text-xs text-zinc-300">
+        <p>Suggested permission update {index + 1}: {describePermissionSuggestion(suggestion.display)}</p>
+        <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono">{suggestion.display}</pre>
+      </div>)}
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" disabled={!connected} className="deck-button deck-button-approve" aria-keyshortcuts={shortcutActive && connected ? '1' : undefined} onClick={() => onDecide(approval.id, 'approve')}>{badge(1)} Approve</button>
+        {approval.permissionSuggestions?.map((suggestion, index) => <button key={suggestion.id} type="button" disabled={!connected} className="deck-button" onClick={() => onDecide(approval.id, 'approve', undefined, suggestion.id)}>Approve update {index + 1}</button>)}
         <button type="button" disabled={!connected} className="deck-button" aria-keyshortcuts={shortcutActive && connected ? '2' : undefined} onClick={() => onDecide(approval.id, 'reject')}>{badge(2)} Reject</button>
         <button type="button" disabled={!connected} className="deck-button" aria-keyshortcuts={shortcutActive && connected ? '3' : undefined} aria-expanded={replying} onClick={() => setReplying(value => !value)}>
           {badge(3)} <Icon name="reply" className="size-3.5" /> Reply
         </button>
         {native && <button type="button" disabled={!connected} className="deck-button" aria-keyshortcuts={shortcutActive && connected ? '4' : undefined} onClick={() => onDecide(approval.id, 'defer')}>{badge(4)} Use {native}</button>}
       </div>
-      {native && <p className="mt-2 text-xs text-zinc-400">To choose a broader permission scope, select Use {native} and check the options available there.</p>}
+      {native && <p className="mt-2 text-xs text-zinc-400">For other permission options, select Use {native}.</p>}
       {replying && (
         <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={event => {
           event.preventDefault();

@@ -1,5 +1,6 @@
 import { MAX_APPROVAL_REPLY_LENGTH, type AgentEvent, type ApprovalRequest } from '@agentdeck/shared';
 import { MAX_NATIVE_APPROVAL_INPUT_BYTES } from '../approval-limits.js';
+import { permissionSuggestions } from './permission-suggestions.js';
 
 export function nativeApproval(event: AgentEvent, payload: unknown) {
   const origin = event.kind;
@@ -28,19 +29,23 @@ export function nativeApproval(event: AgentEvent, payload: unknown) {
     context.command = command;
   }
   if (Object.keys(context).length) detail.context = JSON.stringify(context, null, 2);
+  const suggestions = origin === 'claude-code' || origin === 'zcode' ? permissionSuggestions(data.permission_suggestions ?? data.permissionSuggestions) : [];
   return {
     sessionId: event.sessionId, turnId: event.turnId, cwd: event.cwd, title: event.title,
     origin, risk: 'unrated' as const, summary: origin === 'zcode' ? 'ZCode permission request' : origin === 'claude-code' ? 'Claude Code permission request' : 'Codex permission request',
-    detail, tool: event.tool,
+    detail, tool: event.tool, ...(suggestions.length ? { permissionSuggestions: suggestions } : {}),
   };
 }
 
-export function nativePermissionOutput(value: unknown) {
+export function nativePermissionOutput(value: unknown, payload?: unknown) {
   if (!value || typeof value !== 'object') return;
-  const { approvalId, action, by, text } = value as Record<string, unknown>;
+  const { approvalId, action, by, text, suggestionId } = value as Record<string, unknown>;
   if (typeof approvalId !== 'string' || !approvalId || (by !== 'web' && by !== 'telegram')) return;
   const reply = typeof text === 'string' && text.length <= MAX_APPROVAL_REPLY_LENGTH ? text.trim() : '';
-  const decision = action === 'approve' ? { behavior: 'allow' }
+  const original = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {};
+  const matched = typeof suggestionId === 'string' ? permissionSuggestions(original.permission_suggestions ?? original.permissionSuggestions).find(suggestion => suggestion.id === suggestionId) : undefined;
+  if (suggestionId !== undefined && (action !== 'approve' || !matched)) return;
+  const decision = action === 'approve' ? { behavior: 'allow', ...(matched ? { updatedPermissions: [JSON.parse(matched.display)] } : {}) }
     : action === 'reject' ? { behavior: 'deny', message: 'Rejected in AgentMast.' }
     : action === 'reply' && reply ? { behavior: 'deny', message: reply }
     : undefined;

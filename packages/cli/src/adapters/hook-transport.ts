@@ -103,7 +103,7 @@ export async function runHook([source, providerArgument, mode]: readonly string[
         const response = await post('/api/approvals', zcodeTool ? { ...approval, zcodeTool } : approval);
         if (response?.status === 204) return;
         if (response?.status === 200) {
-          const output = nativePermissionOutput(JSON.parse(response.body));
+          const output = nativePermissionOutput(JSON.parse(response.body), payload);
           if (output) {
             process.stdout.write(JSON.stringify(output) + '\n');
             return;
