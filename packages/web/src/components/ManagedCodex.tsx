@@ -2,13 +2,14 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ManagedQuestions, type ManagedInput } from './ManagedQuestions';
 import { ManagedApprovalCard, type ManagedApproval } from './ManagedApproval';
+import { connectManaged } from '../managed-connection';
 
 type Message = { role: 'user' | 'assistant'; text: string };
 type Thread = { id: string; cwd: string; status: 'open' | 'running' | 'disconnected'; result?: string; notice?: string; messages: Message[] };
 
 type Snapshot = { threads: Thread[]; approvals: ManagedApproval[]; inputs: ManagedInput[] };
 
-export function ManagedCodex({ token, onConnectionChange, cards }: { token: string; onConnectionChange: (connected: boolean) => void; cards: Record<string, string> }) {
+export function ManagedCodex({ token, onConnectionChange, cards, layoutKey }: { token: string; onConnectionChange: (connected: boolean) => void; cards: Record<string, string>; layoutKey: string }) {
   const [connected, setConnected] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot>({ threads: [], approvals: [], inputs: [] });
   const [cwd, setCwd] = useState('');
@@ -30,27 +31,25 @@ export function ManagedCodex({ token, onConnectionChange, cards }: { token: stri
       if (target) next[threadId] = target;
     }
     setTargets(next);
-  }, [cardMapping]);
+  }, [cardMapping, layoutKey]);
 
   useEffect(() => {
     if (!token) return;
-    let disposed = false;
-    const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
-    const ws = new WebSocket(`${protocol}://${location.host}/managed/ws`);
-    ws.onopen = () => ws.send(JSON.stringify({ type: 'authenticate', token, supportsApprovals: true, supportsInput: true }));
-    ws.onmessage = event => {
-      try {
-        const message = JSON.parse(event.data);
-        if (!disposed && message.type === 'snapshot' && Array.isArray(message.threads) && Array.isArray(message.approvals)) {
-          setSnapshot({ threads: message.threads, approvals: message.approvals, inputs: Array.isArray(message.inputs) ? message.inputs : [] });
-          setConnected(true);
-          onConnectionChange(true);
-          setError('');
-        }
-      } catch { if (!disposed) setError('Invalid response from daemon.'); }
-    };
-    ws.onclose = () => { if (!disposed) { setConnected(false); onConnectionChange(false); setSnapshot({ threads: [], approvals: [], inputs: [] }); setError('Connection closed. Check the operator credential and reconnect.'); } };
-    return () => { disposed = true; ws.close(); };
+    return connectManaged(token, {
+      snapshot: value => {
+        setSnapshot(value as Snapshot);
+        setConnected(true);
+        onConnectionChange(true);
+        setError('');
+      },
+      disconnected: () => {
+        setConnected(false);
+        onConnectionChange(false);
+        setSnapshot({ threads: [], approvals: [], inputs: [] });
+        setError('Connection closed. Reconnecting; check the operator credential if it remains unavailable.');
+      },
+      invalid: () => setError('Invalid response from daemon.'),
+    });
   }, [token, onConnectionChange]);
 
   async function post(path: string, body: unknown) {
@@ -66,6 +65,7 @@ export function ManagedCodex({ token, onConnectionChange, cards }: { token: stri
 
   if (!token) return null;
   return <section aria-label="Managed Codex sessions" className="mt-4 space-y-4">
+    {error && <p role="alert" className="text-sm text-amber-300">{error}</p>}
     {connected ? <div className="space-y-4 text-sm">
 
       <div className="flex gap-2"><input aria-label="Working directory" value={cwd} onChange={event => setCwd(event.target.value)} placeholder="Absolute working directory" className="min-w-0 flex-1 rounded bg-zinc-900 p-2" />
@@ -110,6 +110,6 @@ export function ManagedCodex({ token, onConnectionChange, cards }: { token: stri
         </div>;
         return target ? createPortal(content, target, thread.id) : content;
       })}
-    </div> : error && <p role="alert" className="text-sm text-amber-300">{error}</p>}
+    </div> : null}
   </section>;
 }

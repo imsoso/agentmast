@@ -14,6 +14,7 @@ import { useApprovalNotifications } from './approval-notifications';
 import { latestApproval } from './approval-shortcuts';
 import { sessionSection } from './format';
 import { useDeck } from './ws';
+import { managedLayoutKey } from './managed-layout';
 
 export function App() {
   const [operatorToken, setOperatorToken] = useState(() => {
@@ -141,7 +142,8 @@ export function App() {
             </div>
           )}
           {!demo && <ManagedCodex token={operatorToken} onConnectionChange={setManagedConnected}
-            cards={Object.fromEntries(sessions.filter(session => session.managedThreadId).map(session => [session.managedThreadId!, session.id]))} />}
+            cards={Object.fromEntries(sessions.filter(session => session.managedThreadId).map(session => [session.managedThreadId!, session.id]))}
+            layoutKey={managedLayoutKey(groups)} />}
         </section>
 
         <aside aria-label="Usage and approval preview" className="min-w-0 space-y-4">
