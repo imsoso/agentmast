@@ -52,6 +52,7 @@ export function SessionCard({ session, approvals, inputRequests, onAnswerInput, 
               <AgentIcon kind={session.kind} className="size-3" />
               <span>{KIND_LABEL[session.kind]}</span>
             </span>
+            {session.managed && <span className="text-xs text-zinc-400">Managed</span>}
             <span className="truncate font-mono text-xs text-zinc-400" title={session.cwd}>{session.cwd}</span>
           </div>
           <h3 className="mt-2.5 break-words text-lg font-semibold tracking-tight xl:text-[22px]">{session.title}</h3>
@@ -117,8 +118,8 @@ export function SessionCard({ session, approvals, inputRequests, onAnswerInput, 
 
       {pendingInput > 0 && inputRequests.length === 0 && (
         <div className="mt-4 rounded-xl border border-sky-400/25 bg-sky-400/5 px-3.5 py-3 text-sm text-sky-100">
-          <p>Open this conversation in {KIND_LABEL[session.kind]} to answer the question.</p>
-          {session.kind === 'codex' && <p className="mt-1 text-xs text-sky-200/75">If the question is no longer visible, send a message there to continue.</p>}
+          <p>{session.managed ? 'Pair this browser and answer in the managed session below.' : `Open this conversation in ${KIND_LABEL[session.kind]} to answer the question.`}</p>
+          {session.kind === 'codex' && !session.managed && <p className="mt-1 text-xs text-sky-200/75">If the question is no longer visible, send a message there to continue.</p>}
         </div>
       )}
 

@@ -6,8 +6,9 @@ import { parseCodexQuestions, codexAnswers, type CodexQuestion } from './user-in
 import { RequestLifecycle } from './request-lifecycle.js';
 import { isAbsolute, join, resolve } from 'node:path';
 import { CodexAppServer } from './app-server.js';
+import type { TokenUsage } from '@agentdeck/shared';
 
-type Thread = { id: string; cwd: string; status: 'open' | 'running' | 'disconnected'; turnId?: string; notice?: string; messages: Array<{ role: 'user' | 'assistant'; text: string }>; result?: string };
+type Thread = { id: string; cwd: string; status: 'open' | 'running' | 'disconnected'; turnId?: string; notice?: string; messages: Array<{ role: 'user' | 'assistant'; text: string }>; result?: string; tokens?: Partial<TokenUsage> };
 type Approval = { id: string; threadId: string; view: CommandReview | FileReview | PermissionReview; contextHash?: string; status: 'pending' | 'submitting' | 'expiring' };
 type Input = { id: string; threadId: string; questions: CodexQuestion[]; status: 'pending' | 'submitting' | 'expiring' };
 type Listener = () => void;
@@ -75,7 +76,7 @@ export class SharedSessions {
   constructor(private readonly executable?: string, private readonly home = resolve(process.env.CODEX_HOME || join(homedir(), '.codex'))) {}
 
   snapshot(): { threads: Thread[]; approvals: Approval[]; inputs: Input[] } {
-    return { threads: [...this.threads.values()].map(thread => ({ ...thread, messages: thread.messages.map(message => ({ ...message })) })), approvals: [...this.approvals.values()].map(approval => ({ ...approval, view: approval.view.kind === 'command' ? { ...approval.view, available: [...approval.view.available] } : approval.view.kind === 'file' ? { ...approval.view, changes: approval.view.changes.map(change => ({ ...change })), available: [...approval.view.available] } : { ...approval.view, choices: approval.view.choices.map(choice => ({ ...choice })), available: [...approval.view.available] } })), inputs: [...this.inputs.values()].map(input => ({ ...input, questions: input.questions.map(question => ({ ...question, options: question.options?.map(option => ({ ...option })) ?? null })) })) };
+    return { threads: [...this.threads.values()].map(thread => ({ ...thread, ...(thread.tokens ? { tokens: { ...thread.tokens } } : {}), messages: thread.messages.map(message => ({ ...message })) })), approvals: [...this.approvals.values()].map(approval => ({ ...approval, view: approval.view.kind === 'command' ? { ...approval.view, available: [...approval.view.available] } : approval.view.kind === 'file' ? { ...approval.view, changes: approval.view.changes.map(change => ({ ...change })), available: [...approval.view.available] } : { ...approval.view, choices: approval.view.choices.map(choice => ({ ...choice })), available: [...approval.view.available] } })), inputs: [...this.inputs.values()].map(input => ({ ...input, questions: input.questions.map(question => ({ ...question, options: question.options?.map(option => ({ ...option })) ?? null })) })) };
   }
   suppressCodexHook(threadId: string): boolean { return this.threads.has(threadId) || this.hookIds.has(threadId); }
   subscribe(listener: Listener): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
@@ -270,6 +271,14 @@ export class SharedSessions {
     const p = params as Record<string, any>;
     const thread = typeof p.threadId === 'string' ? this.threads.get(p.threadId) : undefined;
     if (!thread) return;
+    if (method === 'thread/tokenUsage/updated' && typeof p.turnId === 'string' && p.turnId === thread.turnId) {
+      const total = p.tokenUsage?.total;
+      const values = [total?.inputTokens, total?.outputTokens, total?.cachedInputTokens, total?.cacheWriteInputTokens ?? 0];
+      if (values.every(value => Number.isSafeInteger(value) && value >= 0) && values[2] + values[3] <= values[0]) {
+        thread.tokens = { input: values[0] - values[2] - values[3], output: values[1], cacheRead: values[2], ...(total.cacheWriteInputTokens === undefined ? {} : { cacheCreation: values[3] }) };
+        this.changed();
+      }
+    }
     if (method === 'turn/started' && thread.status === 'running' && typeof p.turn?.id === 'string') thread.turnId = p.turn.id;
     if (method === 'item/started' && p.turnId === thread.turnId && p.item?.type === 'fileChange' && typeof p.item.id === 'string') {
       const key = JSON.stringify([thread.id, p.turnId, p.item.id]);

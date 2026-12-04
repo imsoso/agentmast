@@ -8,6 +8,40 @@ import { OperatorCredentials } from '../codex/operator-credentials.js';
 import { Bus } from './bus.js';
 import { startServer } from './server.js';
 
+it('filters managed dashboard cards in HTTP and websocket snapshots and after revocation', async ({ skip }) => {
+  const directory = mkdtempSync(join(tmpdir(), 'agentmast-dashboard-auth-'));
+  const credentials = new OperatorCredentials(directory);
+  const token = credentials.issue();
+  const listeners = new Set<() => void>();
+  const snapshot = { threads: [{ id: 'managed-id', cwd: '/private/project', status: 'running' as const, messages: [{ role: 'user' as const, text: 'secret message' }], tokens: { input: 42 } }], approvals: [], inputs: [] };
+  const sessions = { snapshot: () => snapshot, subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn); }, suppressCodexHook: () => false, close: async () => {} } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+  const bus = new Bus({ mode: 'live' });
+  let server: Awaited<ReturnType<typeof startServer>>;
+  try { server = await startServer({ bus, port: 0, operatorCredentials: credentials, sharedSessions: sessions }); }
+  catch (error) { rmSync(directory, { recursive: true, force: true }); if ((error as NodeJS.ErrnoException).code === 'EPERM') return skip(); throw error; }
+  const sockets: WebSocket[] = [];
+  try {
+    const state = async (credential?: string) => (await (await fetch(`${server.url}/api/state`, { headers: { origin: server.url, ...(credential ? { 'x-agentmast-operator-token': credential } : {}) } })).json() as { sessions: Array<Record<string, unknown>> }).sessions[0];
+    for (const credential of [undefined, 'a'.repeat(64)]) {
+      expect(await state(credential)).toMatchObject({ title: 'Managed Codex', cwd: '', tokens: {} });
+    }
+    expect(await state(token)).toMatchObject({ title: 'project', cwd: '/private/project', tokens: { input: 42 } });
+    const ws = new WebSocket(server.url.replace('http:', 'ws:') + '/ws', { origin: server.url });
+    sockets.push(ws);
+    const messages: any[] = [];
+    ws.on('message', data => messages.push(JSON.parse(data.toString())));
+    await vi.waitFor(() => expect(messages.some(m => m.type === 'snapshot')).toBe(true));
+    expect(messages[0].sessions[0]).toMatchObject({ title: 'Managed Codex', cwd: '', tokens: {} });
+    ws.send(JSON.stringify({ type: 'hello', role: 'web', operatorToken: token }));
+    await vi.waitFor(() => expect(messages.some(m => m.type === 'session_update' && m.session.cwd === '/private/project')).toBe(true));
+    credentials.revoke();
+    for (const listener of listeners) listener();
+    await vi.waitFor(() => expect(messages.at(-1)?.session).toMatchObject({ cwd: '', tokens: {} }));
+    expect(await state(token)).toMatchObject({ cwd: '', tokens: {} });
+    expect(JSON.stringify(messages)).not.toContain('secret message');
+  } finally { for (const socket of sockets) socket.terminate(); server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true }); }
+}, 10_000);
+
 it('requires an operator credential and a trusted origin for managed HTTP and WebSocket access', async ({ skip }) => {
   const directory = mkdtempSync(join(tmpdir(), 'agentmast-managed-auth-'));
   const credentials = new OperatorCredentials(directory);

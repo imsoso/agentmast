@@ -144,7 +144,7 @@ function reducer(state: DeckState, action: Action): DeckState {
   return state;
 }
 
-export function useDeck() {
+export function useDeck(operatorToken = '') {
   const [state, dispatch] = useReducer(reducer, initial);
   const wsRef = useRef<WebSocket | null>(null);
 
@@ -157,7 +157,7 @@ export function useDeck() {
       wsRef.current = ws;
       ws.onopen = () => {
         if (!closed) {
-          ws.send(JSON.stringify({ type: 'hello', role: 'web', supportsInput: true }));
+          ws.send(JSON.stringify({ type: 'hello', role: 'web', supportsInput: true, ...(operatorToken ? { operatorToken } : {}) }));
           dispatch({ type: 'connected', value: true });
         }
       };
@@ -174,7 +174,7 @@ export function useDeck() {
       clearTimeout(retry);
       wsRef.current?.close();
     };
-  }, []);
+  }, [operatorToken]);
 
   const send = useCallback((msg: ClientMessage) => {
     const ws = wsRef.current;

@@ -80,6 +80,9 @@ readline.createInterface({input: process.stdin}).on('line', line => {
  if (msg.method === 'turn/start') {
    send({method:'turn/started', params:{threadId:'${id}',turn:{id:'turn'}}});
    send({id:msg.id,result:{turn:{id:'turn'}}});
+   send({method:'thread/tokenUsage/updated',params:{threadId:'${id}',turnId:'turn',tokenUsage:{total:{inputTokens:100,cachedInputTokens:30,cacheWriteInputTokens:10,outputTokens:20}}}});
+   send({method:'thread/tokenUsage/updated',params:{threadId:'${id}',turnId:'wrong',tokenUsage:{total:{inputTokens:999,cachedInputTokens:0,outputTokens:0}}}});
+   send({method:'thread/tokenUsage/updated',params:{threadId:'${id}',turnId:'turn',tokenUsage:{total:{inputTokens:2,cachedInputTokens:3,outputTokens:0}}}});
    send({id:'approval',method:'item/commandExecution/requestApproval',params:{threadId:'${id}',turnId:'turn',itemId:'item',kind:'command',command:'pwd',cwd:'/workspace',availableDecisions:['accept','decline']}});
  }
  if (msg.id === 'approval') {
@@ -97,6 +100,7 @@ readline.createInterface({input: process.stdin}).on('line', line => {
     await manager.create('/workspace');
     await manager.send(id, 'hello');
     await vi.waitFor(() => expect(manager.snapshot().approvals).toHaveLength(1));
+    expect(manager.snapshot().threads[0].tokens).toEqual({ input: 60, output: 20, cacheRead: 30, cacheCreation: 10 });
     const approval = manager.snapshot().approvals[0];
     expect(manager.decide('wrong', approval.id, 'accept')).toBe('not_found');
     expect(manager.decide(id, approval.id, 'acceptForSession')).toBe('invalid');

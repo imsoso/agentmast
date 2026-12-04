@@ -42,6 +42,7 @@
 - [ ] **P0｜修复 Codex Hook 去重与操作者配对入口**。仅对已确认归属的受管 `threadId` / `sessionId` 去重。分别验证受管线程创建中和运行中，独立 Codex Desktop / CLI 会话的事件和 Token 仍进入看板。在主看板 Header 或设置区提供配对入口，普通 Codex 卡片无需进入 `waiting_terminal` 即可发起配对。
   - 已实现按已确认 ID 去重，并在归属确认后移除抢先到达的 Hook 卡片；主看板 Header 可独立发起现有配对。合成测试覆盖创建中和运行中不同 ID、活动与 Token 事件、归属确认后去重，以及隔离回环配对协议。隔离 Live 实例在无等待审批时通过 Header 发起配对，终端确认后网页显示已配对。真实 Codex Desktop / CLI 并行活动与 Token 仍待验收。
 - [ ] **P0｜受管协议会话合流回主看板**。把受管状态和用量接入 `Bus`、`SessionCard` 和 `TokenRace`，复用 `ApprovalList`、适用的数字快捷键及 Telegram 推送流程。具备操作者凭据的浏览器可以在卡片内恢复会话或续发消息。验收卡片内操作后移除独立底栏。
+  - 进行中：主列表展示受管状态；HTTP 和 WS 按凭据生成匿名或完整卡片，已覆盖凭据缺失、无效和撤销的合成测试。已解析受管 turn 的累计 Token 用量供已配对页面的 TokenRace 使用。审批、答题、卡片内恢复与续发、逐请求渠道判定及底栏移除尚未完成；仍需真实 Codex 和 Telegram 验收。
   - 验收覆盖 HTTP 快照和 WS 增量事件。合法 Origin 但凭据缺失、无效或已撤销时，服务端只返回脱敏卡片状态，并拒绝读取受控正文及提交控制操作。撤销凭据后立即停止向该连接推送受控内容。
   - 按请求计算可用渠道。网页须持有有效凭据且具备处理该请求的能力，Telegram 须成功投递可操作卡片。仅有未配对网页或纯通知时，按该协议的重连窗口和超时规则安全收尾。
 - [ ] **P1｜Codex 同类命令与会话级授权**。在鉴权网页及已配对 Telegram 完整展示 `proposedExecpolicyAmendment` 的命令前缀及持久生效范围，经用户明确选择后提交 `acceptWithExecpolicyAmendment`。在上游允许且渠道完整展示上下文时，向 Telegram 开放 `acceptForSession`，并为 `item/permissions/requestApproval` 增加经验证的 `session` 权限范围。

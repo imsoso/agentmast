@@ -16,10 +16,10 @@ import { sessionSection } from './format';
 import { useDeck } from './ws';
 
 export function App() {
-  const { state, send, dismissToast } = useDeck();
   const [operatorToken, setOperatorToken] = useState(() => {
     try { return window.localStorage.getItem('agentmast.operator-token') ?? ''; } catch { return ''; }
   });
+  const { state, send, dismissToast } = useDeck(operatorToken);
   const [managedConnected, setManagedConnected] = useState(false);
   const [pairingSession, setPairingSession] = useState<string>();
   const [pairingOpen, setPairingOpen] = useState(false);

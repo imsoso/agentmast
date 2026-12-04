@@ -20,6 +20,8 @@ export const TOKEN_FIELDS = ['input', 'output', 'cacheRead', 'cacheCreation'] as
 
 export interface Session {
   id: string;
+  managed?: boolean;
+  managedThreadId?: string;
   kind: AgentKind;
   title: string;
   cwd: string;
@@ -159,5 +161,5 @@ export type ServerMessage =
 export type ClientMessage =
   | { type: 'answer_input'; id: string; answers?: string[] }
   | { type: 'decide'; decision: Pick<Decision, 'approvalId' | 'action' | 'text'>; source?: 'phone_mock' }
-  | { type: 'hello'; role: 'web' | 'pty'; supportsInput?: boolean }
+  | { type: 'hello'; role: 'web' | 'pty'; supportsInput?: boolean; operatorToken?: string }
   | { type: 'demo_restart' };

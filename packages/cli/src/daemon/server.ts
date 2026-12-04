@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { extname, join, normalize } from 'node:path';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { MAX_APPROVAL_REPLY_LENGTH, type AgentEvent, type ApprovalRequest, type ClientMessage, type Decision } from '@agentdeck/shared';
+import { MAX_APPROVAL_REPLY_LENGTH, type AgentEvent, type ApprovalRequest, type ClientMessage, type Decision, type Session } from '@agentdeck/shared';
 import { DEFAULT_APPROVAL_TIMEOUT_SEC, MAX_APPROVAL_TIMEOUT_SEC } from '../approval-limits.js';
 import { TranscriptUsage } from '../tokens/transcripts.js';
 import { ApprovalRouting } from './approval-routing.js';
@@ -96,6 +96,23 @@ export function startServer(opts: ServerOptions) {
   const pairing = opts.operatorCredentials ? new OperatorPairing(opts.operatorCredentials) : undefined;
   const routing = new ApprovalRouting(bus);
   const inputs = new InputRequests(bus);
+  const managedTimes = new Map<string, number>();
+  const managedCardIds = new Map<string, string>();
+  const managedCards = (authorized: boolean): Session[] => {
+    const snapshot = opts.sharedSessions?.snapshot();
+    if (!snapshot) return [];
+    return snapshot.threads.map(thread => {
+      if (!managedTimes.has(thread.id)) managedTimes.set(thread.id, Date.now());
+      if (!managedCardIds.has(thread.id)) managedCardIds.set(thread.id, randomUUID());
+      const startedAt = managedTimes.get(thread.id)!;
+      const waitingApproval = snapshot.approvals.some(approval => approval.threadId === thread.id);
+      const waitingInput = snapshot.inputs?.some(input => input.threadId === thread.id);
+      return { id: managedCardIds.get(thread.id)!, managed: true, ...(authorized ? { managedThreadId: thread.id } : {}), kind: 'codex', title: authorized ? thread.cwd.split('/').filter(Boolean).at(-1) || 'Codex' : 'Managed Codex', cwd: authorized ? thread.cwd : '',
+        status: waitingApproval ? 'waiting_approval' : waitingInput ? 'waiting_input' : thread.status === 'running' ? 'running' : thread.status === 'disconnected' ? 'done' : 'idle',
+        startedAt, lastEventAt: Date.now(), pendingApprovalIds: [], tokens: authorized ? thread.tokens ?? {} : {}, ...(waitingInput ? { pendingInputCount: 1 } : {}) };
+    });
+  };
+  const deckSnapshot = (authorized: boolean) => ({ ...bus.snapshot(), sessions: [...bus.snapshot().sessions, ...managedCards(authorized)] });
   const unsubscribeInputLifecycle = bus.subscribe(msg => {
     if (msg.type === 'session_update' && ['done', 'turn_done', 'waiting_input'].includes(msg.session.status)) inputs.cancelSession(msg.session.id);
   });
@@ -257,7 +274,10 @@ export function startServer(opts: ServerOptions) {
 
   async function handleApi(req: IncomingMessage, res: ServerResponse, path: string) {
     if (req.method === 'GET' && path === '/api/health') return send(res, 200, { ok: true, mode: bus.mode });
-    if (req.method === 'GET' && path === '/api/state') return send(res, 200, bus.snapshot());
+    if (req.method === 'GET' && path === '/api/state') {
+      res.setHeader('cache-control', 'no-store');
+      return send(res, 200, deckSnapshot(!!opts.operatorCredentials?.verify(req.headers['x-agentmast-operator-token'])));
+    }
     if (req.method === 'GET' && path === '/api/tokens/datasets') return send(res, 200, bus.listDatasets());
 
     if (req.method === 'POST' && path === '/api/events') {
@@ -451,12 +471,19 @@ export function startServer(opts: ServerOptions) {
   });
 
   wss.on('connection', (ws: WebSocket, _req: IncomingMessage, role: 'web' | 'pty') => {
+    let operatorToken: string | undefined;
+    const authorized = () => !!opts.operatorCredentials?.verify(operatorToken);
+    const sendCards = () => {
+      if (ws.readyState === ws.OPEN) for (const session of managedCards(authorized())) ws.send(JSON.stringify({ type: 'session_update', session }));
+    };
+    const unsubManaged = opts.sharedSessions?.subscribe(sendCards);
+    const revokeTimer = setInterval(() => { if (operatorToken && !authorized()) { operatorToken = undefined; sendCards(); } }, 1000).unref();
     if (role === 'web') {
       webClients.set(ws, true);
       routing.setWebAvailable(true);
       ws.on('pong', () => { if (webClients.has(ws)) webClients.set(ws, true); });
     }
-    ws.send(JSON.stringify({ ...bus.snapshot(), inputRequests: role === 'web' ? inputs.list() : [] }));
+    ws.send(JSON.stringify({ ...deckSnapshot(false), inputRequests: role === 'web' ? inputs.list() : [] }));
     for (const ds of bus.listDatasets()) ws.send(JSON.stringify({ type: 'token_dataset', dataset: ds }));
     const unsub = bus.subscribe((msg) => {
       if (role !== 'web' && (msg.type === 'input_request' || msg.type === 'input_resolved')) return;
@@ -470,6 +497,10 @@ export function startServer(opts: ServerOptions) {
         return;
       }
       if (role !== 'web' || !msg) return;
+      if (msg.type === 'hello' && typeof msg.operatorToken === 'string' && opts.operatorCredentials?.verify(msg.operatorToken)) {
+        operatorToken = msg.operatorToken;
+        sendCards();
+      }
       if (msg.type === 'hello' && msg.supportsInput === true) {
         inputClients.add(ws);
         clearTimeout(inputDisconnectTimer);
@@ -487,6 +518,8 @@ export function startServer(opts: ServerOptions) {
       if (msg.type === 'demo_restart' && bus.mode === 'demo') opts.onClientMessage?.(msg, ws);
     });
     ws.on('close', () => {
+      clearInterval(revokeTimer);
+      unsubManaged?.();
       if (inputClients.delete(ws) && !inputClients.size) {
         inputDisconnectTimer = setTimeout(() => { if (!inputClients.size) inputs.setWebAvailable(false); }, 3000).unref();
       }
