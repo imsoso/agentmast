@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import type { Bot } from 'grammy';
+import { GrammyError, type Bot } from 'grammy';
 import type { SharedSessions } from '../codex/shared-sessions.js';
-import { botApiSignal, telegramFailure } from './poll.js';
+import { botApiSignal, retryableTelegramError, telegramFailure } from './poll.js';
 
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 type Entry = { id: string; threadId: string; kind: 'command' | 'file' | 'permission' | 'input' | 'secret'; hash: string; messageId?: number; sending: boolean; confirmId?: number; selection?: string[] };
@@ -9,6 +9,8 @@ type Entry = { id: string; threadId: string; kind: 'command' | 'file' | 'permiss
 /** Uses only complete, bounded presentations. Delivery becomes a channel only after send succeeds. */
 export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: SharedSessions, report: (message: string) => void = console.warn) {
   const entries = new Map<string, Entry>();
+  const retries = new Map<string, ReturnType<typeof setTimeout>>();
+  const retryAttempts = new Map<string, number>();
   const abort = new AbortController();
   let available = false;
   let disposed = false;
@@ -48,6 +50,8 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
       pending.add(input.id);
       publish({ id: input.id, threadId: input.threadId, kind: secret ? 'secret' : 'input', hash: digest(input.questions), sending: false }, text);
     }
+    for (const [id, timer] of retries) if (!pending.has(id)) { clearTimeout(timer); retries.delete(id); retryAttempts.delete(id); }
+    for (const id of retryAttempts.keys()) if (!pending.has(id)) retryAttempts.delete(id);
     for (const [id, entry] of entries) if (!pending.has(id)) {
       entries.delete(id);
       sessions.telegramDelivery(id, false);
@@ -58,6 +62,7 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
 
   function publish(entry: Entry, text: string, buttons?: Array<{ text: string; callback_data: string }>) {
     const old = entries.get(entry.id);
+    if (retries.has(entry.id)) return;
     if (old && old.hash === entry.hash && old.kind === entry.kind) return;
     if (old) {
       entries.delete(entry.id);
@@ -74,10 +79,24 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
         return;
       }
       entry.messageId = sent.message_id;
+      retryAttempts.delete(entry.id);
       if (entry.kind !== 'secret') sessions.telegramDelivery(entry.id, available);
     }).catch(error => {
       entry.sending = false;
-      if (entries.get(entry.id) === entry) { entries.delete(entry.id); sessions.telegramDelivery(entry.id, false); }
+      if (entries.get(entry.id) === entry) {
+        entries.delete(entry.id);
+        sessions.telegramDelivery(entry.id, false);
+        if (!disposed && retryableTelegramError(error)) {
+          const attempts = retryAttempts.get(entry.id) ?? 0;
+          if (attempts < 2) {
+            retryAttempts.set(entry.id, attempts + 1);
+            const delay = error instanceof GrammyError && error.parameters.retry_after ? error.parameters.retry_after * 1000 : 1000 * (attempts + 1);
+            const timer = setTimeout(() => { retries.delete(entry.id); sync(); }, delay);
+            timer.unref();
+            retries.set(entry.id, timer);
+          }
+        }
+      }
       if (!disposed) report(telegramFailure(error));
     });
   }
@@ -149,6 +168,9 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
       unsubscribe();
       for (const entry of entries.values()) sessions.telegramDelivery(entry.id, false);
       entries.clear();
+      for (const timer of retries.values()) clearTimeout(timer);
+      retries.clear();
+      retryAttempts.clear();
       abort.abort();
     },
   };

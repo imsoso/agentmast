@@ -1,4 +1,4 @@
-import { Bot } from 'grammy';
+import { Bot, GrammyError } from 'grammy';
 import type { ApprovalRequest } from '@agentdeck/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Bus } from '../daemon/bus.js';
@@ -480,6 +480,70 @@ describe('managed Codex Telegram', () => {
     } finally { dispose(); }
   });
 
+  it('retries transient managed delivery failure without marking it actionable early', async () => {
+    const { bot, calls } = fixture();
+    const original = bot.api.sendMessage.bind(bot.api);
+    vi.spyOn(bot.api, 'sendMessage').mockRejectedValueOnce(new Error('temporary')).mockImplementation(original);
+    const bus = new Bus({ mode: 'live' });
+    const delivery = vi.fn();
+    const managed = { snapshot: () => ({ threads: [], approvals: [{ id: 'retry', threadId: 't', status: 'pending', view: { kind: 'command', command: 'pwd', cwd: '/', contextComplete: true, available: ['accept'] } }], inputs: [] }), subscribe: () => () => {}, telegramDelivery: delivery } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+    let available: (value: boolean) => void = () => {};
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, () => {}, undefined, undefined, managed, set => { available = set; });
+    try {
+      available(true);
+      await settled();
+      expect(delivery).toHaveBeenCalledWith('retry', false);
+      expect(delivery).not.toHaveBeenCalledWith('retry', true);
+      await vi.waitFor(() => expect(delivery).toHaveBeenCalledWith('retry', true), { timeout: 2500 });
+      expect(calls.filter(call => call.method === 'sendMessage')).toHaveLength(1);
+    } finally { dispose(); }
+  });
+
+  it('limits retries while a delivery continues to fail', async () => {
+    vi.useFakeTimers();
+    const { bot } = fixture();
+    const send = vi.spyOn(bot.api, 'sendMessage').mockRejectedValue(new Error('temporary'));
+    const bus = new Bus({ mode: 'live' });
+    const managed = { snapshot: () => ({ threads: [], approvals: [{ id: 'retry-limit', threadId: 't', status: 'pending', view: { kind: 'command', command: 'pwd', cwd: '/', contextComplete: true, available: ['accept'] } }], inputs: [] }), subscribe: () => () => {}, telegramDelivery: vi.fn() } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, () => {}, undefined, undefined, managed);
+    try {
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(send).toHaveBeenCalledTimes(3);
+    } finally { dispose(); }
+  });
+
+  it('does not retry a permanent Telegram API failure', async () => {
+    vi.useFakeTimers();
+    const { bot } = fixture();
+    const failure = new GrammyError('rejected', { ok: false, error_code: 403, description: 'Forbidden' }, 'sendMessage', {});
+    const send = vi.spyOn(bot.api, 'sendMessage').mockRejectedValue(failure);
+    const bus = new Bus({ mode: 'live' });
+    const managed = { snapshot: () => ({ threads: [], approvals: [{ id: 'permanent', threadId: 't', status: 'pending', view: { kind: 'command', command: 'pwd', cwd: '/', contextComplete: true, available: ['accept'] } }], inputs: [] }), subscribe: () => () => {}, telegramDelivery: vi.fn() } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, () => {}, undefined, undefined, managed);
+    try {
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(send).toHaveBeenCalledOnce();
+    } finally { dispose(); }
+  });
+
+  it('cancels a delivery retry after the request is resolved', async () => {
+    const { bot, calls } = fixture();
+    const original = bot.api.sendMessage.bind(bot.api);
+    vi.spyOn(bot.api, 'sendMessage').mockRejectedValueOnce(new Error('temporary')).mockImplementation(original);
+    const bus = new Bus({ mode: 'live' });
+    let pending = true;
+    let changed = () => {};
+    const managed = { snapshot: () => ({ threads: [], approvals: pending ? [{ id: 'ended', threadId: 't', status: 'pending', view: { kind: 'command', command: 'pwd', cwd: '/', contextComplete: true, available: ['accept'] } }] : [], inputs: [] }), subscribe: (listener: () => void) => { changed = listener; return () => {}; }, telegramDelivery: vi.fn() } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+    const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, () => {}, undefined, undefined, managed);
+    try {
+      await settled();
+      pending = false;
+      changed();
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      expect(calls.filter(call => call.method === 'sendMessage')).toHaveLength(0);
+    } finally { dispose(); }
+  });
+
   it('maps replies to question IDs and checks the original message', async () => {
     const { bot, calls, reply } = fixture();
     const bus = new Bus({ mode: 'live' });
@@ -518,4 +582,44 @@ describe('managed Codex Telegram', () => {
       expect(delivery).not.toHaveBeenCalledWith('secret', true);
     } finally { dispose(); }
   });
+});
+
+it('routes a Telegram callback through the actual managed request lifecycle', async () => {
+  const { mkdtempSync, writeFileSync, chmodSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { SharedSessions } = await import('../codex/shared-sessions.js');
+  const dir = mkdtempSync(join(tmpdir(), 'agentmast-telegram-flow-'));
+  const executable = join(dir, 'codex');
+  const id = '018fedcb-1234-7890-abcd-0123456789ab';
+  writeFileSync(executable, `#!${process.execPath}\n
+const readline=require('node:readline');const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');
+readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);
+if(m.method==='initialize')send({id:m.id,result:{codexHome:process.env.CODEX_HOME}});
+if(m.method==='thread/start')send({id:m.id,result:{thread:{id:'${id}',cwd:m.params.cwd,ephemeral:false}}});
+if(m.method==='turn/start'){send({method:'turn/started',params:{threadId:'${id}',turn:{id:'turn'}}});send({id:m.id,result:{turn:{id:'turn'}}});send({id:'approval',method:'item/commandExecution/requestApproval',params:{threadId:'${id}',turnId:'turn',itemId:'item',kind:'command',command:'pwd',cwd:'/workspace',availableDecisions:['accept','decline']}});}
+});`);
+  chmodSync(executable, 0o700);
+  const { bot, calls, tap } = fixture();
+  const bus = new Bus({ mode: 'live' });
+  const manager = new SharedSessions(executable, dir);
+  manager.setWebAvailable(true);
+  let available: (value: boolean) => void = () => {};
+  const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, () => {}, undefined, undefined, manager, set => { available = set; });
+  try {
+    available(true);
+    await manager.create('/workspace');
+    await manager.send(id, 'start');
+    await vi.waitFor(() => expect(manager.snapshot().approvals).toHaveLength(1));
+    const approval = manager.snapshot().approvals[0];
+    await vi.waitFor(() => expect(calls.some(call => call.method === 'sendMessage')).toBe(true));
+    const sent = calls.find(call => call.method === 'sendMessage')!;
+    await tap(sent.messageId!, `mc:${approval.id}:accept`);
+    expect(manager.decide(id, approval.id, 'decline')).toBe('submitting');
+  } finally {
+    dispose();
+    await manager.close();
+    bus.reset();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
