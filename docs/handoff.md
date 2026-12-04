@@ -11,7 +11,7 @@
 - **四平台当前进度与首要改造**：
   - **Claude Code / ZCode**：已实现终端/桌面零感发起 + `PermissionRequest` Hook 接管（待补 `permission_suggestions` → `updatedPermissions` 同类授权与 TG 工具覆盖面）。
   - **Codex（当前 P0 首要任务，先通新链路再拆旧入口）**：
-    - 进行中：`RequestLifecycle` 已支持按上游进程代次、请求 ID 和线程 ID 对终端答复占位，覆盖终端与远端抢答的单次派发测试；尚未接入串联代理或原生 TUI，不能视为双向实测通过。
+    - 进行中：`RequestLifecycle` 已支持按上游进程代次、请求 ID 和线程 ID 对终端答复占位，覆盖终端与远端抢答的单次派发测试；独立的回环 WebSocket 传输组件已覆盖鉴权、双向转发和断连清理。组件尚未接入 daemon、上游进程或原生 TUI，不能视为双向实测通过。
     1. **P0-1 先验证串联请求路径代理闭环**：daemon 位于原生 TUI 实际请求路径上（`codex --remote ws://127.0.0.1:<proxy-port>` ↔ `daemon` ↔ `codex app-server`，使用独立本机代理令牌），提供 `agentmast codex` 继承当前项目目录与原生 `resume` 选择器。必须跑通双向验收场景：在项目目录运行 `agentmast codex` 从原生 TUI 发起会话，先在 Telegram 批准一条真实人工请求（终端继续运行且看板收尾），再反过来从终端批准一次（上游只收到一次答复且 Telegram 旧按钮立即失效），同时实测原生 `resume` 选择器、断线回退与独立未桥接 Desktop 会话共存。
     2. **P0-2 同批拆旧并切换自动网页凭据**：上述闭环通过的同一交付批次，移除网页新建、恢复、发消息路由及手动 6 位码 `agentmast pair` 弹窗；保留服务端对受控正文与决定的强制凭据校验，改由启动命令自动签发一次性引导票据换取短时网页凭据（0 手动配对）。
   - **Antigravity**：Hook 已接入活动与 transcript Token 观测；人工审批待实现串联仲裁代理 `agentmast acp-proxy`（首期验证 IDE 与远程渠道并存时仅向 `agy acp` 回传一次原始 `optionId`，`allow_always` 生效范围单列验收，不在网页做新建或加载会话表单）。
