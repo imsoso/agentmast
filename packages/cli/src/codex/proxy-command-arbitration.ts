@@ -48,6 +48,7 @@ export function attachCommandArbitration(connection: ProxyConnection, options: {
     if (direction === 'upstream' && msg.method === 'item/commandExecution/requestApproval' && rpcId(msg.id)) {
       let view: CommandReview;
       try { view = parseCommandApproval(msg.params); } catch { return; }
+      view.available = view.available.filter(choice => choice !== 'acceptForSession');
       if (requests.has(key(msg.id)) || requests.size >= 4096) throw new Error('Duplicate or excessive approval request');
       const id = lifecycle.create({ generation, requestId: msg.id, threadId: view.threadId, turnId: view.turnId }, options.timeoutMs ?? 120_000, ['terminal']);
       const record: RecordState = { id, rpcId: msg.id, view, fallback: false, nativeAnswered: false };

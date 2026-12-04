@@ -18,6 +18,15 @@ describe('Codex approval context', () => {
     expect(commandDecision(parseCommandApproval({ ...command, availableDecisions: null }), 'accept', shown)).toBeUndefined();
   });
 
+  it('preserves the verified local execution environment while rejecting unknown environments', () => {
+    const local = parseCommandApproval({ ...command, environmentId: 'local' });
+    expect(local).toMatchObject({ environmentId: 'local', contextComplete: true });
+    expect(commandDecision(local, 'accept', shown)).toEqual({ decision: 'accept' });
+    for (const environmentId of ['remote', 'LOCAL', '', 1, {}]) {
+      expect(commandDecision(parseCommandApproval({ ...command, environmentId }), 'accept', shown)).toBeUndefined();
+    }
+  });
+
   it('disables approval for missing or unrecognized context, while preserving explicit decline', () => {
     for (const change of [
       { command: null }, { cwd: null }, { kind: 'writeStdin' }, { extraPermission: 'unknown' },

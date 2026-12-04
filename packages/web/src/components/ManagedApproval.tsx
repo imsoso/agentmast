@@ -9,6 +9,7 @@ export function ManagedApprovalCard({ approval, busy, onDecide }: { approval: Ma
   return <div className="space-y-2 rounded border border-amber-500 p-3">
     <strong>{approval.view.kind === 'file' ? 'File change approval' : 'Command approval'} · {approval.status}</strong>
     {approval.view.cwd && <p>Working directory: <code className="break-all">{approval.view.cwd}</code></p>}
+    {approval.view.environmentId && <p>Environment: <code className="break-all">{approval.view.environmentId}</code></p>}
     {approval.view.reason && <p className="whitespace-pre-wrap break-words">{approval.view.reason}</p>}
     {approval.view.command && <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-zinc-950 p-2">{approval.view.command}</pre>}
     {approval.view.changes?.map(change => <div key={change.path}><p className="break-all">{change.movePath ? 'move' : change.operation}: <code>{change.path}</code>{change.movePath && <> → <code>{change.movePath}</code></>}</p><pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-zinc-950 p-2">{change.diff}</pre></div>)}

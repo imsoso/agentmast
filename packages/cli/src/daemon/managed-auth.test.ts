@@ -357,3 +357,48 @@ it('requires explicit per-request confirmation before resuming a thread', async 
     expect(resume).toHaveBeenCalledWith('thread');
   } finally { server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true }); }
 }, 10_000);
+
+it('shows proxied approvals only to an authenticated operator and arbitrates web against terminal', async ({ skip }) => {
+  const { ProxyTelegramSessions } = await import('../codex/proxy-telegram-sessions.js');
+  const { SharedSessions } = await import('../codex/shared-sessions.js');
+  const directory = mkdtempSync(join(tmpdir(), 'agentmast-proxy-web-'));
+  const credentials = new OperatorCredentials(directory);
+  const credential = credentials.issue();
+  const bus = new Bus({ mode: 'live' });
+  const proxy = new ProxyTelegramSessions();
+  const legacy = new SharedSessions();
+  const upstream = vi.fn((_message: string) => true);
+  const connection: import('../codex/proxy-transport.js').ProxyConnection = { sendClient: () => true, sendUpstream: upstream, close: () => {} };
+  proxy.attach(connection);
+  const receive = (direction: 'client' | 'upstream', msg: unknown) => connection.onMessage?.(direction, Buffer.from(JSON.stringify(msg)), false);
+  let server: Awaited<ReturnType<typeof startServer>>;
+  try { server = await startServer({ bus, port: 0, token: 'hook-token', operatorCredentials: credentials, sharedSessions: legacy, proxySessions: proxy }); }
+  catch (error) { connection.onClose?.(); rmSync(directory, { recursive: true, force: true }); if ((error as NodeJS.ErrnoException).code === 'EPERM') return skip(); throw error; }
+  let socket: WebSocket | undefined;
+  try {
+    receive('client', { id: 1, method: 'thread/start', params: { cwd: '/private/project' } });
+    receive('upstream', { id: 1, result: { thread: { id: 'owned-thread', cwd: '/private/project' } } });
+    receive('upstream', { id: 50, method: 'item/commandExecution/requestApproval', params: { threadId: 'owned-thread', turnId: 'turn', itemId: 'item', kind: 'command', command: 'printf private', cwd: '/private/project', availableDecisions: ['accept', 'decline'] } });
+    const redacted = await (await fetch(`${server.url}/api/state`, { headers: { origin: server.url } })).text();
+    expect(redacted).toContain('Managed Codex');
+    expect(redacted).not.toContain('/private/project');
+    expect(redacted).not.toContain('printf private');
+    expect((await fetch(`${server.url}/api/managed/state`, { headers: { origin: server.url } })).status).toBe(403);
+    const headers = { origin: server.url, 'x-agentmast-operator-token': credential };
+    const snapshot = await (await fetch(`${server.url}/api/managed/state`, { headers })).json() as { approvals: Array<{ id: string; contextHash: string }> };
+    expect(snapshot.approvals).toHaveLength(1);
+    socket = new WebSocket(server.url.replace('http:', 'ws:') + '/managed/ws', { origin: server.url });
+    await new Promise<void>(resolve => socket!.once('open', () => resolve()));
+    const ready = new Promise<void>(resolve => socket!.once('message', () => resolve()));
+    socket.send(JSON.stringify({ type: 'authenticate', token: credential, supportsApprovals: true }));
+    await ready;
+    const approval = snapshot.approvals[0];
+    const decision = await fetch(`${server.url}/api/managed/threads/owned-thread/approvals/${approval.id}`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'accept', contextHash: approval.contextHash }) });
+    expect(decision.status).toBe(202);
+    receive('client', { id: 50, result: { decision: 'decline' } });
+    expect(upstream).toHaveBeenCalledOnce();
+    expect(JSON.parse(upstream.mock.calls[0][0]).result.decision).toBe('accept');
+  } finally {
+    socket?.terminate(); connection.onClose?.(); server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true });
+  }
+}, 10_000);

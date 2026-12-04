@@ -637,11 +637,12 @@ it.each(['telegram', 'terminal'] as const)('closes the competing proxied Telegra
   telegram.setAvailable(true);
   const receive = (direction: 'client' | 'upstream', msg: unknown) => connection.onMessage?.(direction, Buffer.from(JSON.stringify(msg)), false);
   try {
-    receive('upstream', { id: 22, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread', turnId: 'turn', itemId: 'item', kind: 'command', command: 'pwd', cwd: '/workspace', availableDecisions: ['accept', 'decline'] } });
+    receive('upstream', { id: 22, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread', turnId: 'turn', itemId: 'item', kind: 'command', command: 'pwd', cwd: '/workspace', environmentId: 'local', availableDecisions: ['accept', 'decline'] } });
     const approval = sessions.snapshot().approvals[0];
     await vi.waitFor(() => expect(calls.some(call => call.method === 'sendMessage')).toBe(true));
     await settled();
     const sent = calls.find(call => call.method === 'sendMessage')!;
+    expect(sent.payload.text).toContain('Environment: local');
     if (winner === 'telegram') {
       await tap(sent.messageId!, `mc:${approval.id}:accept`);
       receive('client', { id: 22, result: { decision: 'decline' } });

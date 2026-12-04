@@ -35,7 +35,7 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
         continue;
       }
       const text = view.kind === 'command'
-        ? `AgentMast · Codex command approval\n\nDirectory: ${view.cwd ?? '(unavailable)'}\nCommand: ${view.command ?? '(unavailable)'}${view.reason ? `\nReason: ${view.reason}` : ''}${view.network ? `\nNetwork: ${view.network.protocol} · ${view.network.host}` : ''}`
+        ? `AgentMast · Codex command approval\n\nDirectory: ${view.cwd ?? '(unavailable)'}${view.environmentId ? `\nEnvironment: ${view.environmentId}` : ''}\nCommand: ${view.command ?? '(unavailable)'}${view.reason ? `\nReason: ${view.reason}` : ''}${view.network ? `\nNetwork: ${view.network.protocol} · ${view.network.host}` : ''}`
         : `AgentMast · Codex file change approval${view.reason ? `\nReason: ${view.reason}` : ''}\n\n${view.changes.map(change => `${change.movePath ? 'move' : change.operation}: ${change.path}${change.movePath ? ` → ${change.movePath}` : ''}\n${change.diff}`).join('\n')}`;
       const choices = view.available.filter(choice => choice !== 'acceptForSession' && (choice !== 'accept' || view.contextComplete));
       if (text.length > 3500 || !choices.length) continue;

@@ -15,6 +15,7 @@ export type CommandReview = Identity & {
   kind: 'command';
   command?: string;
   cwd?: string;
+  environmentId?: 'local';
   reason?: string;
   network?: { host: string; protocol: string };
   /** False means even a renderer capable of displaying this view cannot approve. */
@@ -64,7 +65,8 @@ export function parseCommandApproval(params: unknown): CommandReview {
   }
   // Permission overlays require their own complete presentation and validation.
   if (value.additionalPermissions !== undefined && value.additionalPermissions !== null) view.contextComplete = false;
-  if (value.environmentId !== undefined && value.environmentId !== null) view.contextComplete = false;
+  if (value.environmentId === 'local') view.environmentId = 'local';
+  else if (value.environmentId !== undefined && value.environmentId !== null) view.contextComplete = false;
   if (!withinLimit(value)) view.contextComplete = false;
   if (Array.isArray(value.availableDecisions)) {
     view.available = [...new Set(value.availableDecisions.filter((v): v is Choice => typeof v === 'string' && decisions.has(v)))];

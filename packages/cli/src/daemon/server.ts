@@ -13,6 +13,7 @@ import { InputRequests, parseQuestions } from './input-requests.js';
 import { OperatorPairing } from '../codex/operator-pairing.js';
 import type { OperatorCredentials } from '../codex/operator-credentials.js';
 import type { SharedSessions } from '../codex/shared-sessions.js';
+import type { ProxyTelegramSessions } from '../codex/proxy-telegram-sessions.js';
 
 export interface ServerOptions {
   bus: Bus;
@@ -20,6 +21,7 @@ export interface ServerOptions {
   token?: string;
   operatorCredentials?: OperatorCredentials;
   sharedSessions?: SharedSessions;
+  proxySessions?: ProxyTelegramSessions;
   openCodexBridge?: () => Promise<{ url: string; token: string }>;
   pairingCommand?: string;
   approvalTimeoutSec?: number;
@@ -99,9 +101,25 @@ export function startServer(opts: ServerOptions) {
   const inputs = new InputRequests(bus);
   const managedTimes = new Map<string, number>();
   const managedCardIds = new Map<string, string>();
+  const managedSnapshot = () => {
+    const legacy = opts.sharedSessions?.snapshot() ?? { threads: [], approvals: [], inputs: [] };
+    const proxy = opts.proxySessions?.snapshot() ?? { threads: [], approvals: [], inputs: [] };
+    const duplicateThreads = new Set(proxy.threads.filter(thread => legacy.threads.some(other => other.id === thread.id)).map(thread => thread.id));
+    const duplicateApprovals = new Set(proxy.approvals.filter(approval => legacy.approvals.some(other => other.id === approval.id)).map(approval => approval.id));
+    return {
+      threads: [...legacy.threads, ...proxy.threads].filter(thread => !duplicateThreads.has(thread.id)),
+      approvals: [...legacy.approvals, ...proxy.approvals].filter(approval => !duplicateThreads.has(approval.threadId) && !duplicateApprovals.has(approval.id)),
+      inputs: (legacy.inputs ?? []).filter(input => !duplicateThreads.has(input.threadId)),
+    };
+  };
+  const managedWireSnapshot = () => opts.sharedSessions || opts.proxySessions ? managedSnapshot() : { threads: [], approvals: [] };
+  const subscribeManaged = (listener: () => void) => {
+    const unsubscribers = [opts.sharedSessions?.subscribe(listener), opts.proxySessions?.subscribe(listener)];
+    return () => unsubscribers.forEach(unsubscribe => unsubscribe?.());
+  };
+  const suppressCodexHook = (id: string) => !!opts.sharedSessions?.suppressCodexHook(id) || !!opts.proxySessions?.suppressCodexHook(id);
   const managedCards = (authorized: boolean): Session[] => {
-    const snapshot = opts.sharedSessions?.snapshot();
-    if (!snapshot) return [];
+    const snapshot = managedSnapshot();
     return snapshot.threads.map(thread => {
       if (!managedTimes.has(thread.id)) managedTimes.set(thread.id, Date.now());
       if (!managedCardIds.has(thread.id)) managedCardIds.set(thread.id, randomUUID());
@@ -117,16 +135,16 @@ export function startServer(opts: ServerOptions) {
   const unsubscribeInputLifecycle = bus.subscribe(msg => {
     if (msg.type === 'session_update' && ['done', 'turn_done', 'waiting_input'].includes(msg.session.status)) inputs.cancelSession(msg.session.id);
   });
-  const unsubscribeManagedObservations = opts.sharedSessions?.subscribe(() => {
+  const unsubscribeManagedObservations = subscribeManaged(() => {
     for (const session of bus.snapshot().sessions) {
-      if (session.kind === 'codex' && opts.sharedSessions?.suppressCodexHook(session.id)) bus.removeCodexObservation(session.id);
+      if (session.kind === 'codex' && suppressCodexHook(session.id)) bus.removeCodexObservation(session.id);
     }
   });
   let inputDisconnectTimer: NodeJS.Timeout | undefined;
   const inputHooks = new Map<string, { id: string; fingerprint: string; result: Promise<string[] | undefined>; waiters: number }>();
   const completedInputHooks = new Map<string, number>();
   const transcripts = bus.mode === 'live' ? new TranscriptUsage(event => {
-    if (event.kind === 'codex' && opts.sharedSessions?.suppressCodexHook(event.sessionId)) return;
+    if (event.kind === 'codex' && suppressCodexHook(event.sessionId)) return;
     bus.ingest(event);
   }) : undefined;
   const zcodeApprovals = bus.mode === 'live' ? new ZCodeApprovals() : undefined;
@@ -187,8 +205,8 @@ export function startServer(opts: ServerOptions) {
         res.setHeader('cache-control', 'no-store');
         if (!opts.operatorCredentials?.verify(req.headers['x-agentmast-operator-token'])) return send(res, 403, { error: 'authentication required' });
         if (req.method === 'GET' && path === '/api/managed/state') {
-          const snapshot = opts.sharedSessions?.snapshot();
-          if (!snapshot) return send(res, 200, { threads: [], approvals: [] });
+          if (!opts.sharedSessions && !opts.proxySessions) return send(res, 200, { threads: [], approvals: [] });
+          const snapshot = managedSnapshot();
           // Secret questions are available only to the authenticated local web channel.
           if (!originAuth) snapshot.inputs = snapshot.inputs.filter(input => input.questions.every(question => !question.isSecret));
           return send(res, 200, snapshot);
@@ -259,7 +277,12 @@ export function startServer(opts: ServerOptions) {
             if (decisionRoute && typeof data.decision === 'string' && Object.keys(data).every(key => ['decision', 'contextHash', 'selection', 'scope'].includes(key))
               && (data.contextHash === undefined || typeof data.contextHash === 'string')
               && (data.selection === undefined || Array.isArray(data.selection)) && (data.scope === undefined || typeof data.scope === 'string')) {
-              const result = opts.sharedSessions.decide(decisionRoute[1], decisionRoute[2], data.decision, data.contextHash, data.selection, data.scope);
+              const snapshot = opts.proxySessions ? managedSnapshot() : undefined;
+              const proxyApproval = opts.proxySessions?.snapshot().approvals.some(approval => approval.threadId === decisionRoute[1] && approval.id === decisionRoute[2]);
+              if (snapshot && !snapshot.approvals.some(approval => approval.threadId === decisionRoute[1] && approval.id === decisionRoute[2])) return send(res, 409, { result: 'not_found' });
+              const result = proxyApproval
+                ? opts.proxySessions!.decide(decisionRoute[1], decisionRoute[2], data.decision, data.contextHash, data.selection, data.scope)
+                : opts.sharedSessions.decide(decisionRoute[1], decisionRoute[2], data.decision, data.contextHash, data.selection, data.scope);
               return send(res, result === 'submitted' ? 202 : 409, { result });
             }
           } catch { return send(res, 400, { error: 'request could not be completed' }); }
@@ -292,7 +315,7 @@ export function startServer(opts: ServerOptions) {
       const { transcriptPath, ...ev } = await readJson<AgentEvent & { transcriptPath?: unknown }>(req);
       if (!ev.sessionId || !ev.type) return send(res, 400, { error: 'sessionId and type are required' });
       const event = { ...ev, kind: ev.kind ?? 'generic', ts: ev.ts ?? Date.now() };
-      if (event.kind === 'codex' && opts.sharedSessions?.suppressCodexHook(event.sessionId)) return send(res, 202, { ok: true });
+      if (event.kind === 'codex' && suppressCodexHook(event.sessionId)) return send(res, 202, { ok: true });
       // ZCode can emit SessionStart when a user opens an existing conversation without running a turn.
       if (bus.mode === 'live' && event.kind === 'zcode' && event.type === 'session_start') return send(res, 202, { ok: true });
       bus.ingest(event);
@@ -350,7 +373,7 @@ export function startServer(opts: ServerOptions) {
       if (!body || typeof body.sessionId !== 'string' || !body.sessionId || typeof body.summary !== 'string' || !body.summary
         || typeof body.detail?.tool !== 'string' || !body.detail.tool) return send(res, 400, { error: 'invalid approval request' });
       const { sessionId, summary, detail, tool } = body;
-      if (body.origin === 'codex' && opts.sharedSessions?.suppressCodexHook(sessionId)) return send(res, 204);
+      if (body.origin === 'codex' && suppressCodexHook(sessionId)) return send(res, 204);
       const title = typeof body.title === 'string' ? body.title : undefined;
       const cwd = typeof body.cwd === 'string' ? body.cwd : undefined;
       const origin = body.origin === 'codex' || body.origin === 'zcode' || body.origin === 'claude-code' ? body.origin : undefined;
@@ -447,10 +470,10 @@ export function startServer(opts: ServerOptions) {
     let credential: string | undefined;
     let approvalCapable = false;
     let inputCapable = false;
-    const unsubscribe = opts.sharedSessions?.subscribe(() => {
+    const unsubscribe = subscribeManaged(() => {
       if (!credential || ws.readyState !== ws.OPEN) return;
       if (!opts.operatorCredentials?.verify(credential)) { ws.terminate(); return; }
-      ws.send(JSON.stringify({ type: 'snapshot', ...(opts.sharedSessions?.snapshot() ?? { threads: [], approvals: [] }) }));
+      ws.send(JSON.stringify({ type: 'snapshot', ...managedWireSnapshot() }));
     });
     const authenticationDeadline = setTimeout(() => { if (!credential) ws.terminate(); }, 5000).unref();
     const revalidate = setInterval(() => {
@@ -471,11 +494,11 @@ export function startServer(opts: ServerOptions) {
       }
       credential = (message as { token: string }).token;
       clearTimeout(authenticationDeadline);
-      if ((message as Record<string, unknown>).supportsApprovals === true) { approvalCapable = true; opts.sharedSessions?.setWebAvailable(true); }
+      if ((message as Record<string, unknown>).supportsApprovals === true) { approvalCapable = true; opts.sharedSessions?.setWebAvailable(true); opts.proxySessions?.setWebAvailable(true); }
       if ((message as Record<string, unknown>).supportsInput === true) { inputCapable = true; opts.sharedSessions?.setInputWebAvailable(true); }
-      ws.send(JSON.stringify({ type: 'snapshot', ...(opts.sharedSessions?.snapshot() ?? { threads: [], approvals: [] }) }));
+      ws.send(JSON.stringify({ type: 'snapshot', ...managedWireSnapshot() }));
     });
-    ws.on('close', () => { clearTimeout(authenticationDeadline); clearInterval(revalidate); unsubscribe?.(); if (approvalCapable) opts.sharedSessions?.setWebAvailable(false); if (inputCapable) opts.sharedSessions?.setInputWebAvailable(false); credential = undefined; });
+    ws.on('close', () => { clearTimeout(authenticationDeadline); clearInterval(revalidate); unsubscribe(); if (approvalCapable) { opts.sharedSessions?.setWebAvailable(false); opts.proxySessions?.setWebAvailable(false); } if (inputCapable) opts.sharedSessions?.setInputWebAvailable(false); credential = undefined; });
   });
 
   wss.on('connection', (ws: WebSocket, _req: IncomingMessage, role: 'web' | 'pty') => {
@@ -484,7 +507,7 @@ export function startServer(opts: ServerOptions) {
     const sendCards = () => {
       if (ws.readyState === ws.OPEN) for (const session of managedCards(authorized())) ws.send(JSON.stringify({ type: 'session_update', session }));
     };
-    const unsubManaged = opts.sharedSessions?.subscribe(sendCards);
+    const unsubManaged = subscribeManaged(sendCards);
     const revokeTimer = setInterval(() => { if (operatorToken && !authorized()) { operatorToken = undefined; sendCards(); } }, 1000).unref();
     if (role === 'web') {
       webClients.set(ws, true);

@@ -1,0 +1,35 @@
+import { expect, it, vi } from 'vitest';
+import type { ProxyConnection } from './proxy-transport.js';
+import { ProxyTelegramSessions } from './proxy-telegram-sessions.js';
+
+it('tracks only owned thread identities and gates web approval on a connected authenticated channel', () => {
+  const sessions = new ProxyTelegramSessions();
+  const upstream = vi.fn((_data: string) => true);
+  const connection: ProxyConnection = { sendClient: () => true, sendUpstream: upstream, close: () => {} };
+  sessions.attach(connection);
+  const receive = (direction: 'client' | 'upstream', message: unknown) => connection.onMessage?.(direction, Buffer.from(JSON.stringify(message)), false);
+  receive('upstream', { method: 'thread/started', params: { thread: { id: 'desktop', cwd: '/other' } } });
+  expect(sessions.suppressCodexHook('desktop')).toBe(false);
+  receive('client', { id: 1, method: 'thread/resume', params: { threadId: 'owned' } });
+  receive('upstream', { id: 1, result: { thread: { id: 'owned', sessionId: 'hook-id', cwd: '/workspace' } } });
+  expect(sessions.suppressCodexHook('owned')).toBe(true);
+  expect(sessions.suppressCodexHook('hook-id')).toBe(true);
+  expect(sessions.snapshot().threads[0]).toMatchObject({ id: 'owned', cwd: '/workspace', native: true, status: 'open' });
+  receive('upstream', { method: 'turn/started', params: { threadId: 'owned', turn: { id: 'turn' } } });
+  receive('upstream', { method: 'thread/tokenUsage/updated', params: { threadId: 'owned', turnId: 'turn', tokenUsage: { total: { inputTokens: 100, cachedInputTokens: 20, outputTokens: 10 } } } });
+  expect(sessions.snapshot().threads[0]).toMatchObject({ status: 'running', tokens: { input: 80, cacheRead: 20, output: 10 } });
+  receive('upstream', { id: 55, method: 'item/commandExecution/requestApproval', params: { threadId: 'owned', turnId: 'turn', itemId: 'item', kind: 'command', command: 'pwd', cwd: '/workspace', availableDecisions: ['accept', 'acceptForSession', 'decline'] } });
+  const approval = sessions.snapshot().approvals[0];
+  expect(approval.view.available).toEqual(['accept', 'decline']);
+  expect(sessions.decide('owned', approval.id, 'accept', approval.contextHash)).toBe('not_found');
+  sessions.setWebAvailable(true);
+  expect(sessions.decide('owned', approval.id, 'accept', 'incorrect')).toBe('not_found');
+  expect(sessions.decide('owned', approval.id, 'accept', approval.contextHash)).toBe('submitted');
+  expect(upstream).toHaveBeenCalledOnce();
+  receive('client', { id: 55, result: { decision: 'decline' } });
+  expect(upstream).toHaveBeenCalledOnce();
+  connection.onClose?.();
+  expect(sessions.suppressCodexHook('owned')).toBe(false);
+  expect(sessions.suppressCodexHook('hook-id')).toBe(false);
+  expect(sessions.snapshot().threads[0].status).toBe('disconnected');
+});

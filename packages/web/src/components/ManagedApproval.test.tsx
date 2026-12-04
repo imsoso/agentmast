@@ -3,6 +3,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { ManagedApprovalCard, type ManagedApproval } from './ManagedApproval';
 
+it('shows the execution environment on a command approval', () => {
+  const approval: ManagedApproval = { id:'approval', threadId:'thread', status:'pending', view:{ kind:'command', cwd:'/workspace', command:'pwd', environmentId:'local', contextComplete:true, available:['accept'] } };
+  const html = renderToStaticMarkup(<ManagedApprovalCard approval={approval} busy={false} onDecide={() => {}} />);
+  expect(html).toContain('Environment:');
+  expect(html).toContain('local');
+  expect(html).toContain('Allow once');
+});
+
 it('shows the complete diff and only offers approval with an exact review hash', () => {
   const approval: ManagedApproval = { id:'approval', threadId:'thread', status:'pending', contextHash:'a'.repeat(64), view:{ kind:'file', contextComplete:true, available:['accept','acceptForSession','decline'], changes:[{path:'/tmp/file',operation:'update',diff:'@@ -1 +1 @@\n-old\n+new\n'}] } };
   const render = (value: ManagedApproval) => renderToStaticMarkup(<ManagedApprovalCard approval={value} busy={false} onDecide={() => {}} />);

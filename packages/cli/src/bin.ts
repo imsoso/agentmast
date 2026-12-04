@@ -87,7 +87,7 @@ async function cmdUp(flags: Record<string, string | boolean>) {
   const operatorCredentials = new OperatorCredentials(stateDir());
   const shellQuote = (value: string) => process.platform === 'win32' ? `"${value}"` : `'${value.replace(/'/g, "'\\''")}'`;
   const pairingCommand = `${shellQuote(process.execPath)} ${shellQuote(resolve(process.argv[1]))} pair`;
-  const srv = await startServer({ bus, port, token, operatorCredentials, sharedSessions, openCodexBridge, pairingCommand, approvalTimeoutSec, webDir: webDir() });
+  const srv = await startServer({ bus, port, token, operatorCredentials, sharedSessions, proxySessions, openCodexBridge, pairingCommand, approvalTimeoutSec, webDir: webDir() });
   try {
     writeAtomically(join(stateDir(), 'port'), `${new URL(srv.url).port}\n`);
   } catch (error) {
