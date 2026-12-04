@@ -39,7 +39,7 @@ export function approvalText(approval: ApprovalRequest): string | undefined {
 function resultText(item: TelegramApproval): string {
   const d = item.decision;
   if (!d) return 'Awaiting decision';
-  const destination = item.request.origin === 'zcode' ? 'ZCode' : item.request.origin === 'codex' ? 'Codex' : item.request.origin === 'claude-code' ? 'Claude Code' : 'the terminal';
+  const destination = item.request.origin === 'zcode' ? 'ZCode' : item.request.origin === 'codex' ? 'Codex' : item.request.origin === 'claude-code' ? 'Claude Code' : item.request.origin === 'antigravity' ? 'Antigravity' : 'the terminal';
   if (d.by === 'timeout') return `Timed out · Continue in ${destination}`;
   if (d.by === 'session_end') return 'Session ended';
   if (d.by === 'cancelled') return 'Approval cancelled';
@@ -61,8 +61,8 @@ export function renderApprovals(header: string, items: TelegramApproval[]) {
           { text: 'Approve', callback_data: `a:${request.id}:approve` },
           ...(request.permissionSuggestions?.length ? [{ text:'Approve update 1', callback_data:`a:${request.id}:s0` }] : []),
           { text: 'Reject', callback_data: `a:${request.id}:reject` },
-          { text: 'Reply', callback_data: `a:${request.id}:reply` },
-          ...(request.origin ? [{ text: `Use ${request.origin === 'zcode' ? 'ZCode' : request.origin === 'claude-code' ? 'Claude Code' : 'Codex'}`, callback_data: `a:${request.id}:defer` }] : []),
+          ...(request.origin === 'antigravity' ? [] : [{ text: 'Reply', callback_data: `a:${request.id}:reply` }]),
+          ...(request.origin ? [{ text: `Use ${request.origin === 'zcode' ? 'ZCode' : request.origin === 'claude-code' ? 'Claude Code' : request.origin === 'antigravity' ? 'Antigravity' : 'Codex'}`, callback_data: `a:${request.id}:defer` }] : []),
         ], ...(request.permissionSuggestions ?? []).slice(1).map((_suggestion, index) => [{ text:`Approve update ${index + 2}`, callback_data:`a:${request.id}:s${index + 1}` }])]),
     },
     link_preview_options: { is_disabled: true } as const,

@@ -61,7 +61,7 @@ flowchart LR
 | `agentmast hook ...` | 已实现 | 由各客户端的 Hook 进程调用（安装配置直接指向 `dist/hook.js`） |
 | `agentmast telegram setup` | 已实现 | 配置 bot token，并在私聊完成限时配对 |
 | `agentmast codex [args...]` | 已实现 | 在当前终端目录（支持原生 `resume` 选择器）以独立代理令牌启动连入 daemon 串联代理的原生 Codex TUI |
-| `agentmast acp-proxy [-- agy acp ...]` | P1 待实现 | 串联代理 `IDE <-> agy acp` stdio JSON-RPC 流，单次仲裁并接管 ACP 审批 |
+| `agentmast acp-proxy [-- agy acp ...]` | P1 进行中 | 串联代理 `IDE <-> agy acp` stdio JSON-RPC 流；完整上下文的单次审批已接入仲裁，真实编辑器验收与 Token 同步待完成 |
 | `agentmast open` | 已实现 | 打开看板并自动授予短时网页凭据 |
 | `agentmast operator-token revoke` | 已实现 | 吊销当前网页短时操作者凭据 |
 | `agentmast bench` / `pause` / `resume` | 路线图待办 | 实测基准生成与临时停用远程审批 |

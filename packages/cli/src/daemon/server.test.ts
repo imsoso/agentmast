@@ -131,6 +131,19 @@ it('routes a Claude Code permission to the web and defers when no receiver is av
   });
 });
 
+it('routes a complete Antigravity permission and rejects unsupported reply decisions', async () => {
+  await withLiveServer(async (bus, post, routing) => {
+    routing.setWebAvailable(true);
+    const pending = post('/api/approvals', {sessionId:'acp',origin:'antigravity',summary:'Antigravity permission',detail:{tool:'execute',context:'{"command":"pwd"}'}});
+    await expect.poll(() => bus.snapshot().approvals).toHaveLength(1);
+    const approval = bus.snapshot().approvals[0];
+    expect(approval.origin).toBe('antigravity');
+    expect(bus.decide({approvalId:approval.id,action:'reply',text:'x',by:'web'})).toBe(false);
+    expect(bus.decide({approvalId:approval.id,action:'approve',by:'web'})).toBe(true);
+    expect(JSON.parse((await pending).body!)).toMatchObject({action:'approve'});
+  });
+});
+
 it('preserves only a valid upstream permission update and returns the selected identifier', async () => {
   const { permissionSuggestions } = await import('../adapters/permission-suggestions.js');
   const { nativePermissionOutput } = await import('../adapters/native-approval.js');

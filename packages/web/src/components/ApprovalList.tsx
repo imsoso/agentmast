@@ -26,7 +26,7 @@ function ApprovalItem({ approval, connected, onDecide, shortcutActive }: {
       const target = event.target instanceof HTMLElement ? event.target : null;
       const editable = !!target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"]');
       const action = approvalShortcut(event, editable, !!native);
-      if (!action) return;
+      if (!action || (action === 'reply' && approval.origin === 'antigravity')) return;
       event.preventDefault();
       if (action === 'reply') setReplying(true);
       else onDecide(approval.id, action);
@@ -50,7 +50,7 @@ function ApprovalItem({ approval, connected, onDecide, shortcutActive }: {
       {approval.detail.description && <p className="mt-2 break-words text-xs text-zinc-300">{approval.detail.description}</p>}
       <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-xs leading-5 text-zinc-300"><code>{approval.detail.diffPreview && native ? approval.detail.diffPreview : detail}</code></pre>
       {approval.detail.context && (
-        <details open={!!approval.permissionSuggestions?.length} className="mt-2 rounded-md border border-zinc-700/70 px-2.5 py-1.5 text-xs text-zinc-300">
+        <details open={!!approval.permissionSuggestions?.length || approval.origin === 'antigravity'} className="mt-2 rounded-md border border-zinc-700/70 px-2.5 py-1.5 text-xs text-zinc-300">
           <summary className="cursor-pointer">{approval.detail.command || approval.detail.diffPreview ? 'Additional request details' : 'Tool arguments'}</summary>
           <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono">{approval.detail.context}</pre>
         </details>
@@ -63,9 +63,9 @@ function ApprovalItem({ approval, connected, onDecide, shortcutActive }: {
         <button type="button" disabled={!connected} className="deck-button deck-button-approve" aria-keyshortcuts={shortcutActive && connected ? '1' : undefined} onClick={() => onDecide(approval.id, 'approve')}>{badge(1)} Approve</button>
         {approval.permissionSuggestions?.map((suggestion, index) => <button key={suggestion.id} type="button" disabled={!connected} className="deck-button" onClick={() => onDecide(approval.id, 'approve', undefined, suggestion.id)}>Approve update {index + 1}</button>)}
         <button type="button" disabled={!connected} className="deck-button" aria-keyshortcuts={shortcutActive && connected ? '2' : undefined} onClick={() => onDecide(approval.id, 'reject')}>{badge(2)} Reject</button>
-        <button type="button" disabled={!connected} className="deck-button" aria-keyshortcuts={shortcutActive && connected ? '3' : undefined} aria-expanded={replying} onClick={() => setReplying(value => !value)}>
+        {approval.origin !== 'antigravity' && <button type="button" disabled={!connected} className="deck-button" aria-keyshortcuts={shortcutActive && connected ? '3' : undefined} aria-expanded={replying} onClick={() => setReplying(value => !value)}>
           {badge(3)} <Icon name="reply" className="size-3.5" /> Reply
-        </button>
+        </button>}
         {native && <button type="button" disabled={!connected} className="deck-button" aria-keyshortcuts={shortcutActive && connected ? '4' : undefined} onClick={() => onDecide(approval.id, 'defer')}>{badge(4)} Use {native}</button>}
       </div>
       {native && <p className="mt-2 text-xs text-zinc-400">For other permission options, select Use {native}.</p>}

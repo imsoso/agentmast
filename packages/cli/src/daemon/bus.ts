@@ -186,6 +186,7 @@ export class Bus {
   decide(d: Decision): boolean {
     const p = this.approvals.get(d.approvalId);
     if (!p || (d.action === 'defer' && (!p.req.origin || (d.by !== 'web' && d.by !== 'telegram' && d.by !== 'unavailable')))) return false;
+    if (p.req.origin === 'antigravity' && d.action === 'reply') return false;
     if (d.suggestionId !== undefined && (d.action !== 'approve' || (d.by !== 'web' && d.by !== 'telegram') || !p.req.permissionSuggestions?.some(suggestion => suggestion.id === d.suggestionId))) return false;
     const resolvedAt = Date.now();
     if ((d.by === 'web' || d.by === 'telegram' || d.by === 'replay') && resolvedAt >= p.req.expiresAt) {

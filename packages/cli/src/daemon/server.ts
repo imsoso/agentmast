@@ -348,7 +348,7 @@ export function startServer(opts: ServerOptions) {
       if (body.origin === 'codex' && suppressCodexHook(sessionId)) return send(res, 204);
       const title = typeof body.title === 'string' ? body.title : undefined;
       const cwd = typeof body.cwd === 'string' ? body.cwd : undefined;
-      const origin = body.origin === 'codex' || body.origin === 'zcode' || body.origin === 'claude-code' ? body.origin : undefined;
+      const origin = body.origin === 'codex' || body.origin === 'zcode' || body.origin === 'claude-code' || body.origin === 'antigravity' ? body.origin : undefined;
       const suggestions = (origin === 'claude-code' || origin === 'zcode') && Array.isArray(body.permissionSuggestions) && body.permissionSuggestions.length <= 8
         ? body.permissionSuggestions.flatMap(candidate => {
           try {

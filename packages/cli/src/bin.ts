@@ -217,6 +217,7 @@ Usage:
   agentmast uninstall-hooks [--codex|--zcode|--antigravity] [--project]
   agentmast telegram setup                       pair a private Telegram chat
   agentmast codex [args...]                      launch Codex through the approval bridge
+  agentmast acp-proxy [-- agy acp ...]           proxy ACP through the approval bridge
   agentmast open                                  open an authorized dashboard
   agentmast operator-token revoke                 revoke the dashboard credential
 
@@ -228,6 +229,7 @@ const { cmd, flags, positional } = parseArgs(process.argv.slice(2));
 const commands: Record<string, () => Promise<void> | void> = {
   up: () => cmdUp(flags),
   codex: () => cmdCodex(process.argv.slice(3)),
+  'acp-proxy': async () => { process.exitCode = await (await import('./acp/proxy.js')).runAcpProxy(positional); },
   open: cmdOpen,
   demo: () => cmdDemo(flags),
   'install-hooks': () => cmdHooks(flags, true),

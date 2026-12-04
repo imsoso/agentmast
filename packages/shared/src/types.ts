@@ -88,7 +88,7 @@ export interface ApprovalRequest {
   /** one-line summary, used as Telegram card title */
   summary: string;
   ruleId?: string;
-  origin?: 'codex' | 'zcode' | 'claude-code';
+  origin?: 'codex' | 'zcode' | 'claude-code' | 'antigravity';
   permissionSuggestions?: Array<{ id: string; display: string }>;
   detail: { tool: string; command?: string; filePath?: string; diffPreview?: string; context?: string; description?: string };
 }
