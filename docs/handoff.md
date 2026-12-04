@@ -10,8 +10,8 @@
   2. **彻底禁止网页端「手动敲配对码（`agentmast pair`）+ 手动填 `cwd` 路径新建会话 + 手动选/输 `threadId` 勾选 Resume + 网页聊天输入框」**：实操验证确认这套交互不可用。会话必须永远从用户原本的终端 / IDE 发起，看板体验必须是 **0 手动配对、0 填路径、0 输 Session ID**。
 - **四平台当前进度与首要改造**：
   - **Claude Code / ZCode**：已实现终端/桌面零感发起 + `PermissionRequest` Hook 接管；网页与 Telegram 可选择完整展示的原生权限建议并通过 `updatedPermissions` 原样回传，未知授权范围只能在原客户端选择。真实客户端验收及 TG 工具覆盖面仍待补。
-    ZCode 4.0.0 官方源码当前未将内部 `suggestedPermissionUpdates` 传给 PermissionRequest Hook，虽协议兼容该字段，实际建议是否出现仍须通过真实客户端核验。
-    隔离入口已验证：真实 CLI 以干净环境、临时 `os.homedir()` 视图和 `ZCODE_DATA_BASE_DIR` / `ZCODE_STORAGE_DIR` 启动，macOS 沙箱禁止读取或写入真实 `.zcode`、`.zcode-beta` 和钥匙串；Hook 配置审查实测读取临时用户配置。此验证尚不覆盖模型请求、实际 Hook 执行和原生审批。
+    ZCode 4.0.0 官方源码当前未将内部 `suggestedPermissionUpdates` 传给 PermissionRequest Hook；隔离真实 CLI 的 Bash 请求实测也未包含建议字段，因此不能向远端提供该请求的同类授权选项。
+    隔离入口已验证：真实 CLI 以干净环境、临时 `os.homedir()` 视图和 `ZCODE_DATA_BASE_DIR` / `ZCODE_STORAGE_DIR` 启动，macOS 沙箱禁止读取或写入真实 `.zcode`、`.zcode-beta` 和钥匙串。模拟模型下的真实 TUI、Hook、daemon 和认证看板链路验证了看板先批准、终端先拒绝及旧按钮失效；真实模型和 Telegram 尚待验收。
   - **Codex（P0 双向门禁和 P0-2 已完成）**：`agentmast codex` 通过 daemon 串联代理保留原生 TUI；单次命令审批可由终端、鉴权网页或 Telegram 抢先处理。真实终端/TG 双向测试、原生 `resume` 与看板断线回退已验证，独立 Codex Desktop 当前会话并行可用。网页建会话、恢复、聊天及手动配对已移除；`agentmast up` / `agentmast open` 通过一次性票据自动授予 30 分钟网页凭据。代理会话已通过 `Bus` 发布状态并复用统一 `ApprovalList`；未知或上下文不完整的审批仍回原客户端。
   - **Antigravity**：Hook 已接入活动与 transcript Token 观测；`agentmast acp-proxy` 已具备保守的单次审批串联仲裁。真实 `agy acp` 在临时 Gemini 配置、合成密钥及本地模拟模型下，通过真实 daemon 和认证看板 WebSocket 验证远程批准、模拟 IDE 抢先拒绝及旧审批失效；真实编辑器 / Telegram 审批和 Token 同步仍待验收。`allow_always` 生效范围单列验收，不在网页做新建或加载会话表单。
 - **接手首要待办**：P0 收敛与审批卡片字体调整已完成；P1 Codex 持久命令前缀、命令 / 主机会话授权及权限会话范围已实现，隔离真实 app-server 已验证前缀的跨会话范围和权限的跨轮范围。权限会话范围仅对已实测的 0.173.0-alpha.4.1 开放。继续按 [四平台统一看板与同类授权改造待办](./roadmap.md#四平台统一看板与同类授权改造待办) 推进。
