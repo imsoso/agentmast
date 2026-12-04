@@ -98,7 +98,7 @@ with tempfile.TemporaryDirectory(prefix='agentmast-zcode-approval-') as director
                 raise RuntimeError('unexpected native hook payload')
             if 'permission_suggestions' in data or 'permissionSuggestions' in data:
                 raise RuntimeError('ZCode provided unexpected suggestions; update the capability assessment')
-            if (workspace / 'marker').exists() != (mode == 'remote'):
+            if (workspace / 'marker').exists() != (mode != 'native'):
                 raise RuntimeError('tool execution did not match the winning decision')
             print(f'{mode}: real ZCode TUI and hook passed; no permission suggestions')
         finally:
