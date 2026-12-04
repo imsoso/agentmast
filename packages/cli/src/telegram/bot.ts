@@ -6,7 +6,7 @@ import type { InputRequest } from '@agentdeck/shared';
 import type { ApprovalRouting } from '../daemon/approval-routing.js';
 import type { TelegramConfig } from './config.js';
 import { botApiSignal, createTelegramBot, pollTelegram, retryableTelegramError, telegramFailure } from './poll.js';
-import { approvalText, MESSAGE_BUDGET, renderApprovals, type TelegramApproval } from './render.js';
+import { approvalPresentationHash, approvalText, MESSAGE_BUDGET, renderApprovals, type TelegramApproval } from './render.js';
 import { installTelegramInputNotices } from './input-notices.js';
 import { installManagedCodexTelegram, type ManagedTelegramSessions } from './managed-codex.js';
 
@@ -133,7 +133,12 @@ export function installTelegramApprovals(
     const actionable = fullText !== undefined && /^[\w-]+$/.test(request.id) && Buffer.byteLength(`a:${request.id}:approve`) <= 64
       && fullHeader.length + fullText.length + 100 <= MESSAGE_BUDGET;
     const header = actionable ? fullHeader : `AgentMast · ${title.slice(0, 120)}`;
-    const item: TelegramApproval = { request, fullText: fullText ?? '', actionable };
+    const item: TelegramApproval = {
+      request,
+      fullText: actionable ? fullText : '',
+      ...(actionable ? { presentationHash: approvalPresentationHash(request, fullText) } : {}),
+      actionable,
+    };
     let group = active.get(request.sessionId);
     if (!group || group.header !== header || request.createdAt - group.createdAt > 10_000 || group.items.every(entry => entry.decision)
       || renderApprovals(group.header, [...group.items, item]).text.length + (group.items.length + 1) * 80 > MESSAGE_BUDGET) {
@@ -184,7 +189,9 @@ export function installTelegramApprovals(
     const [, approvalId, action] = ctx.match;
     const target = pending.get(approvalId);
     const request = bus.getApproval(approvalId);
-    if (!target?.item.actionable || !request || request.expiresAt <= Date.now()
+    const rendered = request ? approvalText(request) : undefined;
+    if (!target?.item.actionable || !target.item.presentationHash || !request || rendered === undefined
+      || approvalPresentationHash(request, rendered) !== target.item.presentationHash || request.expiresAt <= Date.now()
       || ctx.callbackQuery.message?.message_id !== target.group.messageId || target.group.messageId === undefined) {
       await ctx.answerCallbackQuery('This approval is no longer available here.');
       return;
@@ -225,6 +232,14 @@ export function installTelegramApprovals(
     }
     const approvalId = replyTo === undefined ? undefined : replies.get(replyTo);
     if (!approvalId) return;
+    const target = pending.get(approvalId);
+    const request = bus.getApproval(approvalId);
+    const rendered = request ? approvalText(request) : undefined;
+    if (!target?.item.actionable || !target.item.presentationHash || !request || rendered === undefined
+      || approvalPresentationHash(request, rendered) !== target.item.presentationHash) {
+      await ctx.reply('This approval is no longer pending.');
+      return;
+    }
     const raw = ctx.message.text;
     if (!raw.trim() || raw.length > MAX_APPROVAL_REPLY_LENGTH) {
       await ctx.reply(`Enter feedback of up to ${MAX_APPROVAL_REPLY_LENGTH} characters.`);

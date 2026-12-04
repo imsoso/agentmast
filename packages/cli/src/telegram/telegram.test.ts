@@ -99,12 +99,18 @@ describe('Telegram pairing', () => {
 });
 
 describe('Telegram approvals', () => {
-  it('only offers Telegram approval when the tool parameters are fully represented', () => {
+  it('only offers Telegram approval when the tool parameters are safely and completely represented', () => {
     const base = { id: 'fixture', sessionId: 's', createdAt: 1, expiresAt: 2, risk: 'unrated', summary: 'fixture' } as const;
     expect(approvalText({ ...base, origin: 'zcode', detail: { tool: 'Read', filePath: 'file', context: JSON.stringify({ file_path: 'file', extra: 'hidden' }) } })).toBeUndefined();
-    expect(approvalText({ ...base, origin: 'claude-code', detail: { tool: 'Write', context: 'private content' } })).toBeUndefined();
+    expect(approvalText({ ...base, origin: 'claude-code', detail: { tool: 'Write', context: 'not json' } })).toBeUndefined();
+    expect(approvalText({ ...base, origin: 'claude-code', detail: { tool: 'Write', filePath: 'a.ts', context: JSON.stringify({ file_path: 'a.ts', content: 'line1\nline2\n' }) } })).toContain('line1\nline2');
+    expect(approvalText({ ...base, origin: 'claude-code', detail: { tool: 'Edit', filePath: 'a.ts', context: JSON.stringify({ file_path: 'a.ts', old_string: 'old', new_string: 'new', replace_all: true }) } })).toContain('Remove:\nold\nAdd:\nnew');
+    expect(approvalText({ ...base, origin: 'claude-code', detail: { tool: 'Write', filePath: 'a.ts', context: JSON.stringify({ file_path: 'a.ts', content: 'bad\u001b[31m' }) } })).toBeUndefined();
     expect(approvalText({ ...base, origin: 'claude-code', detail: { tool: 'Bash', command: 'pwd' } })).toContain('pwd');
-    expect(approvalText({ ...base, origin: 'claude-code', detail: { tool: 'Bash', command: 'pwd', context: '{"extra":true}' } })).toBeUndefined();
+    expect(approvalText({ ...base, origin: 'claude-code', detail: { tool: 'Bash', command: 'pwd', context: JSON.stringify({ timeout: 5000 }) } })).toContain('timeout: 5000');
+    expect(approvalText({ ...base, origin: 'claude-code', detail: { tool: 'Bash', command: 'pwd', context: JSON.stringify({ nested: { secret: true } }) } })).toBeUndefined();
+    expect(approvalText({ ...base, origin: 'zcode', detail: { tool: 'Bash', command: 'npm test', description: 'Run tests' } })).toContain('npm test');
+    expect(approvalText({ ...base, origin: 'claude-code', detail: { tool: 'WebFetch', context: JSON.stringify({ url: 'https://example.test' }) } })).toBeUndefined();
   });
   it('returns a native approval to its original client without approving it', async () => {
     const { bot, calls, tap } = fixture();
@@ -218,34 +224,52 @@ describe('Telegram approvals', () => {
     }
   });
 
-  it('keeps ZCode file contents and arbitrary tool arguments in the web approval', async () => {
+  it('delivers complete bounded Write/Edit/Bash approvals to Telegram while keeping oversized or arbitrary tool payloads web-only', async () => {
     const { bot, calls, tap } = fixture();
     const bus = new Bus({ mode: 'live' });
     const delivery = vi.fn();
     const dispose = installTelegramApprovals(bot, { token, chatId: 41, userId: 41 }, bus, undefined, delivery);
-    const event = { kind: 'zcode', sessionId: 'session', type: 'notify', ts: 1 } as const;
+    const zcodeOversized = { kind: 'zcode', sessionId: 'zcode-oversized', type: 'notify', ts: 1 } as const;
+    const zcodeWrite = { kind: 'zcode', sessionId: 'zcode-write', type: 'notify', ts: 1 } as const;
+    const claudeCustom = { kind: 'claude-code', sessionId: 'claude-custom', type: 'notify', ts: 1 } as const;
+    const claudeEdit = { kind: 'claude-code', sessionId: 'claude-edit', type: 'notify', ts: 1 } as const;
     try {
-      const write = nativeApproval(event, { tool_name: 'Write', tool_input: { file_path: 'sample.txt', content: 'fixture private body' } })!;
-      const read = nativeApproval(event, { tool_name: 'Read', tool_input: { file_path: 'sample.txt' } })!;
-      const writing = bus.requestApproval({ id: 'write', ...write });
-      const reading = bus.requestApproval({ id: 'read', ...read });
+      const oversized = nativeApproval(zcodeOversized, { tool_name: 'Write', tool_input: { file_path: 'big.txt', content: 'fixture private body '.repeat(200) } })!;
+      const custom = nativeApproval(claudeCustom, { tool_name: 'WebFetch', tool_input: { url: 'https://example.test', prompt: 'private prompt' } })!;
+      const write = nativeApproval(zcodeWrite, { tool_name: 'Write', tool_input: { file_path: 'sample.txt', content: 'hello\nworld' } })!;
+      const edit = nativeApproval(claudeEdit, { tool_name: 'Edit', tool_input: { file_path: 'app.ts', old_string: 'a', new_string: 'b' } })!;
+      const bigPending = bus.requestApproval({ id: 'oversized', ...oversized });
+      const customPending = bus.requestApproval({ id: 'custom', ...custom });
+      const writePending = bus.requestApproval({ id: 'write', ...write });
+      const editPending = bus.requestApproval({ id: 'edit', ...edit });
       await settled();
 
-      const writeNotice = calls[0];
-      const readNotice = calls.at(-1)!;
-      expect(writeNotice.payload.text).toContain('review the complete permission request');
-      expect(readNotice.payload.text).toContain('sample.txt');
-      expect(writeNotice.payload.reply_markup).toEqual({ inline_keyboard: [] });
-      expect(readNotice.payload.reply_markup).toMatchObject({ inline_keyboard: [[{ callback_data: 'a:read:approve' }, {}, {}, { callback_data: 'a:read:defer' }]] });
-      expect(delivery.mock.calls).toEqual([['write', false], ['read', true]]);
+      const oversizedNotice = calls.find(call => call.method === 'sendMessage' && String(call.payload.text).includes('review the complete permission request'));
+      const customNotice = calls.filter(call => call.method === 'sendMessage' && String(call.payload.text).includes('review the complete permission request'))[1];
+      const writeNotice = calls.find(call => call.method === 'sendMessage' && String(call.payload.text).includes('hello\nworld'))!;
+      const editNotice = calls.find(call => call.method === 'sendMessage' && String(call.payload.text).includes('Remove:\na\nAdd:\nb'))!;
+      expect(oversizedNotice?.payload.reply_markup).toEqual({ inline_keyboard: [] });
+      expect(customNotice?.payload.reply_markup).toEqual({ inline_keyboard: [] });
+      expect(writeNotice.payload.text).toContain('sample.txt');
+      expect(editNotice.payload.text).toContain('app.ts');
+      expect(delivery.mock.calls).toEqual([['oversized', false], ['custom', false], ['write', true], ['edit', true]]);
       expect(JSON.stringify(calls)).not.toContain('fixture private');
-      expect(bus.getApproval('write')?.detail.context).toContain('fixture private body');
+      expect(JSON.stringify(calls)).not.toContain('private prompt');
+      expect(bus.getApproval('oversized')?.detail.context).toContain('fixture private body');
+
+      await tap(oversizedNotice!.messageId!, 'a:oversized:approve');
+      await tap(customNotice!.messageId!, 'a:custom:approve');
+      expect(bus.getApproval('oversized')).toBeDefined();
+      expect(bus.getApproval('custom')).toBeDefined();
+
       await tap(writeNotice.messageId!, 'a:write:approve');
-      expect(bus.getApproval('write')).toBeDefined();
-      await tap(readNotice.messageId!, 'a:read:approve');
-      await expect(reading).resolves.toMatchObject({ by: 'telegram', action: 'approve' });
-      bus.decide({ approvalId: 'write', action: 'reject', by: 'web' });
-      await expect(writing).resolves.toMatchObject({ action: 'reject', by: 'web' });
+      await tap(editNotice.messageId!, 'a:edit:approve');
+      await expect(writePending).resolves.toMatchObject({ by: 'telegram', action: 'approve' });
+      await expect(editPending).resolves.toMatchObject({ by: 'telegram', action: 'approve' });
+      bus.decide({ approvalId: 'oversized', action: 'reject', by: 'web' });
+      bus.decide({ approvalId: 'custom', action: 'reject', by: 'web' });
+      await expect(bigPending).resolves.toMatchObject({ action: 'reject', by: 'web' });
+      await expect(customPending).resolves.toMatchObject({ action: 'reject', by: 'web' });
     } finally {
       bus.reset();
       dispose();
