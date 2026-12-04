@@ -78,7 +78,7 @@ it('leaves unrelated messages alone and rejects stale or unsupported remote deci
   expect(receive('upstream', { id: 2, method: 'other/request', params: {} })).toBeUndefined();
   expect(receive('client', { id: 2, result: {} })).toBeUndefined();
   expect(arbitration.decide(approval.id, 'accept', 'wrong')).toBe('not_found');
-  expect(arbitration.decide(approval.id, 'acceptForSession', approval.contextHash)).toBe('invalid');
+  expect(arbitration.decide(approval.id, 'acceptForSession', approval.contextHash)).toBe('invalid'); // upstream did not offer it
   expect(upstream).not.toHaveBeenCalled();
   connection.onClose?.();
 });

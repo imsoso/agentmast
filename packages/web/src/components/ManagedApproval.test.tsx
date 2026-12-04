@@ -11,6 +11,16 @@ it('shows the execution environment on a command approval', () => {
   expect(html).toContain('Allow once');
 });
 
+it('identifies the offered command or host session scope and requires a review hash', () => {
+  const approval: ManagedApproval = { id:'approval', threadId:'thread', status:'pending', contextHash:'a'.repeat(64), view:{ kind:'command', cwd:'/workspace', command:'curl https://example.test', contextComplete:true, available:['accept','acceptForSession'] } };
+  const render = (value: ManagedApproval) => renderToStaticMarkup(<ManagedApprovalCard approval={value} busy={false} onDecide={() => {}} />);
+  expect(render(approval)).toContain('Allow command for session');
+  expect(render({ ...approval, contextHash:undefined })).not.toContain('Allow command for session');
+  const network = render({ ...approval, view:{ ...approval.view, network:{protocol:'https', host:'example.test'} } });
+  expect(network).toContain('Allow host for session');
+  expect(network).toContain('allows this host for this conversation');
+});
+
 it('shows the exact persistent rule and only offers it with a complete reviewed context', () => {
   const approval: ManagedApproval = { id:'approval', threadId:'thread', status:'pending', contextHash:'a'.repeat(64), view:{ kind:'command', cwd:'/workspace', command:'git status', contextComplete:true, available:['accept'], execPolicyPrefix:['git','status'] } };
   const render = (value: ManagedApproval) => renderToStaticMarkup(<ManagedApprovalCard approval={value} busy={false} onDecide={() => {}} />);
@@ -37,14 +47,15 @@ it('shows the complete diff and only offers approval with an exact review hash',
 });
 
 it('displays requested permissions and requires an explicit selection', () => {
-  const approval: ManagedApproval = { id:'approval', threadId:'thread', status:'pending', contextHash:'a'.repeat(64), view:{ kind:'permission', cwd:'/workspace', environmentId:'local', contextComplete:true, available:['grant','decline'], choices:[{id:'network',kind:'network'},{id:'read:1',kind:'read',path:'/workspace/a'},{id:'write:2',kind:'write',path:'/workspace/b'}] } };
+  const approval: ManagedApproval = { id:'approval', threadId:'thread', status:'pending', contextHash:'a'.repeat(64), view:{ kind:'permission', cwd:'/workspace', environmentId:'local', contextComplete:true, sessionAvailable:true, available:['grant','decline'], choices:[{id:'network',kind:'network'},{id:'read:1',kind:'read',path:'/workspace/a'},{id:'write:2',kind:'write',path:'/workspace/b'}] } };
   const html = renderToStaticMarkup(<ManagedApprovalCard approval={approval} busy={false} onDecide={() => {}} />);
   expect(html).toContain('Network access');
   expect(html).toContain('Read: /workspace/a');
   expect(html).toContain('Write: /workspace/b');
   expect(html).toContain('Environment:');
-  expect(html).toContain('this turn only');
+  expect(html).toContain('the rest of this session');
   expect(html).toMatch(/<button disabled=""[^>]*>Grant selected for this turn/);
+  expect(html).toMatch(/<button disabled=""[^>]*>Grant selected for this session/);
   expect(html).toContain('Deny all');
 });
 

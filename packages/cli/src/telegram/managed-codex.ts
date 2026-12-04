@@ -27,7 +27,7 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
       const hash = digest(view);
       if (view.kind === 'permission') {
         const lines = view.choices.map((choice, i) => `${i + 1}. ${choice.kind === 'network' ? 'Network access' : `${choice.kind === 'read' ? 'Read' : 'Write'}: ${choice.path}`}`);
-        const text = `AgentMast · Codex permission request\nDirectory: ${view.cwd ?? '(unavailable)'}${view.environmentId ? `\nEnvironment: ${view.environmentId}` : ''}${view.reason ? `\nReason: ${view.reason}` : ''}\n\n${view.contextComplete ? lines.join('\n') : 'Permission details are incomplete; granting is unavailable.'}\n\n${view.contextComplete ? 'Reply with selected numbers separated by commas. A confirmation will show the selected permissions for this turn.' : 'Use the authenticated webpage for details.'}`;
+        const text = `AgentMast · Codex permission request\nDirectory: ${view.cwd ?? '(unavailable)'}${view.environmentId ? `\nEnvironment: ${view.environmentId}` : ''}${view.reason ? `\nReason: ${view.reason}` : ''}\n\n${view.contextComplete ? lines.join('\n') : 'Permission details are incomplete; granting is unavailable.'}\n\n${view.contextComplete ? `Reply with selected numbers separated by commas. A confirmation will show the selection${view.sessionAvailable ? ' and let you choose this turn or this session' : ' for this turn'}.` : 'Use the authenticated webpage for details.'}`;
         if (text.length > 3500 || !view.available.includes('decline')) continue;
         pending.add(approval.id);
         publish({ id: approval.id, threadId: approval.threadId, kind: 'permission', hash, sending: false }, text,
@@ -40,11 +40,13 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
       const prefixText = view.kind === 'command' && view.execPolicyPrefix && view.contextComplete
         ? `\n\nPersistent Codex rule: allow future commands beginning with this exact prefix, across sessions until removed:\n${JSON.stringify(view.execPolicyPrefix)}` : '';
       const showPrefix = !!prefixText && baseText.length + prefixText.length <= 3500;
-      const text = showPrefix ? baseText + prefixText : baseText;
-      const choices = view.available.filter(choice => choice !== 'acceptForSession' && (choice !== 'accept' || view.contextComplete));
+      const sessionText = view.kind === 'command' && view.contextComplete && view.available.includes('acceptForSession')
+        ? view.network ? '\n\nSession approval allows this host for this conversation.' : '\n\nSession approval allows this command for this session.' : '';
+      const text = (showPrefix ? baseText + prefixText : baseText) + sessionText;
+      const choices = view.available.filter(choice => (choice !== 'acceptForSession' || view.kind === 'command') && (!['accept', 'acceptForSession'].includes(choice) || view.contextComplete));
       if (text.length > 3500 || !choices.length) continue;
       pending.add(approval.id);
-      const buttons = choices.map(choice => ({ text: choice === 'accept' ? 'Allow once' : choice === 'decline' ? 'Deny' : 'Cancel', callback_data: `mc:${approval.id}:${choice}` }));
+      const buttons = choices.map(choice => ({ text: choice === 'accept' ? 'Allow once' : choice === 'acceptForSession' ? (view.kind === 'command' && view.network ? 'Allow host for session' : 'Allow command for session') : choice === 'decline' ? 'Deny' : 'Cancel', callback_data: `mc:${approval.id}:${choice}` }));
       if (showPrefix) buttons.push({ text: 'Allow similar persistently', callback_data: `mc:${approval.id}:prefix` });
       publish({ id: approval.id, threadId: approval.threadId, kind: view.kind, hash, sending: false }, text, buttons);
     }
@@ -110,14 +112,14 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
 
   bot.use(async (ctx, next) => {
     const callback = ctx.callbackQuery;
-    const match = callback?.data?.match(/^mc:([\w-]+):(accept|decline|cancel|grant|prefix)$/);
+    const match = callback?.data?.match(/^mc:([\w-]+):(accept|acceptForSession|decline|cancel|grant|grantSession|prefix)$/);
     if (match) {
       const entry = entries.get(match[1]);
       const messageId = callback?.message?.message_id;
       const result = entry && available && (entry.kind === 'command' || entry.kind === 'file') && entry.messageId === messageId
         ? sessions.decideTelegram(entry.threadId, entry.id, match[2] === 'prefix' ? 'acceptPrefix' : match[2], entry.hash)
-        : entry && available && entry.kind === 'permission' && ((match[2] === 'grant' && entry.confirmId === messageId && entry.selection) || (match[2] === 'decline' && entry.messageId === messageId))
-          ? sessions.permissionTelegram(entry.threadId, entry.id, match[2], entry.selection, entry.hash) : 'not_found';
+        : entry && available && entry.kind === 'permission' && ((['grant', 'grantSession'].includes(match[2]) && entry.confirmId === messageId && entry.selection) || (match[2] === 'decline' && entry.messageId === messageId))
+          ? sessions.permissionTelegram(entry.threadId, entry.id, match[2] === 'grantSession' ? 'grant' : match[2], entry.selection, entry.hash, match[2] === 'grantSession' ? 'session' : 'turn') : 'not_found';
       await ctx.answerCallbackQuery(result === 'submitted' ? 'Submitting decision.' : 'This request is no longer available.');
       return;
     }
@@ -136,14 +138,16 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
         await ctx.reply('Reply with distinct permission numbers separated by commas.'); return;
       }
       const selected = numbers.map(n => choices[n - 1]);
-      const text = `Confirm permissions for this turn:\n\n${selected.map(choice => choice.kind === 'network' ? 'Network access' : `${choice.kind === 'read' ? 'Read' : 'Write'}: ${choice.path}`).join('\n')}`;
+      const text = `Confirm selected permissions:\n\n${selected.map(choice => choice.kind === 'network' ? 'Network access' : `${choice.kind === 'read' ? 'Read' : 'Write'}: ${choice.path}`).join('\n')}\n\n${approval.view.sessionAvailable ? 'Choose whether they apply for this turn or for the rest of this session.' : 'These permissions apply to this turn only.'}`;
       if (text.length > 3500) { await ctx.reply('Selection is too long to confirm here. Use the webpage.'); return; }
       permission.sending = true;
       if (permission.confirmId !== undefined) void bot.api.editMessageText(chatId, permission.confirmId, 'AgentMast · This selection was replaced.', {}, botApiSignal(abort.signal)).catch(() => {});
       permission.confirmId = undefined;
       permission.selection = undefined;
       try {
-        const sent = await ctx.reply(text, { reply_markup: { inline_keyboard: [[{ text: 'Grant selected for this turn', callback_data: `mc:${permission.id}:grant` }]] } });
+        const buttons = [{ text: 'Grant for this turn', callback_data: `mc:${permission.id}:grant` }];
+        if (approval.view.sessionAvailable) buttons.push({ text: 'Grant for this session', callback_data: `mc:${permission.id}:grantSession` });
+        const sent = await ctx.reply(text, { reply_markup: { inline_keyboard: [buttons] } });
         if (entries.get(permission.id) === permission && available) { permission.confirmId = sent.message_id; permission.selection = selected.map(choice => choice.id); }
         else void bot.api.editMessageText(chatId, sent.message_id, 'AgentMast · This request is no longer pending.', {}, botApiSignal(abort.signal)).catch(() => {});
       } catch (error) { if (!disposed) report(telegramFailure(error)); }

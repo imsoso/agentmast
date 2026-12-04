@@ -352,7 +352,8 @@ describe('managed Codex Telegram', () => {
       await settled();
       const sent = calls.find(call => call.method === 'sendMessage')!;
       expect(sent.payload.text).toContain('pwd');
-      expect(JSON.stringify(sent.payload.reply_markup)).not.toContain('acceptForSession');
+      expect(JSON.stringify(sent.payload.reply_markup)).toContain('acceptForSession');
+      expect(sent.payload.text).toContain('allows this command for this session');
       expect(delivery).toHaveBeenCalledWith('approval', false);
       await tap(sent.messageId!, 'mc:approval:accept');
       expect(decide).not.toHaveBeenCalled();
@@ -362,8 +363,9 @@ describe('managed Codex Telegram', () => {
       expect(decide).not.toHaveBeenCalled();
       await tap(sent.messageId!, 'mc:approval:accept', { id: 99, is_bot: false, first_name: 'Other' });
       expect(decide).not.toHaveBeenCalled();
-      await tap(sent.messageId!, 'mc:approval:accept');
+      await tap(sent.messageId!, 'mc:approval:acceptForSession');
       expect(decide).toHaveBeenCalledOnce();
+      expect(decide).toHaveBeenCalledWith('thread', 'approval', 'acceptForSession', expect.any(String));
       available(false);
       expect(delivery).toHaveBeenLastCalledWith('approval', false);
     } finally { dispose(); }
@@ -433,7 +435,7 @@ describe('managed Codex Telegram', () => {
   it('confirms the selected permission subset before granting it for this turn', async () => {
     const { bot, calls, tap, reply } = fixture();
     const bus = new Bus({ mode: 'live' });
-    const approval = { id: 'perm', threadId: 'thread', status: 'pending', view: { kind: 'permission', contextComplete: true, cwd: '/work', environmentId: 'local', choices: [
+    const approval = { id: 'perm', threadId: 'thread', status: 'pending', view: { kind: 'permission', contextComplete: true, sessionAvailable:true, cwd: '/work', environmentId: 'local', choices: [
       { id: 'network', kind: 'network' }, { id: 'read:1', kind: 'read', path: '/work/a' },
     ], available: ['grant', 'decline'] } };
     const decide = vi.fn(() => 'submitted');
@@ -451,7 +453,7 @@ describe('managed Codex Telegram', () => {
       await reply(original.messageId!, '2');
       const confirmation = calls.filter(call => call.method === 'sendMessage').at(-1)!;
       expect(confirmation.payload.text).toContain('Read: /work/a');
-      expect(confirmation.payload.text).toContain('this turn');
+      expect(confirmation.payload.text).toContain('this turn or for the rest of this session');
       expect(confirmation.payload.text).not.toContain('Network access');
       await tap(original.messageId!, 'mc:perm:grant');
       expect(decide).not.toHaveBeenCalled();
@@ -459,8 +461,8 @@ describe('managed Codex Telegram', () => {
       const replacement = calls.filter(call => call.method === 'sendMessage').at(-1)!;
       await tap(confirmation.messageId!, 'mc:perm:grant');
       expect(decide).not.toHaveBeenCalled();
-      await tap(replacement.messageId!, 'mc:perm:grant');
-      expect(decide).toHaveBeenCalledWith('thread', 'perm', 'grant', ['network'], expect.any(String));
+      await tap(replacement.messageId!, 'mc:perm:grantSession');
+      expect(decide).toHaveBeenCalledWith('thread', 'perm', 'grant', ['network'], expect.any(String), 'session');
     } finally { dispose(); }
   });
 
@@ -649,6 +651,61 @@ it('shows and submits the exact persistent command prefix through Telegram only 
     await tap(sent.messageId!, `mc:${approval.id}:prefix`);
     expect(upstream).toHaveBeenCalledOnce();
     expect(JSON.parse(upstream.mock.calls[0][0]).result).toEqual({ decision:offered });
+  } finally { telegram.dispose(); connection.onClose?.(); }
+});
+
+it('sends a selected proxied permission subset for the session only once', async () => {
+  const { ProxyTelegramSessions } = await import('../codex/proxy-telegram-sessions.js');
+  const { installManagedCodexTelegram } = await import('./managed-codex.js');
+  const { bot, calls, tap, reply } = fixture();
+  const sessions = new ProxyTelegramSessions();
+  const upstream = vi.fn((_message: string) => true);
+  const connection: import('../codex/proxy-transport.js').ProxyConnection = { sendClient: () => true, sendUpstream: upstream, close: () => {} };
+  sessions.attach(connection);
+  const telegram = installManagedCodexTelegram(bot, 41, sessions, () => {});
+  telegram.setAvailable(true);
+  const receive = (direction: 'client' | 'upstream', msg: unknown) => connection.onMessage?.(direction, Buffer.from(JSON.stringify(msg)), false);
+  try {
+    receive('client', { id:1, method:'initialize', params:{capabilities:{experimentalApi:true}} });
+    receive('upstream', { id:1, result:{userAgent:'Codex 0.173.0-alpha.4.1'} });
+    receive('upstream', { id:22, method:'item/permissions/requestApproval', params:{threadId:'thread',turnId:'turn',itemId:'item',cwd:'/workspace',permissions:{network:{enabled:true},fileSystem:{read:['/workspace/a']}}} });
+    const approval = sessions.snapshot().approvals[0];
+    await vi.waitFor(() => expect(calls.some(call => call.method === 'sendMessage')).toBe(true));
+    await settled();
+    const sent = calls.find(call => call.method === 'sendMessage')!;
+    await reply(sent.messageId!, '2');
+    const confirm = calls.filter(call => call.method === 'sendMessage').at(-1)!;
+    expect(confirm.payload.text).toContain('Read: /workspace/a');
+    expect(confirm.payload.text).not.toContain('Network access');
+    await tap(confirm.messageId!, `mc:${approval.id}:grantSession`);
+    await tap(confirm.messageId!, `mc:${approval.id}:grantSession`);
+    expect(upstream).toHaveBeenCalledOnce();
+    expect(JSON.parse(upstream.mock.calls[0][0]).result).toEqual({permissions:{fileSystem:{read:['/workspace/a'],write:null}},scope:'session'});
+  } finally { telegram.dispose(); connection.onClose?.(); }
+});
+
+it.each([false, true])('submits the offered session decision with the correct command or host scope (network=%s)', async network => {
+  const { ProxyTelegramSessions } = await import('../codex/proxy-telegram-sessions.js');
+  const { installManagedCodexTelegram } = await import('./managed-codex.js');
+  const { bot, calls, tap } = fixture();
+  const sessions = new ProxyTelegramSessions();
+  const upstream = vi.fn((_message: string) => true);
+  const connection: import('../codex/proxy-transport.js').ProxyConnection = { sendClient: () => true, sendUpstream: upstream, close: () => {} };
+  sessions.attach(connection);
+  const telegram = installManagedCodexTelegram(bot, 41, sessions, () => {});
+  telegram.setAvailable(true);
+  try {
+    connection.onMessage?.('upstream', Buffer.from(JSON.stringify({ id:22, method:'item/commandExecution/requestApproval', params:{ threadId:'thread', turnId:'turn', itemId:'item', kind:'command', command:'curl https://example.test', cwd:'/workspace', ...(network ? { networkApprovalContext:{host:'example.test',protocol:'https'} } : {}), availableDecisions:['accept', 'acceptForSession', 'decline'] } })), false);
+    const approval = sessions.snapshot().approvals[0];
+    await vi.waitFor(() => expect(calls.some(call => call.method === 'sendMessage')).toBe(true));
+    await settled();
+    const sent = calls.find(call => call.method === 'sendMessage')!;
+    expect(sent.payload.text).toContain(network ? 'allows this host for this conversation' : 'allows this command for this session');
+    expect(JSON.stringify(sent.payload.reply_markup)).toContain(network ? 'Allow host for session' : 'Allow command for session');
+    await tap(sent.messageId!, `mc:${approval.id}:acceptForSession`);
+    await tap(sent.messageId!, `mc:${approval.id}:acceptForSession`);
+    expect(upstream).toHaveBeenCalledOnce();
+    expect(JSON.parse(upstream.mock.calls[0][0]).result).toEqual({ decision:'acceptForSession' });
   } finally { telegram.dispose(); connection.onClose?.(); }
 });
 

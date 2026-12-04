@@ -1,15 +1,16 @@
 import { isAbsolute } from 'node:path';
 import type { TokenUsage } from '@agentdeck/shared';
 import type { CommandReview } from './approval-context.js';
+import type { PermissionReview } from './permission-context.js';
 import { attachCommandArbitration } from './proxy-command-arbitration.js';
 import type { ProxyConnection } from './proxy-transport.js';
 
-type Approval = { id: string; threadId: string; view: CommandReview; contextHash: string; status: 'pending' | 'submitting' };
+type Approval = { id: string; threadId: string; view: CommandReview | PermissionReview; contextHash: string; status: 'pending' | 'submitting' };
 type Thread = { id: string; cwd: string; status: 'open' | 'running' | 'disconnected'; messages: Array<{ role: 'user' | 'assistant'; text: string }>; native: true; tokens?: Partial<TokenUsage>; turnId?: string };
 type OwnedThread = { thread: Thread; owner: ProxyConnection; aliases: Set<string> };
 const validThread = (value: unknown): value is string => typeof value === 'string' && /^[\w-]{1,128}$/.test(value);
 const object = (value: unknown): value is Record<string, any> => !!value && typeof value === 'object' && !Array.isArray(value);
-type Entry = { approval: Approval; decide: (id: string, decision: unknown, hash: string) => string; delivered: boolean };
+type Entry = { approval: Approval; decide: (id: string, decision: unknown, hash: string, selection?: unknown, scope?: unknown) => string; delivered: boolean };
 
 /** Supplies proxied command requests to the existing managed Telegram renderer. */
 export class ProxyTelegramSessions {
@@ -106,17 +107,21 @@ export class ProxyTelegramSessions {
   decide(threadId: string, id: string, decision: unknown, contextHash?: unknown, selection?: unknown, scope?: unknown): string {
     const entry = this.entries.get(id);
     if (!entry || !this.webCount || entry.approval.status !== 'pending' || entry.approval.threadId !== threadId) return 'not_found';
-    if (selection !== undefined || scope !== undefined || typeof contextHash !== 'string') return 'invalid';
-    return entry.decide(id, decision, contextHash);
+    if (typeof contextHash !== 'string') return 'invalid';
+    return entry.decide(id, decision, contextHash, selection, scope);
   }
   telegramDelivery(id: string, delivered: boolean): void { const entry = this.entries.get(id); if (entry) entry.delivered = delivered; }
   decideTelegram(threadId: string, id: string, decision: string, contextHash: string): string {
     const entry = this.entries.get(id);
     if (!entry || !entry.delivered || entry.approval.status !== 'pending' || entry.approval.threadId !== threadId) return 'not_found';
-    if (!['accept', 'decline', 'cancel', 'acceptPrefix'].includes(decision)) return 'invalid';
+    if (!['accept', 'acceptForSession', 'decline', 'cancel', 'acceptPrefix'].includes(decision)) return 'invalid';
     return entry.decide(id, decision, contextHash);
   }
-  permissionTelegram(): string { return 'not_found'; }
+  permissionTelegram(threadId: string, id: string, decision: string, selection: unknown, contextHash: string, scope: unknown = 'turn'): string {
+    const entry = this.entries.get(id);
+    if (!entry || !entry.delivered || entry.approval.status !== 'pending' || entry.approval.threadId !== threadId || entry.approval.view.kind !== 'permission') return 'not_found';
+    return entry.decide(id, decision, contextHash, selection, scope);
+  }
   answerTelegram(): string { return 'not_found'; }
   private changed(): void { for (const listener of this.listeners) { try { listener(); } catch { /* isolate consumers */ } } }
 }

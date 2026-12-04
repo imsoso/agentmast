@@ -26,7 +26,7 @@ export function mergeManagedSessions(...sources: ManagedTelegramSessions[]): Man
     },
     telegramDelivery: (id, delivered) => owner(id)?.telegramDelivery(id, delivered),
     decideTelegram: (thread, id, decision, hash) => owner(id)?.decideTelegram(thread, id, decision, hash) ?? 'not_found',
-    permissionTelegram: (thread, id, decision, selection, hash) => owner(id)?.permissionTelegram(thread, id, decision, selection, hash) ?? 'not_found',
+    permissionTelegram: (thread, id, decision, selection, hash, scope) => owner(id)?.permissionTelegram(thread, id, decision, selection, hash, scope) ?? 'not_found',
     answerTelegram: (thread, id, answers, hash) => owner(id)?.answerTelegram(thread, id, answers, hash) ?? 'not_found',
   };
 }

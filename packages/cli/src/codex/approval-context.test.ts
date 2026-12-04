@@ -27,6 +27,14 @@ describe('Codex approval context', () => {
     }
   });
 
+  it('offers session approval only for a complete, safely displayed upstream request', () => {
+    const view = parseCommandApproval(command);
+    expect(commandDecision(view, 'acceptForSession', shown)).toEqual({ decision:'acceptForSession' });
+    for (const change of [{ command:'bad\ncommand' }, { cwd:'relative' }, { reason:'hidden\u202e' }, { additionalPermissions:{ network:{enabled:true} } }]) {
+      expect(parseCommandApproval({ ...command, ...change }).available).not.toContain('acceptForSession');
+    }
+  });
+
   it('retains a reusable command prefix only when the exact bounded rule is offered upstream', () => {
     const prefix = ['git', 'status'];
     const offered = (value: unknown) => ({ acceptWithExecpolicyAmendment: { execpolicy_amendment: value } });

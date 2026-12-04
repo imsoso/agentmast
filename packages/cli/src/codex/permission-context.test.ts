@@ -5,12 +5,14 @@ const request = { threadId:'thread', turnId:'turn', itemId:'item', cwd:'/workspa
 
 describe('Codex permission request', () => {
   it('deduplicates representations and grants only selected requested permissions for this turn', () => {
-    const view = parsePermissionRequest(request, true);
+    const view = parsePermissionRequest(request, true, true);
     expect(view.contextComplete).toBe(true);
     expect(view.choices).toEqual([{id:'network',kind:'network'},{id:'read:1',kind:'read',path:'/workspace/a'},{id:'write:2',kind:'write',path:'/workspace/b'}]);
     expect(permissionDecision(view, 'grant', ['read:1'], 'turn')).toEqual({permissions:{fileSystem:{read:['/workspace/a'],write:null}},scope:'turn'});
     expect(permissionDecision(view, 'decline', undefined, undefined)).toEqual({permissions:{},scope:'turn'});
-    expect(permissionDecision(view, 'grant', ['network','read:1'], 'session')).toBeUndefined();
+    expect(permissionDecision(view, 'grant', ['network','read:1'], 'session')).toEqual({permissions:{network:{enabled:true},fileSystem:{read:['/workspace/a'],write:null}},scope:'session'});
+    expect(permissionDecision(view, 'grant', ['network'], 'forever')).toBeUndefined();
+    expect(permissionDecision(parsePermissionRequest(request, true), 'grant', ['network'], 'session')).toBeUndefined();
     expect(permissionDecision(view, 'grant', ['write:99'], 'turn')).toBeUndefined();
     expect(permissionDecision(view, 'grant', ['read:1','read:1'], 'turn')).toBeUndefined();
   });

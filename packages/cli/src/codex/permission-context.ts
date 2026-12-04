@@ -6,6 +6,7 @@ export type PermissionReview = {
   kind: 'permission'; threadId: string; turnId: string; itemId: string;
   cwd?: string; environmentId?: string; reason?: string;
   choices: PermissionChoice[]; contextComplete: boolean; available: Array<'grant' | 'decline'>;
+  sessionAvailable?: boolean;
 };
 function object(value: unknown): Obj | undefined { return value && typeof value === 'object' && !Array.isArray(value) ? value as Obj : undefined; }
 function safeText(value: unknown, max: number): value is string {
@@ -13,7 +14,7 @@ function safeText(value: unknown, max: number): value is string {
 }
 
 /** Treat unknown permissions and representations as incomplete, never as an empty request. */
-export function parsePermissionRequest(params: unknown, verified: boolean): PermissionReview {
+export function parsePermissionRequest(params: unknown, verified: boolean, sessionVerified = false): PermissionReview {
   const p = object(params);
   if (!p || !safeText(p.threadId, 512) || !safeText(p.turnId, 512) || !safeText(p.itemId, 512)) throw new Error('Invalid permission identity');
   const view: PermissionReview = { kind:'permission', threadId:p.threadId, turnId:p.turnId, itemId:p.itemId, choices:[], contextComplete:false, available:verified ? ['decline'] : [] };
@@ -63,14 +64,15 @@ export function parsePermissionRequest(params: unknown, verified: boolean): Perm
   if (!choices.length) return view;
   view.choices = choices;
   view.contextComplete = true;
+  if (sessionVerified) view.sessionAvailable = true;
   view.available = ['grant','decline'];
   return view;
 }
 
 /** Selection IDs are looked up in the original request; paths are never accepted from clients. */
-export function permissionDecision(view: PermissionReview, decision: unknown, selection: unknown, scope: unknown): { permissions: Obj; scope: 'turn' } | undefined {
+export function permissionDecision(view: PermissionReview, decision: unknown, selection: unknown, scope: unknown): { permissions: Obj; scope: 'turn' | 'session' } | undefined {
   if (decision === 'decline' && view.available.includes('decline')) return { permissions:{}, scope:'turn' };
-  if (decision !== 'grant' || !view.contextComplete || !view.available.includes('grant') || scope !== 'turn'
+  if (decision !== 'grant' || !view.contextComplete || !view.available.includes('grant') || (scope !== 'turn' && (scope !== 'session' || !view.sessionAvailable))
     || !Array.isArray(selection) || !selection.length || selection.length > view.choices.length
     || selection.some(id => typeof id !== 'string') || new Set(selection).size !== selection.length) return;
   const selected = selection.map(id => view.choices.find(choice => choice.id === id));
@@ -80,5 +82,5 @@ export function permissionDecision(view: PermissionReview, decision: unknown, se
   const permissions: Obj = {};
   if (selected.some(choice => choice?.kind === 'network')) permissions.network = { enabled:true };
   if (read.length || write.length) permissions.fileSystem = { read:read.length ? read : null, write:write.length ? write : null };
-  return { permissions, scope:'turn' };
+  return { permissions, scope };
 }

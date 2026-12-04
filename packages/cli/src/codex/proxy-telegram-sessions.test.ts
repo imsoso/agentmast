@@ -20,7 +20,7 @@ it('tracks only owned thread identities and gates web approval on a connected au
   expect(sessions.snapshot().threads[0]).toMatchObject({ status: 'running', tokens: { input: 80, cacheRead: 20, output: 10 } });
   receive('upstream', { id: 55, method: 'item/commandExecution/requestApproval', params: { threadId: 'owned', turnId: 'turn', itemId: 'item', kind: 'command', command: 'pwd', cwd: '/workspace', availableDecisions: ['accept', 'acceptForSession', 'decline'] } });
   const approval = sessions.snapshot().approvals[0];
-  expect(approval.view.available).toEqual(['accept', 'decline']);
+  expect(approval.view.available).toEqual(['accept', 'acceptForSession', 'decline']);
   expect(sessions.decide('owned', approval.id, 'accept', approval.contextHash)).toBe('not_found');
   sessions.setWebAvailable(true);
   expect(sessions.decide('owned', approval.id, 'accept', 'incorrect')).toBe('not_found');
@@ -32,4 +32,28 @@ it('tracks only owned thread identities and gates web approval on a connected au
   expect(sessions.suppressCodexHook('owned')).toBe(false);
   expect(sessions.suppressCodexHook('hook-id')).toBe(false);
   expect(sessions.snapshot().threads[0].status).toBe('disconnected');
+});
+
+it.each([true, false])('only intercepts permission requests for a verified experimental protocol (verified=%s)', verified => {
+  const sessions = new ProxyTelegramSessions();
+  const upstream = vi.fn((_data: string) => true);
+  const connection: ProxyConnection = { sendClient: () => true, sendUpstream: upstream, close: () => {} };
+  sessions.attach(connection);
+  const receive = (direction: 'client' | 'upstream', message: unknown) => connection.onMessage?.(direction, Buffer.from(JSON.stringify(message)), false);
+  receive('client', { id:1, method:'initialize', params:{ capabilities:{ experimentalApi:true } } });
+  receive('upstream', { id:1, result:{ userAgent:verified ? 'Codex 0.173.0-alpha.4.1' : 'Codex 99.0' } });
+  const result = receive('upstream', { id:55, method:'item/permissions/requestApproval', params:{ threadId:'owned', turnId:'turn', itemId:'item', cwd:'/workspace', permissions:{ fileSystem:{read:['/workspace/a']} } } });
+  if (!verified) { expect(result).toBeUndefined(); expect(sessions.snapshot().approvals).toHaveLength(0); }
+  else {
+    expect(result).toBe(false);
+    const approval = sessions.snapshot().approvals[0];
+    sessions.telegramDelivery(approval.id, true);
+    expect(sessions.permissionTelegram('owned', approval.id, 'grant', ['read:0'], 'stale', 'session')).toBe('not_found');
+    expect(sessions.permissionTelegram('owned', approval.id, 'grant', ['write:0'], approval.contextHash, 'session')).toBe('invalid');
+    expect(sessions.permissionTelegram('owned', approval.id, 'grant', ['read:0'], approval.contextHash, 'session')).toBe('submitted');
+    expect(JSON.parse(upstream.mock.calls[0][0]).result).toEqual({ permissions:{fileSystem:{read:['/workspace/a'],write:null}}, scope:'session' });
+    receive('client', { id:55, result:{ permissions:{}, scope:'turn' } });
+    expect(upstream).toHaveBeenCalledOnce();
+  }
+  connection.onClose?.();
 });

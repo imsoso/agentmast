@@ -361,17 +361,17 @@ if(m.method==='turn/start'){send({method:'turn/started',params:{threadId:'${id}'
   } finally { await manager.close(); }
 });
 
-it('sends only the selected permission subset for the verified request and turn', async () => {
+it.each(['turn', 'session'] as const)('sends only the selected permission subset for the verified request and %s', async scope => {
   const dir = mkdtempSync(join(tmpdir(), 'agentmast-permissions-'));
   dirs.push(dir);
   const executable = join(dir, 'codex');
   writeFileSync(executable, `#!${process.execPath}\n
 const readline=require('node:readline');const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');
 readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);
-if(m.method==='initialize')send({id:m.id,result:{codexHome:process.env.CODEX_HOME,userAgent:'Codex 0.171.0-alpha.13.2'}});
+if(m.method==='initialize')send({id:m.id,result:{codexHome:process.env.CODEX_HOME,userAgent:'Codex 0.173.0-alpha.4.1'}});
 if(m.method==='thread/start')send({id:m.id,result:{thread:{id:'${id}',cwd:m.params.cwd,ephemeral:false}}});
 if(m.method==='turn/start'){send({method:'turn/started',params:{threadId:'${id}',turn:{id:'turn'}}});send({id:m.id,result:{turn:{id:'turn'}}});send({id:'permissions',method:'item/permissions/requestApproval',params:{threadId:'${id}',turnId:'turn',itemId:'item',cwd:'/workspace',environmentId:'local',permissions:{network:{enabled:true},fileSystem:{read:['/workspace/a'],write:null,entries:[{path:{type:'path',path:'/workspace/a'},access:'read'}]}}}});}
-if(m.id==='permissions'){if(JSON.stringify(m.result)!==JSON.stringify({permissions:{fileSystem:{read:['/workspace/a'],write:null}},scope:'turn'}))process.exit(3);send({method:'serverRequest/resolved',params:{threadId:'${id}',requestId:'permissions'}});send({method:'turn/completed',params:{threadId:'${id}',turn:{id:'turn',status:'completed'}}});}
+if(m.id==='permissions'){if(JSON.stringify(m.result)!==JSON.stringify({permissions:{fileSystem:{read:['/workspace/a'],write:null}},scope:'${scope}'}))process.exit(3);send({method:'serverRequest/resolved',params:{threadId:'${id}',requestId:'permissions'}});send({method:'turn/completed',params:{threadId:'${id}',turn:{id:'turn',status:'completed'}}});}
 });`);
   chmodSync(executable, 0o700);
   const manager = new SharedSessions(executable, dir);
@@ -385,12 +385,12 @@ if(m.id==='permissions'){if(JSON.stringify(m.result)!==JSON.stringify({permissio
     expect(manager.decide('wrong', approval.id, 'grant', approval.contextHash, ['read:1'], 'turn')).toBe('not_found');
     expect(manager.decide(id, approval.id, 'grant', 'a'.repeat(64), ['read:1'], 'turn')).toBe('invalid');
     expect(manager.decide(id, approval.id, 'grant', approval.contextHash, ['invalid'], 'turn')).toBe('invalid');
-    expect(manager.decide(id, approval.id, 'grant', approval.contextHash, ['read:1'], 'session')).toBe('invalid');
+    expect(manager.decide(id, approval.id, 'grant', approval.contextHash, ['read:1'], 'forever')).toBe('invalid');
     expect(manager.permissionTelegram(id, approval.id, 'grant', ['read:1'], approval.contextHash!)).toBe('not_found');
     manager.telegramDelivery(approval.id, true);
     expect(manager.permissionTelegram(id, approval.id, 'grant', ['read:1'], 'wrong')).toBe('invalid');
     expect(manager.permissionTelegram(id, approval.id, 'grant', ['invalid'], approval.contextHash!)).toBe('invalid');
-    expect(manager.permissionTelegram(id, approval.id, 'grant', ['read:1'], approval.contextHash!)).toBe('submitted');
+    expect(manager.permissionTelegram(id, approval.id, 'grant', ['read:1'], approval.contextHash!, scope)).toBe('submitted');
     expect(manager.decide(id, approval.id, 'grant', approval.contextHash, ['read:1'], 'turn')).toBe('submitting');
     await vi.waitFor(() => expect(manager.snapshot().threads[0].result).toBe('completed'));
     expect(manager.snapshot().approvals).toEqual([]);

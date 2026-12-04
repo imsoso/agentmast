@@ -203,7 +203,7 @@ export class SharedSessions {
     if (approval.view.kind !== 'permission' && (selection !== undefined || scope !== undefined)) return 'invalid';
     const sameContext = typeof contextHash === 'string' && /^[a-f0-9]{64}$/.test(contextHash) && contextHash === approval.contextHash;
     const result = approval.view.kind === 'command'
-      ? commandDecision(approval.view, decision, { complete: true, sessionScope: true, persistentPrefix: sameContext })
+      ? commandDecision(approval.view, decision, { complete: true, sessionScope: sameContext, persistentPrefix: sameContext })
       : approval.view.kind === 'permission'
         ? (decision === 'decline' || sameContext ? permissionDecision(approval.view, decision, selection, scope) : undefined)
         : decision === 'decline' && approval.view.available.includes('decline') ? { decision: 'decline' }
@@ -232,9 +232,9 @@ export class SharedSessions {
     const approval = this.approvals.get(id);
     if (!approval || approval.threadId !== threadId || approval.view.kind === 'permission' || !this.server || !this.telegramDelivered.has(id)) return 'not_found';
     const hash = createHash('sha256').update(JSON.stringify(approval.view)).digest('hex');
-    if (hash !== contextHash || !['accept', 'decline', 'cancel', 'acceptPrefix'].includes(decision)) return 'invalid';
+    if (hash !== contextHash || !['accept', 'acceptForSession', 'decline', 'cancel', 'acceptPrefix'].includes(decision)) return 'invalid';
     const response = approval.view.kind === 'command'
-      ? commandDecision(approval.view, decision, { complete: true, sessionScope: false, persistentPrefix: true })
+      ? commandDecision(approval.view, decision, { complete: true, sessionScope: true, persistentPrefix: true })
       : decision === 'decline' && approval.view.available.includes('decline') ? { decision: 'decline' }
         : decision === 'accept' && approval.view.available.includes('accept') && approval.view.contextComplete && approval.contextHash === hash ? { decision: 'accept' } : undefined;
     if (!response) return 'invalid';
@@ -242,11 +242,11 @@ export class SharedSessions {
     return this.lifecycle.submit(id, req => server.respond(req.requestId, response));
   }
 
-  permissionTelegram(threadId: string, id: string, decision: string, selection: unknown, contextHash: string): string {
+  permissionTelegram(threadId: string, id: string, decision: string, selection: unknown, contextHash: string, scope: unknown = 'turn'): string {
     const approval = this.approvals.get(id);
     if (!approval || approval.threadId !== threadId || approval.view.kind !== 'permission' || !this.server || !this.telegramDelivered.has(id)) return 'not_found';
     if (createHash('sha256').update(JSON.stringify(approval.view)).digest('hex') !== contextHash || approval.contextHash !== contextHash) return 'invalid';
-    const response = permissionDecision(approval.view, decision, selection, 'turn');
+    const response = permissionDecision(approval.view, decision, selection, scope);
     if (!response) return 'invalid';
     const server = this.server;
     return this.lifecycle.submit(id, req => server.respond(req.requestId, response));
@@ -358,7 +358,7 @@ export class SharedSessions {
     if (!thread || thread.status !== 'running' || typeof p?.turnId !== 'string' || (thread.turnId && thread.turnId !== p.turnId)) { this.server?.close(); return; }
     thread.turnId = p.turnId;
     if (method === 'item/permissions/requestApproval' && this.server?.supportsPermissionApprovals) {
-      const view = parsePermissionRequest(params, true);
+      const view = parsePermissionRequest(params, true, this.server.supportsPermissionSession);
       const approvalId = this.lifecycle.create({ generation:this.generation, requestId:id, threadId:thread.id, turnId:p.turnId }, 120_000, this.webCount ? ['web'] : []);
       const contextHash = createHash('sha256').update(JSON.stringify(view)).digest('hex');
       this.permissionRequests.set(JSON.stringify([this.generation, id]), approvalId);

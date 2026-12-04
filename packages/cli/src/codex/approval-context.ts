@@ -72,6 +72,10 @@ export function parseCommandApproval(params: unknown): CommandReview {
   if (!withinLimit(value)) view.contextComplete = false;
   if (Array.isArray(value.availableDecisions)) {
     view.available = [...new Set(value.availableDecisions.filter((v): v is Choice => typeof v === 'string' && decisions.has(v)))];
+    if (!view.contextComplete || !view.cwd || !isAbsolute(view.cwd)
+      || [view.command, view.cwd, view.reason, view.network?.host].some(part => part !== undefined && /[\p{Cc}\p{Cf}]/u.test(part))) {
+      view.available = view.available.filter(choice => choice !== 'acceptForSession');
+    }
     const prefix = value.proposedExecpolicyAmendment;
     if (view.contextComplete && !view.network && !!view.cwd && isAbsolute(view.cwd)
       && [view.command, view.cwd, view.reason].every(part => part === undefined || !/[\p{Cc}\p{Cf}]/u.test(part))

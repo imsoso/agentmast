@@ -30,6 +30,7 @@ export class CodexAppServer {
   get supportsBlockingQuestions(): boolean { return this.verifiedExperimentalProtocol; }
   get supportsFileApprovals(): boolean { return this.verifiedExperimentalProtocol; }
   get supportsPermissionApprovals(): boolean { return this.verifiedExperimentalProtocol; }
+  get supportsPermissionSession(): boolean { return this.verifiedExtendedFiles; }
   private onRequest?: (request: ServerRequest) => void;
   private onNotification?: (method: string, params: unknown) => void;
   private constructor(executable: string, codexHome: string) {
