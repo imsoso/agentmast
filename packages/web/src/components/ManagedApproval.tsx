@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 
 type Change = { path: string; operation: string; movePath?: string; diff: string };
 export type ManagedApproval = { id: string; threadId: string; contextHash?: string; status: 'pending' | 'submitting' | 'expiring'; view: { kind: 'command' | 'file' | 'permission'; command?: string; cwd?: string; reason?: string; environmentId?: string; execPolicyPrefix?: string[]; sessionAvailable?: boolean; choices?: Array<{ id: string; kind: 'network' | 'read' | 'write'; path?: string }>; contextComplete: boolean; network?: { host: string; protocol: string }; changes?: Change[]; available: string[] } };
@@ -6,6 +6,8 @@ export type ManagedApproval = { id: string; threadId: string; contextHash?: stri
 export function ManagedApprovalCard({ approval, busy, onDecide }: { approval: ManagedApproval; busy: boolean; onDecide: (decision: string, contextHash?: string, selection?: string[], scope?: string) => void }) {
   if (approval.view.kind === 'permission') return <PermissionApprovalCard approval={approval} busy={busy} onDecide={onDecide} />;
   const canApprove = approval.view.contextComplete && (approval.view.kind !== 'file' || !!approval.contextHash);
+  const canAllowPrefix = approval.view.kind === 'command' && !!approval.view.execPolicyPrefix && !!approval.contextHash && canApprove;
+  const prefixButton = canAllowPrefix && <button disabled={busy || approval.status !== 'pending'} className="deck-button" onClick={() => onDecide('acceptPrefix', approval.contextHash)}>Allow similar persistently</button>;
   return <div className="space-y-2 rounded-xl border border-amber-500/25 bg-amber-400/[0.045] p-3.5 text-xs leading-5 text-zinc-300">
     <strong className="text-sm font-medium text-amber-100">{approval.view.kind === 'file' ? 'File change approval' : 'Command approval'} · {approval.status}</strong>
     {approval.view.cwd && <p>Working directory: <code className="break-all">{approval.view.cwd}</code></p>}
@@ -20,8 +22,7 @@ export function ManagedApprovalCard({ approval, busy, onDecide }: { approval: Ma
       <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-zinc-950 p-2 font-mono text-xs leading-5">{JSON.stringify(approval.view.execPolicyPrefix)}</pre>
     </div>}
     {!canApprove && <p>Approval is unavailable because the full context is missing.</p>}
-    <div className="flex flex-wrap gap-2">{approval.view.available.filter(choice => (!['accept', 'acceptForSession'].includes(choice) || canApprove) && (choice !== 'acceptForSession' || !!approval.contextHash)).map(choice => <button key={choice} disabled={busy || approval.status !== 'pending'} className="deck-button" onClick={() => onDecide(choice, approval.contextHash)}>{choice === 'acceptForSession' ? approval.view.kind === 'file' ? 'Allow these files for this session' : approval.view.network ? 'Allow host for session' : 'Allow command for session' : ({ accept: 'Allow once', decline: 'Deny', cancel: 'Cancel' } as Record<string, string>)[choice]}</button>)}</div>
-    {approval.view.kind === 'command' && approval.view.execPolicyPrefix && approval.contextHash && canApprove && <button disabled={busy || approval.status !== 'pending'} className="deck-button" onClick={() => onDecide('acceptPrefix', approval.contextHash)}>Allow similar persistently</button>}
+    <div className="flex flex-wrap gap-2">{!approval.view.available.includes('accept') && prefixButton}{approval.view.available.filter(choice => (!['accept', 'acceptForSession'].includes(choice) || canApprove) && (choice !== 'acceptForSession' || !!approval.contextHash)).map(choice => <Fragment key={choice}><button disabled={busy || approval.status !== 'pending'} className="deck-button" onClick={() => onDecide(choice, approval.contextHash)}>{choice === 'acceptForSession' ? approval.view.kind === 'file' ? 'Allow these files for this session' : approval.view.network ? 'Allow host for session' : 'Allow command for session' : ({ accept: 'Allow once', decline: 'Deny', cancel: 'Cancel' } as Record<string, string>)[choice]}</button>{choice === 'accept' && prefixButton}</Fragment>)}</div>
   </div>;
 }
 

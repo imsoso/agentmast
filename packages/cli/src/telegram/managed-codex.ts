@@ -47,7 +47,7 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
       if (text.length > 3500 || !choices.length) continue;
       pending.add(approval.id);
       const buttons = choices.map(choice => ({ text: choice === 'accept' ? 'Allow once' : choice === 'acceptForSession' ? (view.kind === 'command' && view.network ? 'Allow host for session' : 'Allow command for session') : choice === 'decline' ? 'Deny' : 'Cancel', callback_data: `mc:${approval.id}:${choice}` }));
-      if (showPrefix) buttons.push({ text: 'Allow similar persistently', callback_data: `mc:${approval.id}:prefix` });
+      if (showPrefix) buttons.splice(Math.max(0, choices.indexOf('accept') + 1), 0, { text: 'Allow similar persistently', callback_data: `mc:${approval.id}:prefix` });
       publish({ id: approval.id, threadId: approval.threadId, kind: view.kind, hash, sending: false }, text, buttons);
     }
     for (const input of snapshot.inputs) {

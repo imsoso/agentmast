@@ -22,12 +22,14 @@ it('identifies the offered command or host session scope and requires a review h
 });
 
 it('shows the exact persistent rule and only offers it with a complete reviewed context', () => {
-  const approval: ManagedApproval = { id:'approval', threadId:'thread', status:'pending', contextHash:'a'.repeat(64), view:{ kind:'command', cwd:'/workspace', command:'git status', contextComplete:true, available:['accept'], execPolicyPrefix:['git','status'] } };
+  const approval: ManagedApproval = { id:'approval', threadId:'thread', status:'pending', contextHash:'a'.repeat(64), view:{ kind:'command', cwd:'/workspace', command:'git status', contextComplete:true, available:['accept','decline'], execPolicyPrefix:['git','status'] } };
   const render = (value: ManagedApproval) => renderToStaticMarkup(<ManagedApprovalCard approval={value} busy={false} onDecide={() => {}} />);
   const html = render(approval);
   expect(html).toContain('[&quot;git&quot;,&quot;status&quot;]');
   expect(html).toContain('across sessions');
   expect(html).toContain('Allow similar persistently');
+  expect(html.indexOf('Allow once')).toBeLessThan(html.indexOf('Allow similar persistently'));
+  expect(html.indexOf('Allow similar persistently')).toBeLessThan(html.indexOf('Deny'));
   expect(render({ ...approval, contextHash:undefined })).not.toContain('Allow similar persistently');
   expect(render({ ...approval, view:{ ...approval.view, contextComplete:false } })).not.toContain('Allow similar persistently');
 });

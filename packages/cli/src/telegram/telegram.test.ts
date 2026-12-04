@@ -647,6 +647,7 @@ it('shows and submits the exact persistent command prefix through Telegram only 
     expect(sent.payload.text).toContain(JSON.stringify(prefix));
     expect(sent.payload.text).toContain('across sessions until removed');
     expect(JSON.stringify(sent.payload.reply_markup)).toContain('Allow similar persistently');
+    expect(sent.payload.reply_markup).toMatchObject({ inline_keyboard: [[{text:'Allow once'}, {text:'Allow similar persistently'}, {text:'Deny'}]] });
     await tap(sent.messageId!, `mc:${approval.id}:prefix`);
     await tap(sent.messageId!, `mc:${approval.id}:prefix`);
     expect(upstream).toHaveBeenCalledOnce();
