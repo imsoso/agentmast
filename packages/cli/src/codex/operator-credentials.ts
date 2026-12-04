@@ -3,6 +3,8 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFi
 import { join, resolve } from 'node:path';
 import { writeAtomically } from '../local-state.js';
 
+export const OPERATOR_TTL_MS = 30 * 60_000;
+
 /** Separate from the hook token. Every protected operation must call verify. */
 export class OperatorCredentials {
   private readonly directory: string;
@@ -27,11 +29,15 @@ export class OperatorCredentials {
     }
   }
 
-  /** Used only after a local pairing confirmation, never by a public endpoint. */
+  /** Reuse an unexpired credential without disconnecting other authorized tabs. */
   loadOrIssue(): string {
     const token = this.read();
     if (token) return token;
-    try { lstatSync(this.path); throw new Error('Invalid operator credential file'); }
+    try {
+      const info = lstatSync(this.path);
+      if (info.isFile() && info.mtimeMs <= Date.now() && Date.now() - info.mtimeMs >= OPERATOR_TTL_MS) return this.issue();
+      throw new Error('Invalid operator credential file');
+    }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     return this.issue();
   }
@@ -47,7 +53,7 @@ export class OperatorCredentials {
     try {
       fd = openSync(this.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
       const info = fstatSync(fd);
-      if (!info.isFile() || info.size !== 65 || (process.platform !== 'win32' && ((info.mode & 0o077) !== 0
+      if (!info.isFile() || info.size !== 65 || info.mtimeMs > Date.now() + 1000 || Date.now() - info.mtimeMs >= OPERATOR_TTL_MS || (process.platform !== 'win32' && ((info.mode & 0o077) !== 0
         || (process.getuid && info.uid !== process.getuid())))) return;
       const stored = readFileSync(fd, 'utf8');
       if (!/^[a-f0-9]{64}\n$/.test(stored)) return;

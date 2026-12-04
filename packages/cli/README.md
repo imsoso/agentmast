@@ -18,9 +18,12 @@ The demo plays simulated sessions, permissions, and a Token Race without agent a
 npm install -g agentmast
 agentmast install-hooks --codex
 agentmast up
+
+# In a project terminal, start the native Codex client through AgentMast:
+agentmast codex
 ```
 
-Review and trust the AgentMast hooks in Codex before expecting a session card. In Codex Desktop, open **Settings → Hooks** directly if no review prompt appears. In the Codex CLI, enter `/hooks` in an interactive local session. Then send a message in Codex. The dashboard opens on `127.0.0.1:7788` by default.
+Run `agentmast codex` from the project directory for supported native terminal command approvals on the dashboard or Telegram; use `agentmast codex resume` for the native session picker. The dashboard is authorized automatically when opened by `agentmast up`; run `agentmast open` to reopen it. Review and trust the AgentMast hooks in Codex before expecting independently launched sessions to appear. In Codex Desktop, open **Settings → Hooks** directly if no review prompt appears. In the Codex CLI, enter `/hooks` in an interactive local session. Then send a message in Codex. The dashboard opens on `127.0.0.1:7788` by default.
 
 Use `agentmast install-hooks` for Claude Code, `agentmast install-hooks --zcode` for ZCode, or `agentmast install-hooks --antigravity` for Antigravity CLI.
 

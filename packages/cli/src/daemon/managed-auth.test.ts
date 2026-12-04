@@ -61,7 +61,7 @@ it('filters managed dashboard cards in HTTP and websocket snapshots and after re
     await vi.waitFor(() => expect(messages.some(m => m.type === 'snapshot')).toBe(true));
     expect(messages[0].sessions[0]).toMatchObject({ title: 'Managed Codex', cwd: '', tokens: {} });
     ws.send(JSON.stringify({ type: 'hello', role: 'web', operatorToken: token }));
-    await vi.waitFor(() => expect(messages.some(m => m.type === 'session_update' && m.session.cwd === '/private/project')).toBe(true));
+    await vi.waitFor(() => expect(messages.some(m => m.type === 'snapshot' && m.sessions.some((session: { cwd?: string }) => session.cwd === '/private/project'))).toBe(true));
     credentials.revoke();
     for (const listener of listeners) listener();
     await vi.waitFor(() => expect(messages.at(-1)?.session).toMatchObject({ cwd: '', tokens: {} }));
@@ -135,43 +135,19 @@ it('requires an operator credential and a trusted origin for managed HTTP and We
   }
 }, 10_000);
 
-it('only accepts authenticated session creation with the cwd field', async ({ skip }) => {
-  const directory = mkdtempSync(join(tmpdir(), 'agentmast-managed-create-'));
-  const credentials = new OperatorCredentials(directory);
-  const token = credentials.issue();
+it('removes web creation, resume, recent, chat and manual pairing routes', async ({ skip }) => {
+  const directory = mkdtempSync(join(tmpdir(), 'agentmast-removed-routes-'));
+  const credentials = new OperatorCredentials(directory); const token = credentials.issue();
   const bus = new Bus({ mode: 'live' });
-  const created: string[] = [];
-  const decisions: unknown[][] = [];
-  const sessions = {
-    snapshot: () => ({ threads: [], approvals: [] }),
-    subscribe: () => () => {}, close: async () => {},
-    create: async (cwd: string) => { created.push(cwd); return { id: 'fixture', cwd, status: 'open' }; },
-    decide: (...args: unknown[]) => { decisions.push(args); return 'submitted'; },
-  } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+  const sessions = { snapshot: () => ({ threads: [], approvals: [], inputs: [] }), subscribe: () => () => {}, close: async () => {} } as unknown as import('../codex/shared-sessions.js').SharedSessions;
   let server: Awaited<ReturnType<typeof startServer>>;
-  try { server = await startServer({ bus, port: 0, operatorCredentials: credentials, sharedSessions: sessions }); }
-  catch (error) {
-    rmSync(directory, { recursive: true, force: true });
-    if ((error as NodeJS.ErrnoException).code === 'EPERM') return skip();
-    throw error;
-  }
+  try { server = await startServer({ bus, port: 0, token: 'hook-token', operatorCredentials: credentials, sharedSessions: sessions }); }
+  catch (error) { rmSync(directory, { recursive: true, force: true }); if ((error as NodeJS.ErrnoException).code === 'EPERM') return skip(); throw error; }
   try {
-    const post = (body: unknown, headers: Record<string, string>) => fetch(`${server.url}/api/managed/threads`, {
-      method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body),
-    });
-    expect((await post({ cwd: '/tmp' }, { origin: server.url })).status).toBe(403);
-    expect((await post({ cwd: '/tmp' }, { origin: 'http://evil.example', 'x-agentmast-operator-token': token })).status).toBe(403);
-    expect((await post({ cwd: '/tmp', approvalPolicy: 'never' }, { origin: server.url, 'x-agentmast-operator-token': token })).status).toBe(400);
-    expect(created).toEqual([]);
-    expect((await post({ cwd: '/tmp' }, { origin: server.url, 'x-agentmast-operator-token': token })).status).toBe(201);
-    expect(created).toEqual(['/tmp']);
-    const hash = 'a'.repeat(64);
-    expect((await post({ decision:'accept', contextHash:hash }, { origin:server.url, 'x-agentmast-operator-token':token })).status).toBe(400);
-    const decisionResponse = await fetch(`${server.url}/api/managed/threads/fixture/approvals/approval`, {
-      method:'POST', headers:{ 'content-type':'application/json', origin:server.url, 'x-agentmast-operator-token':token }, body:JSON.stringify({decision:'accept',contextHash:hash}),
-    });
-    expect(decisionResponse.status).toBe(202);
-    expect(decisions).toEqual([['fixture','approval','accept',hash,undefined,undefined]]);
+    for (const path of ['/api/managed/threads', '/api/managed/recent', '/api/managed/resume', '/api/managed/threads/thread/messages', '/api/operator/pairing/begin', '/api/operator/pairing/confirm', '/api/operator/pairing/claim']) {
+      const response = await fetch(`${server.url}${path}`, { method: 'POST', headers: { origin: server.url, 'content-type': 'application/json', 'x-agentmast-operator-token': token }, body: '{}' });
+      expect(response.status).toBe(404);
+    }
   } finally { server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true }); }
 }, 10_000);
 
@@ -209,8 +185,8 @@ if(m.id==='approval'){send({method:'serverRequest/resolved',params:{threadId:'${
     ws.send(JSON.stringify({ type:'authenticate', token, supportsApprovals:true }));
     await new Promise<void>(resolve => ws.once('message', () => resolve()));
     const post = (path: string, body: unknown) => fetch(`${server.url}${path}`, { method:'POST', headers:{'content-type':'application/json',origin:server.url,'x-agentmast-operator-token':token},body:JSON.stringify(body) });
-    expect((await post('/api/managed/threads',{cwd:'/tmp'})).status).toBe(201);
-    expect((await post(`/api/managed/threads/${id}/messages`,{text:'private-message'})).status).toBe(202);
+    await sessions.create('/tmp');
+    await sessions.send(id, 'private-message');
     await vi.waitFor(() => expect(snapshots.at(-1)?.approvals).toHaveLength(1));
     const approval = snapshots.at(-1).approvals[0];
     expect(approval.view.command).toBe('private-command');
@@ -223,36 +199,26 @@ if(m.id==='approval'){send({method:'serverRequest/resolved',params:{threadId:'${
   } finally { ws.terminate(); await sessions.close(); server.close(); bus.reset(); rmSync(directory,{recursive:true,force:true}); }
 }, 15_000);
 
-it('pairs only after local confirmation and delivers the credential once', async ({ skip }) => {
-  const directory = mkdtempSync(join(tmpdir(), 'agentmast-pair-http-'));
-  const credentials = new OperatorCredentials(directory);
-  const bus = new Bus({ mode: 'live' });
+it('exchanges a local CLI ticket exactly once and rejects untrusted origins', async ({ skip }) => {
+  const directory = mkdtempSync(join(tmpdir(), 'agentmast-bootstrap-http-'));
+  const credentials = new OperatorCredentials(directory); const bus = new Bus({ mode: 'live' });
   let server: Awaited<ReturnType<typeof startServer>>;
-  try { server = await startServer({ bus, port: 0, token: 'hook-token', operatorCredentials: credentials, pairingCommand: 'test-agent pair' }); }
-  catch (error) {
-    rmSync(directory, { recursive: true, force: true });
-    if ((error as NodeJS.ErrnoException).code === 'EPERM') return skip();
-    throw error;
-  }
+  try { server = await startServer({ bus, port: 0, token: 'hook-token', operatorCredentials: credentials }); }
+  catch (error) { rmSync(directory, { recursive: true, force: true }); if ((error as NodeJS.ErrnoException).code === 'EPERM') return skip(); throw error; }
   try {
-    const post = (path: string, body: unknown, headers: Record<string, string> = {}) => fetch(`${server.url}${path}`, {
-      method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body),
-    });
-    expect((await post('/api/operator/pairing/begin', {})).status).toBe(403);
-    expect((await post('/api/operator/pairing/begin', {}, { origin: 'http://evil.example' })).status).toBe(403);
-    const started = await post('/api/operator/pairing/begin', {}, { origin: server.url });
-    expect(started.headers.get('cache-control')).toBe('no-store');
-    const challenge = await started.json() as { id: string; code: string; command: string };
-    expect(challenge.command).toBe(`test-agent pair ${challenge.code}`);
-    expect((await post('/api/operator/pairing/claim', { id: challenge.id }, { origin: server.url })).status).toBe(202);
-    expect((await post('/api/operator/pairing/confirm', { code: challenge.code }, { origin: server.url })).status).toBe(403);
-    expect((await post('/api/operator/pairing/confirm', { code: challenge.code }, { 'x-agentdeck-token': 'hook-token' })).status).toBe(200);
-    const claimed = await post('/api/operator/pairing/claim', { id: challenge.id }, { origin: server.url });
-    const body = await claimed.json() as { token: string };
-    expect(credentials.verify(body.token)).toBe(true);
-    expect((await post('/api/operator/pairing/claim', { id: challenge.id }, { origin: server.url })).status).toBe(410);
+    const post = (path: string, body: unknown, headers: Record<string, string> = {}) => fetch(`${server.url}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+    expect((await post('/api/operator/bootstrap/issue', {})).status).toBe(403);
+    expect((await post('/api/operator/bootstrap/issue', {}, { origin: server.url, 'x-agentdeck-token': 'hook-token' })).status).toBe(403);
+    const issued = await post('/api/operator/bootstrap/issue', {}, { 'x-agentdeck-token': 'hook-token' });
+    expect(issued.headers.get('cache-control')).toBe('no-store');
+    const { ticket } = await issued.json() as { ticket: string };
+    expect((await post('/api/operator/bootstrap/claim', { ticket })).status).toBe(403);
+    expect((await post('/api/operator/bootstrap/claim', { ticket }, { origin: 'http://evil.example' })).status).toBe(403);
+    const claimed = await post('/api/operator/bootstrap/claim', { ticket }, { origin: server.url });
+    expect(credentials.verify((await claimed.json() as { token: string }).token)).toBe(true);
+    expect((await post('/api/operator/bootstrap/claim', { ticket }, { origin: server.url })).status).toBe(410);
   } finally { server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true }); }
-});
+}, 10_000);
 
 it('exposes secret questions only to a capable authenticated client and never echoes answers', async ({ skip }) => {
   const directory = mkdtempSync(join(tmpdir(), 'agentmast-managed-secret-'));
@@ -284,8 +250,8 @@ if(m.id==='q'){send({method:'serverRequest/resolved',params:{threadId:'${id}',re
     ws.send(JSON.stringify({ type:'authenticate', token, supportsInput:true }));
     await new Promise<void>(resolve => ws.once('message', () => resolve()));
     const post = (path: string, body: unknown, includeToken = true) => fetch(`${server.url}${path}`, { method:'POST', headers:{'content-type':'application/json',origin:server.url,...(includeToken ? {'x-agentmast-operator-token':token} : {})},body:JSON.stringify(body) });
-    expect((await post('/api/managed/threads',{cwd:'/tmp'})).status).toBe(201);
-    expect((await post(`/api/managed/threads/${id}/messages`,{text:'start'})).status).toBe(202);
+    await sessions.create('/tmp');
+    await sessions.send(id, 'start');
     await vi.waitFor(() => expect(snapshots.at(-1)?.inputs).toHaveLength(1));
     const input = snapshots.at(-1).inputs[0];
     expect(input.questions[0]).toMatchObject({ question:'private-question', isSecret:true });
@@ -325,8 +291,7 @@ readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.pa
   try {
     const hook = await fetch(`${server.url}/api/events`, { method:'POST', headers:{'content-type':'application/json','x-agentdeck-token':'hook-token'},body:JSON.stringify({sessionId:id,kind:'codex',type:'session_start',transcriptPath:transcript}) });
     expect(hook.status).toBe(202);
-    const create = await fetch(`${server.url}/api/managed/threads`, { method:'POST', headers:{'content-type':'application/json',origin:server.url,'x-agentmast-operator-token':token},body:JSON.stringify({cwd:'/tmp'}) });
-    expect(create.status).toBe(201);
+    await sessions.create('/tmp');
     const line = { type:'response_item',payload:{type:'message',role:'assistant',status:'completed',phase:'final_answer',content:[{type:'output_text',text:'private-secret-answer'}]} };
     appendFileSync(transcript, JSON.stringify(line)+'\n');
     await new Promise(resolve => setTimeout(resolve, 1300));
@@ -334,29 +299,6 @@ readline.createInterface({input:process.stdin}).on('line',line=>{const m=JSON.pa
   } finally { await sessions.close(); server.close(); bus.reset(); rmSync(directory,{recursive:true,force:true}); }
 }, 15_000);
 
-
-it('requires explicit per-request confirmation before resuming a thread', async ({ skip }) => {
-  const directory = mkdtempSync(join(tmpdir(), 'agentmast-managed-resume-'));
-  const credentials = new OperatorCredentials(directory);
-  const token = credentials.issue();
-  const bus = new Bus({ mode: 'live' });
-  const resume = vi.fn(async (id: string) => ({ id, cwd: '/tmp', status: 'open' }));
-  const sessions = { snapshot: () => ({ threads: [], approvals: [], inputs: [] }), subscribe: () => () => {}, resume, close: async () => {} } as unknown as import('../codex/shared-sessions.js').SharedSessions;
-  let server: Awaited<ReturnType<typeof startServer>>;
-  try { server = await startServer({ bus, port: 0, operatorCredentials: credentials, sharedSessions: sessions }); }
-  catch (error) { rmSync(directory, { recursive: true, force: true }); if ((error as NodeJS.ErrnoException).code === 'EPERM') return skip(); throw error; }
-  try {
-    const post = (body: unknown, headers: Record<string, string> = {}) => fetch(`${server.url}/api/managed/resume`, { method: 'POST', headers: { 'content-type': 'application/json', origin: server.url, 'x-agentmast-operator-token': token, ...headers }, body: JSON.stringify(body) });
-    expect((await post({ threadId: 'thread' })).status).toBe(400);
-    expect((await post({ threadId: 'thread', otherClientsStopped: false })).status).toBe(400);
-    expect((await post({ threadId: 'thread', otherClientsStopped: true, extra: true })).status).toBe(400);
-    expect((await post({ threadId: 'thread', otherClientsStopped: true }, { origin: 'http://evil.example' })).status).toBe(403);
-    expect(resume).not.toHaveBeenCalled();
-    expect((await post({ threadId: 'thread', otherClientsStopped: true })).status).toBe(200);
-    expect(resume).toHaveBeenCalledOnce();
-    expect(resume).toHaveBeenCalledWith('thread');
-  } finally { server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true }); }
-}, 10_000);
 
 it('shows proxied approvals only to an authenticated operator and arbitrates web against terminal', async ({ skip }) => {
   const { ProxyTelegramSessions } = await import('../codex/proxy-telegram-sessions.js');
@@ -401,4 +343,37 @@ it('shows proxied approvals only to an authenticated operator and arbitrates web
   } finally {
     socket?.terminate(); connection.onClose?.(); server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true });
   }
+}, 10_000);
+
+it('redacts all live approvals and questions until the websocket is authenticated', async ({ skip }) => {
+  const directory = mkdtempSync(join(tmpdir(), 'agentmast-live-auth-'));
+  const credentials = new OperatorCredentials(directory); const token = credentials.issue(); const bus = new Bus({ mode: 'live' });
+  let server: Awaited<ReturnType<typeof startServer>>;
+  try { server = await startServer({ bus, port: 0, operatorCredentials: credentials }); }
+  catch (error) { rmSync(directory, { recursive: true, force: true }); if ((error as NodeJS.ErrnoException).code === 'EPERM') return skip(); throw error; }
+  const socket = new WebSocket(server.url.replace('http:', 'ws:') + '/ws', { origin: server.url });
+  const messages: any[] = [];
+  try {
+    socket.on('message', data => messages.push(JSON.parse(data.toString())));
+    await new Promise<void>(resolve => socket.once('open', () => resolve()));
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'snapshot')).toBe(true));
+    bus.ingest({ sessionId: 'session', kind: 'claude-code', ts: Date.now(), type: 'session_start', title: 'private-title', cwd: '/private/project' });
+    const decision = bus.requestApproval({ id: 'approval', sessionId: 'session', origin: 'claude-code', risk: 'unrated', summary: 'private-summary', detail: { tool: 'Bash', command: 'private-command' } });
+    const input = server.inputs.create('session', [{ header: 'private-header', question: 'private-question', options: [], multiSelect: false }], 30_000);
+    await new Promise(resolve => setTimeout(resolve, 30));
+    expect(JSON.stringify(messages)).not.toContain('private-');
+    const publicState = await (await fetch(`${server.url}/api/state`, { headers: { origin: server.url } })).text();
+    expect(publicState).not.toContain('private-');
+    const post = (credential?: string) => fetch(`${server.url}/api/approvals/approval/decide`, { method: 'POST', headers: { origin: server.url, 'content-type': 'application/json', ...(credential ? { 'x-agentmast-operator-token': credential } : {}) }, body: JSON.stringify({ action: 'approve' }) });
+    expect((await post()).status).toBe(403);
+    socket.send(JSON.stringify({ type: 'decide', decision: { approvalId: 'approval', action: 'approve' } }));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(bus.getApproval('approval')).toBeDefined();
+    socket.send(JSON.stringify({ type: 'hello', role: 'web', supportsInput: true, operatorToken: token }));
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'snapshot' && message.approvals?.[0]?.summary === 'private-summary' && message.inputRequests?.[0]?.questions?.[0]?.question === 'private-question')).toBe(true));
+    expect((await post(token)).status).toBe(200);
+    expect((await decision).action).toBe('approve');
+    socket.send(JSON.stringify({ type: 'answer_input', id: input.request.id, answers: ['answer'] }));
+    expect(await input.result).toEqual(['answer']);
+  } finally { socket.terminate(); server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true }); }
 }, 10_000);

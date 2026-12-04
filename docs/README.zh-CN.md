@@ -20,6 +20,9 @@ npx agentmast demo
 npm install -g agentmast
 agentmast install-hooks --codex
 agentmast up
+
+# 在项目终端通过 AgentMast 启动原生 Codex
+agentmast codex
 ```
 
 Codex 需要审核并信任 AgentMast 的 Hook，才会开始上报会话。
@@ -27,12 +30,12 @@ Codex 需要审核并信任 AgentMast 的 Hook，才会开始上报会话。
 - **Codex 桌面端**可打开 **设置 → Hooks**，审核并信任 AgentMast 的 Hook。安装后即使没有出现提示，也可以直接打开设置。
 - **Codex CLI** 可在本地交互会话输入 `/hooks`，审核并信任 AgentMast 的 Hook。
 
-在本地 Codex 会话发一条消息，就能在 `http://127.0.0.1:7788` 看到卡片。其他客户端使用对应的安装命令。
+在项目目录运行 `agentmast codex` 可保留原生终端，并在鉴权看板或 Telegram 处理支持的命令审批；用 `agentmast codex resume` 打开原生会话选择器。`agentmast up` 会自动授权并打开看板，重开时运行 `agentmast open`。独立 Codex Desktop 继续通过 Hook 观测，并在原端审批。其他客户端使用对应的安装命令。
 
 | 客户端 | 安装 Hook | 权限确认 | 会话 Token |
 | --- | --- | --- | --- |
 | Claude Code | `agentmast install-hooks` | 网页审批；符合条件的命令可用 Telegram 审批 | 自动统计 |
-| Codex | `agentmast install-hooks --codex` | 交由 Codex 配置的审核者处理 | 自动统计 |
+| Codex | `agentmast install-hooks --codex` | `agentmast codex` 支持终端、看板和 Telegram 单次命令审批；独立桌面会话回原端处理 | 自动统计 |
 | ZCode | `agentmast install-hooks --zcode` | 请求带原生调用 ID 时可在网页处理。符合条件的读取请求可用 Telegram 按钮。 | 本地源码构建支持，需要 `sqlite3` |
 | Antigravity CLI | `agentmast install-hooks --antigravity` | 在 Antigravity 确认 | 本地源码构建支持，需要会话 transcript |
 
@@ -56,6 +59,6 @@ Codex 需要审核并信任 AgentMast 的 Hook，才会开始上报会话。
 
 [源码构建](../README.md#build-from-source) · [项目文档](./README.md) · [路线图](./roadmap.md) · [MIT 许可](../LICENSE)
 
-Codex 权限请求交由 Codex 处理，以保留其自动审核和原生授权规则；Hook 无法确定最终是否需要人工审批，因此 AgentMast 不提供该请求的远程审批或人工审批通知。支持的 ZCode 审批可点 **Use ZCode** 回到客户端，查看是否提供更广的授权范围。AgentMast 的 Approve 仅针对当前请求。
+Codex 原生自动审核和规则先行；`agentmast codex` 会话中真正需要人工批准的受支持命令可在终端、鉴权看板或 Telegram 单次处理。未支持请求及独立 Desktop 会话仍回原端处理；同类与会话级放行尚未开放。支持的 ZCode 审批可点 **Use ZCode** 回到客户端，查看是否提供更广的授权范围。AgentMast 的 Approve 仅针对当前请求。
 
 Claude Code 权限请求支持网页审批；只有预览完整且长度受限的命令会提供 Telegram 按钮，其他请求在网页查看或返回 Claude Code。提问和计划工具使用各自的交互流程。已有安装需重新执行 `agentmast install-hooks` 并开启新 Claude Code 会话。

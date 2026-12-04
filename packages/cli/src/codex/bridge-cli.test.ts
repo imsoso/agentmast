@@ -44,5 +44,11 @@ it('launches resume in the original directory through an isolated daemon and pro
     expect(result.ok).toBe(true);
     expect(result.args.slice(-2)).toEqual(['resume', '--all']);
     expect(result.args).toContain('--remote-auth-token-env');
+    expect(realpathSync(result.args[result.args.indexOf('--cd') + 1])).toBe(realpathSync(dir));
+    const fallback = spawn(process.execPath, ['--import', tsx, entry, 'codex', 'resume', '--cd', dir], { cwd: dir, env: { ...env, PATH: '/usr/bin:/bin', CODEX_APP_RUNTIME_CLI_PATH: executable }, stdio: 'ignore' });
+    expect((await once(fallback, 'exit'))[0]).toBe(0);
+    const explicit = JSON.parse(readFileSync(output, 'utf8'));
+    expect(explicit.args.filter((arg: string) => arg === '--cd')).toHaveLength(1);
+    expect(explicit.args.slice(-3)).toEqual(['resume', '--cd', dir]);
   } finally { await stop(daemon); rmSync(dir, { recursive: true, force: true }); }
 }, 25_000);

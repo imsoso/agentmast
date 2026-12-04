@@ -10,7 +10,7 @@ import { ApprovalRouting } from './approval-routing.js';
 import type { Bus } from './bus.js';
 import { ZCodeApprovals, type HookApproval } from './zcode-approvals.js';
 import { InputRequests, parseQuestions } from './input-requests.js';
-import { OperatorPairing } from '../codex/operator-pairing.js';
+import { OperatorBootstrap } from '../codex/operator-bootstrap.js';
 import type { OperatorCredentials } from '../codex/operator-credentials.js';
 import type { SharedSessions } from '../codex/shared-sessions.js';
 import type { ProxyTelegramSessions } from '../codex/proxy-telegram-sessions.js';
@@ -23,7 +23,6 @@ export interface ServerOptions {
   sharedSessions?: SharedSessions;
   proxySessions?: ProxyTelegramSessions;
   openCodexBridge?: () => Promise<{ url: string; token: string }>;
-  pairingCommand?: string;
   approvalTimeoutSec?: number;
   host?: string;
   /** directory with the built web UI (index.html) */
@@ -96,7 +95,7 @@ function readDecision(approvalId: unknown, value: unknown): Pick<Decision, 'appr
 
 export function startServer(opts: ServerOptions) {
   const { bus } = opts;
-  const pairing = opts.operatorCredentials ? new OperatorPairing(opts.operatorCredentials) : undefined;
+  const bootstrap = opts.operatorCredentials ? new OperatorBootstrap(opts.operatorCredentials) : undefined;
   const routing = new ApprovalRouting(bus);
   const inputs = new InputRequests(bus);
   const managedTimes = new Map<string, number>();
@@ -131,7 +130,12 @@ export function startServer(opts: ServerOptions) {
         startedAt, lastEventAt: Date.now(), pendingApprovalIds: [], tokens: authorized ? thread.tokens ?? {} : {}, ...(waitingInput ? { pendingInputCount: 1 } : {}) };
     });
   };
-  const deckSnapshot = (authorized: boolean) => ({ ...bus.snapshot(), sessions: [...bus.snapshot().sessions, ...managedCards(authorized)] });
+  const redactSession = (session: Session): Session => ({ ...session, title: 'Agent session', cwd: '', tokens: {}, pendingApprovalIds: [], lastAction: undefined, lastReply: undefined });
+  const deckSnapshot = (authorized: boolean) => {
+    const snapshot = bus.snapshot();
+    const visible = authorized || bus.mode === 'demo';
+    return { ...snapshot, sessions: [...snapshot.sessions.map(session => visible ? session : redactSession(session)), ...managedCards(visible)], approvals: visible ? snapshot.approvals : [] };
+  };
   const unsubscribeInputLifecycle = bus.subscribe(msg => {
     if (msg.type === 'session_update' && ['done', 'turn_done', 'waiting_input'].includes(msg.session.status)) inputs.cancelSession(msg.session.id);
   });
@@ -154,6 +158,7 @@ export function startServer(opts: ServerOptions) {
   }
   const host = opts.host ?? '127.0.0.1';
   const webClients = new Map<WebSocket, boolean>();
+  const authorizedWebClients = new Set<WebSocket>();
   const inputClients = new Set<WebSocket>();
   let sawFirstClient = false;
 
@@ -174,32 +179,25 @@ export function startServer(opts: ServerOptions) {
         try { return send(res, 200, await opts.openCodexBridge()); }
         catch { return send(res, 503, { error: 'Codex bridge unavailable' }); }
       }
-      if (path.startsWith('/api/operator/pairing/')) {
+      if (path.startsWith('/api/operator/bootstrap/')) {
         res.setHeader('cache-control', 'no-store');
-        if (!pairing || req.method !== 'POST') return send(res, 404, { error: 'not found' });
-        if (path === '/api/operator/pairing/confirm' ? !tokenAuth : !originAuth) return send(res, 403, { error: 'authentication required' });
-        if (!(req.headers['content-type'] ?? '').includes('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
-        try {
-          const value = await readJson<unknown>(req, 1024);
-          if (!value || typeof value !== 'object' || Array.isArray(value)) return send(res, 400, { error: 'invalid request' });
-          const data = value as Record<string, unknown>;
-          if (path === '/api/operator/pairing/begin' && Object.keys(data).length === 0) {
-            const challenge = pairing.begin();
-            return send(res, 200, { ...challenge, command: `${opts.pairingCommand ?? 'agentmast pair'} ${challenge.code}` });
-          }
-          if (path === '/api/operator/pairing/confirm' && Object.keys(data).length === 1 && typeof data.code === 'string') {
-            return pairing.confirm(data.code) ? send(res, 200, { ok: true }) : send(res, 404, { error: 'pairing not found or expired' });
-          }
-          if (path === '/api/operator/pairing/cancel' && Object.keys(data).length === 1 && typeof data.id === 'string') {
-            pairing.cancel(data.id);
-            return send(res, 204);
-          }
-          if (path === '/api/operator/pairing/claim' && Object.keys(data).length === 1 && typeof data.id === 'string') {
-            const result = pairing.claim(data.id);
-            return send(res, result.status === 'approved' ? 200 : result.status === 'waiting' ? 202 : 410, result);
-          }
-        } catch { return send(res, 400, { error: 'pairing request failed' }); }
-        return send(res, 400, { error: 'invalid request' });
+        if (!bootstrap || req.method !== 'POST') return send(res, 404, { error: 'not found' });
+        if (path === '/api/operator/bootstrap/issue') {
+          if (!tokenAuth || req.headers.origin) return send(res, 403, { error: 'authentication required' });
+          try { return send(res, 200, { ticket: bootstrap.issue() }); }
+          catch { return send(res, 429, { error: 'too many dashboard launches' }); }
+        }
+        if (path === '/api/operator/bootstrap/claim') {
+          if (!originAuth) return send(res, 403, { error: 'authentication required' });
+          if (!(req.headers['content-type'] ?? '').includes('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
+          try {
+            const value = await readJson<unknown>(req, 1024);
+            if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1) return send(res, 400, { error: 'invalid request' });
+            const credential = bootstrap.claim((value as Record<string, unknown>).ticket);
+            return credential ? send(res, 200, { token: credential }) : send(res, 410, { error: 'ticket expired' });
+          } catch { return send(res, 400, { error: 'bootstrap failed' }); }
+        }
+        return send(res, 404, { error: 'not found' });
       }
       if (path === '/api/managed' || path.startsWith('/api/managed/')) {
         res.setHeader('cache-control', 'no-store');
@@ -210,34 +208,6 @@ export function startServer(opts: ServerOptions) {
           // Secret questions are available only to the authenticated local web channel.
           if (!originAuth) snapshot.inputs = snapshot.inputs.filter(input => input.questions.every(question => !question.isSecret));
           return send(res, 200, snapshot);
-        }
-        if (req.method === 'POST' && path === '/api/managed/recent' && opts.sharedSessions) {
-          if (!originAuth) return send(res, 403, { error: 'origin required' });
-          try { return send(res, 200, { threads: await opts.sharedSessions.listRecent() }); }
-          catch { return send(res, 502, { error: 'could not list sessions' }); }
-        }
-        if (req.method === 'POST' && path === '/api/managed/threads' && opts.sharedSessions) {
-          if (!originAuth) return send(res, 403, { error: 'origin required' });
-          if (!(req.headers['content-type'] ?? '').includes('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
-          try {
-            const value = await readJson<unknown>(req, 8192);
-            if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 1
-              || typeof (value as Record<string, unknown>).cwd !== 'string') return send(res, 400, { error: 'invalid session request' });
-            const thread = await opts.sharedSessions.create((value as { cwd: string }).cwd);
-            return send(res, 201, { thread });
-          } catch { return send(res, 400, { error: 'could not create session' }); }
-        }
-        if (req.method === 'POST' && path === '/api/managed/resume' && opts.sharedSessions) {
-          if (!originAuth) return send(res, 403, { error: 'origin required' });
-          if (!(req.headers['content-type'] ?? '').includes('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
-          try {
-            const value = await readJson<unknown>(req, 8192);
-            if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 2
-              || typeof (value as Record<string, unknown>).threadId !== 'string'
-              || (value as Record<string, unknown>).otherClientsStopped !== true) return send(res, 400, { error: 'confirm that other clients have stopped using this thread' });
-            const thread = await opts.sharedSessions.resume((value as { threadId: string }).threadId);
-            return send(res, 200, { thread });
-          } catch { return send(res, 400, { error: 'could not resume session' }); }
         }
         const interruptRoute = path.match(/^\/api\/managed\/threads\/([\w-]+)\/interrupt$/);
         if (req.method === 'POST' && interruptRoute && opts.sharedSessions) {
@@ -261,19 +231,14 @@ export function startServer(opts: ServerOptions) {
             return send(res, result === 'submitted' ? 202 : 409, { result });
           } catch { return send(res, 400, { error: 'request could not be completed' }); }
         }
-        const messageRoute = path.match(/^\/api\/managed\/threads\/([\w-]+)\/messages$/);
         const decisionRoute = path.match(/^\/api\/managed\/threads\/([\w-]+)\/approvals\/([\w-]+)$/);
-        if (req.method === 'POST' && (messageRoute || decisionRoute) && opts.sharedSessions) {
+        if (req.method === 'POST' && decisionRoute && opts.sharedSessions) {
           if (!originAuth) return send(res, 403, { error: 'origin required' });
           if (!(req.headers['content-type'] ?? '').includes('application/json')) return send(res, 415, { error: 'content-type must be application/json' });
           try {
             const value = await readJson<unknown>(req, 40_000);
             if (!value || typeof value !== 'object' || Array.isArray(value)) return send(res, 400, { error: 'invalid request' });
             const data = value as Record<string, unknown>;
-            if (messageRoute && Object.keys(data).length === 1 && typeof data.text === 'string') {
-              await opts.sharedSessions.send(messageRoute[1], data.text);
-              return send(res, 202, { ok: true });
-            }
             if (decisionRoute && typeof data.decision === 'string' && Object.keys(data).every(key => ['decision', 'contextHash', 'selection', 'scope'].includes(key))
               && (data.contextHash === undefined || typeof data.contextHash === 'string')
               && (data.selection === undefined || Array.isArray(data.selection)) && (data.scope === undefined || typeof data.scope === 'string')) {
@@ -421,6 +386,7 @@ export function startServer(opts: ServerOptions) {
 
     const m = path.match(/^\/api\/approvals\/([\w-]+)\/decide$/);
     if (req.method === 'POST' && m) {
+      if (bus.mode === 'live' && !opts.operatorCredentials?.verify(req.headers['x-agentmast-operator-token'])) return send(res, 403, { error: 'authentication required' });
       const decision = readDecision(m[1], await readJson<unknown>(req));
       if (!decision) return send(res, 400, { error: 'invalid decision' });
       const ok = bus.decide({ ...decision, by: 'web' });
@@ -503,22 +469,32 @@ export function startServer(opts: ServerOptions) {
 
   wss.on('connection', (ws: WebSocket, _req: IncomingMessage, role: 'web' | 'pty') => {
     let operatorToken: string | undefined;
-    const authorized = () => !!opts.operatorCredentials?.verify(operatorToken);
+    const authorized = () => bus.mode === 'demo' || role === 'pty' || !!opts.operatorCredentials?.verify(operatorToken);
     const sendCards = () => {
       if (ws.readyState === ws.OPEN) for (const session of managedCards(authorized())) ws.send(JSON.stringify({ type: 'session_update', session }));
     };
     const unsubManaged = subscribeManaged(sendCards);
-    const revokeTimer = setInterval(() => { if (operatorToken && !authorized()) { operatorToken = undefined; sendCards(); } }, 1000).unref();
+    const revokeTimer = setInterval(() => {
+      if (operatorToken && !authorized()) {
+        operatorToken = undefined;
+        if (authorizedWebClients.delete(ws) && !authorizedWebClients.size) routing.setWebAvailable(false);
+        if (inputClients.delete(ws) && !inputClients.size) inputs.setWebAvailable(false);
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ ...deckSnapshot(false), inputRequests: [] }));
+      }
+    }, 1000).unref();
     if (role === 'web') {
       webClients.set(ws, true);
-      routing.setWebAvailable(true);
+      if (bus.mode === 'demo') routing.setWebAvailable(true);
       ws.on('pong', () => { if (webClients.has(ws)) webClients.set(ws, true); });
     }
-    ws.send(JSON.stringify({ ...deckSnapshot(false), inputRequests: role === 'web' ? inputs.list() : [] }));
+    ws.send(JSON.stringify({ ...deckSnapshot(authorized()), inputRequests: role === 'web' && authorized() ? inputs.list() : [] }));
     for (const ds of bus.listDatasets()) ws.send(JSON.stringify({ type: 'token_dataset', dataset: ds }));
     const unsub = bus.subscribe((msg) => {
       if (role !== 'web' && (msg.type === 'input_request' || msg.type === 'input_resolved')) return;
-      if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
+      if (!authorized() && ['approval_created', 'approval_resolved', 'input_request', 'input_resolved', 'demo_phone_reply'].includes(msg.type)) return;
+      if (ws.readyState !== ws.OPEN) return;
+      if (msg.type === 'snapshot') { ws.send(JSON.stringify({ ...deckSnapshot(authorized()), inputRequests: role === 'web' && authorized() ? inputs.list() : [] })); return; }
+      ws.send(JSON.stringify(!authorized() && msg.type === 'session_update' ? { ...msg, session: redactSession(msg.session) } : msg));
     });
     ws.on('message', (raw) => {
       let msg: ClientMessage;
@@ -530,17 +506,18 @@ export function startServer(opts: ServerOptions) {
       if (role !== 'web' || !msg) return;
       if (msg.type === 'hello' && typeof msg.operatorToken === 'string' && opts.operatorCredentials?.verify(msg.operatorToken)) {
         operatorToken = msg.operatorToken;
-        sendCards();
+        if (role === 'web') { authorizedWebClients.add(ws); routing.setWebAvailable(true); }
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ ...deckSnapshot(true), inputRequests: inputs.list() }));
       }
-      if (msg.type === 'hello' && msg.supportsInput === true) {
+      if (msg.type === 'hello' && msg.supportsInput === true && authorized()) {
         inputClients.add(ws);
         clearTimeout(inputDisconnectTimer);
         inputs.setWebAvailable(true);
       }
-      if (msg.type === 'answer_input' && inputClients.has(ws) && typeof msg.id === 'string') {
+      if (msg.type === 'answer_input' && authorized() && inputClients.has(ws) && typeof msg.id === 'string') {
         if (!inputs.resolve(msg.id, msg.answers)) ws.send(JSON.stringify({ type: 'toast', text: 'This question is no longer pending or the answer is invalid.' }));
       }
-      if (msg.type === 'decide') {
+      if (msg.type === 'decide' && authorized()) {
         const decision = readDecision(msg.decision?.approvalId, msg.decision);
         if (!decision) return;
         const by = bus.mode === 'demo' && msg.source === 'phone_mock' ? 'telegram' : 'web';
@@ -551,10 +528,11 @@ export function startServer(opts: ServerOptions) {
     ws.on('close', () => {
       clearInterval(revokeTimer);
       unsubManaged?.();
+      if (authorizedWebClients.delete(ws) && !authorizedWebClients.size && bus.mode === 'live') routing.setWebAvailable(false);
       if (inputClients.delete(ws) && !inputClients.size) {
         inputDisconnectTimer = setTimeout(() => { if (!inputClients.size) inputs.setWebAvailable(false); }, 3000).unref();
       }
-      if (webClients.delete(ws) && !webClients.size) routing.setWebAvailable(false);
+      if (webClients.delete(ws) && !webClients.size && bus.mode === 'demo') routing.setWebAvailable(false);
       unsub();
     });
     if (role === 'web' && !sawFirstClient) {
@@ -573,7 +551,7 @@ export function startServer(opts: ServerOptions) {
     }
   }, 10_000).unref();
 
-  return new Promise<{ url: string; close: () => void; clients: () => number; routing: ApprovalRouting; inputs: InputRequests }>((resolve, reject) => {
+  return new Promise<{ url: string; close: () => void; clients: () => number; routing: ApprovalRouting; inputs: InputRequests; issueBootstrap: () => string }>((resolve, reject) => {
     server.once('error', error => {
       clearInterval(heartbeat);
       unsubscribeInputLifecycle();
@@ -587,9 +565,10 @@ export function startServer(opts: ServerOptions) {
       resolve({
         url: `http://${host}:${port}`,
         inputs,
+        issueBootstrap: () => { if (!bootstrap) throw new Error('Dashboard bootstrap unavailable'); return bootstrap.issue(); },
         close: () => {
           clearInterval(heartbeat);
-          pairing?.close();
+          bootstrap?.close();
           void opts.sharedSessions?.close().catch(() => {});
           routing.close();
           clearTimeout(inputDisconnectTimer);

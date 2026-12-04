@@ -36,7 +36,9 @@ function openBrowser(url: string) {
   const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
   const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
   try {
-    spawn(cmd, args, { stdio: 'ignore', detached: true }).unref();
+    const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
+    child.on('error', () => console.error('Could not open the dashboard browser.'));
+    child.unref();
   } catch {
     /* headless environments: just print the URL */
   }
@@ -76,7 +78,7 @@ async function cmdUp(flags: Record<string, string | boolean>) {
     }
     if (stopping) throw new Error('Daemon is stopping');
     if (!bridgeStart) {
-      const starting = import('./codex/bridge-process.js').then(({ BridgeProcess }) => BridgeProcess.start(proxySessions));
+      const starting = Promise.all([import('./codex/bridge-process.js'), import('./codex/executable.js')]).then(([{ BridgeProcess }, { codexExecutable }]) => BridgeProcess.start(proxySessions, codexExecutable()));
       bridgeStart = starting;
       void starting.catch(() => { if (bridgeStart === starting) bridgeStart = undefined; });
     }
@@ -85,9 +87,7 @@ async function cmdUp(flags: Record<string, string | boolean>) {
     return { url: bridge.url, token: bridge.token };
   };
   const operatorCredentials = new OperatorCredentials(stateDir());
-  const shellQuote = (value: string) => process.platform === 'win32' ? `"${value}"` : `'${value.replace(/'/g, "'\\''")}'`;
-  const pairingCommand = `${shellQuote(process.execPath)} ${shellQuote(resolve(process.argv[1]))} pair`;
-  const srv = await startServer({ bus, port, token, operatorCredentials, sharedSessions, proxySessions, openCodexBridge, pairingCommand, approvalTimeoutSec, webDir: webDir() });
+  const srv = await startServer({ bus, port, token, operatorCredentials, sharedSessions, proxySessions, openCodexBridge, approvalTimeoutSec, webDir: webDir() });
   try {
     writeAtomically(join(stateDir(), 'port'), `${new URL(srv.url).port}\n`);
   } catch (error) {
@@ -105,7 +105,7 @@ async function cmdUp(flags: Record<string, string | boolean>) {
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   banner(srv.url, ' — live mode');
-  if (!flags['no-open']) openBrowser(srv.url);
+  if (!flags['no-open']) openBrowser(`${srv.url}/#token=${srv.issueBootstrap()}`);
   void import('./telegram/config.js').then(async ({ loadTelegramConfig }) => {
     const telegram = loadTelegramConfig();
     if (telegram) {
@@ -163,7 +163,9 @@ async function cmdCodex(args: string[]) {
   let url: URL;
   try { url = new URL(result.url); } catch { throw new Error('Invalid Codex bridge response'); }
   if (url.protocol !== 'ws:' || url.hostname !== '127.0.0.1' || !url.port || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error('Invalid Codex bridge response');
-  const child = spawn('codex', ['--remote', url.href, '--remote-auth-token-env', 'AGENTMAST_CODEX_PROXY_TOKEN', ...args], {
+  const hasCwd = args.some(arg => arg === '-C' || arg.startsWith('-C') && arg.length > 2 || arg === '--cd' || arg.startsWith('--cd='));
+  const { codexExecutable } = await import('./codex/executable.js');
+  const child = spawn(codexExecutable(), ['--remote', url.href, '--remote-auth-token-env', 'AGENTMAST_CODEX_PROXY_TOKEN', ...(!hasCwd ? ['--cd', process.cwd()] : []), ...args], {
     stdio: 'inherit', env: { ...process.env, AGENTMAST_CODEX_PROXY_TOKEN: result.token },
   });
   const exitCode = await new Promise<number>((resolveExit, reject) => {
@@ -171,6 +173,17 @@ async function cmdCodex(args: string[]) {
     child.once('exit', (code, signal) => resolveExit(code ?? (signal ? 1 : 0)));
   });
   process.exitCode = exitCode;
+}
+
+async function cmdOpen() {
+  const { readDaemonPort, readToken } = await import('./local-state.js');
+  const url = `http://127.0.0.1:${readDaemonPort()}`;
+  const response = await fetch(`${url}/api/operator/bootstrap/issue`, { method: 'POST', headers: { 'x-agentdeck-token': readToken() }, signal: AbortSignal.timeout(5000) });
+  if (!response.ok) throw new Error('Could not open the dashboard. Start agentmast up first.');
+  const value = await response.json() as { ticket?: unknown };
+  if (typeof value.ticket !== 'string' || !/^[a-f0-9]{64}$/.test(value.ticket)) throw new Error('Invalid dashboard bootstrap response');
+  openBrowser(`${url}/#token=${value.ticket}`);
+  console.log(`Opening AgentMast at ${url}`);
 }
 
 async function cmdHooks(flags: Record<string, string | boolean>, install: boolean) {
@@ -204,8 +217,8 @@ Usage:
   agentmast uninstall-hooks [--codex|--zcode|--antigravity] [--project]
   agentmast telegram setup                       pair a private Telegram chat
   agentmast codex [args...]                      launch Codex through the approval bridge
-  agentmast pair <six-digit-code>                 pair this browser once
-  agentmast operator-token issue|revoke           manage the local operator credential
+  agentmast open                                  open an authorized dashboard
+  agentmast operator-token revoke                 revoke the dashboard credential
 
 Coming next: policy test, run -- <cmd>, bench
 `);
@@ -215,25 +228,15 @@ const { cmd, flags, positional } = parseArgs(process.argv.slice(2));
 const commands: Record<string, () => Promise<void> | void> = {
   up: () => cmdUp(flags),
   codex: () => cmdCodex(process.argv.slice(3)),
+  open: cmdOpen,
   demo: () => cmdDemo(flags),
   'install-hooks': () => cmdHooks(flags, true),
   'uninstall-hooks': () => cmdHooks(flags, false),
-  pair: async () => {
-    if (positional.length !== 1 || !/^\d{6}$/.test(positional[0])) throw new Error('Expected a six-digit pairing code');
-    const { readDaemonPort, readToken } = await import('./local-state.js');
-    const response = await fetch(`http://127.0.0.1:${readDaemonPort()}/api/operator/pairing/confirm`, {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-agentdeck-token': readToken() },
-      body: JSON.stringify({ code: positional[0] }), signal: AbortSignal.timeout(5000),
-    });
-    if (!response.ok) throw new Error('Pairing failed or expired. Start again in the browser.');
-    console.log('Browser paired. Return to AgentMast.');
-  },
   'operator-token': async () => {
-    if (positional.length !== 1 || (positional[0] !== 'issue' && positional[0] !== 'revoke')) throw new Error('Expected operator-token issue or revoke');
+    if (positional.length !== 1 || positional[0] !== 'revoke') throw new Error('Expected operator-token revoke');
     const [{ OperatorCredentials }, { stateDir }] = await Promise.all([import('./codex/operator-credentials.js'), import('./local-state.js')]);
     const credentials = new OperatorCredentials(stateDir());
-    if (positional[0] === 'issue') console.log(credentials.issue());
-    else { credentials.revoke(); console.log('Operator credential revoked.'); }
+    credentials.revoke(); console.log('Operator credential revoked.');
   },
   telegram: async () => {
     if (positional[0] !== 'setup') return help();

@@ -10,7 +10,7 @@
 | HTTP / WS | `node:http` + `ws`（不引框架，依赖越少越好） |
 | 存储 | 内存状态 + `~/.agentdeck/events.jsonl` 追加日志（敏感问答与审批输入仅驻内存） |
 | Claude Code / ZCode 接入 | 官方 Hooks（轻量 `dist/hook.js` 入口）；人工审批直接接入原生 `PermissionRequest` Hook |
-| Codex 接入 | 改造目标：本机回环共享 `codex app-server --listen ws://` + 透明终端入口 `agentmast codex`（当前代码过渡态为 `--stdio` 子进程，待按 §9 替换）；未挂载窗口由官方 Hooks + rollout JSONL 兜底观测 |
+| Codex 接入 | 本机回环 `codex app-server --listen ws://` + 串联代理和透明终端入口 `agentmast codex`；未挂载窗口由官方 Hooks + rollout JSONL 兜底观测 |
 | Antigravity 接入 | 面向 ACP 编辑器走 `agentmast acp-proxy`（透明 stdio JSON-RPC 代理包装 `agy acp`）；独立桌面端与 CLI 走官方 Hooks（`PreToolUse` 返回 `allow`）+ transcript JSONL 观测 |
 | Telegram | grammY，长轮询 |
 | Web | React 18 + Vite + Tailwind v4 + Motion |
@@ -42,7 +42,7 @@ flowchart LR
   BENCH["--benchmark 数据集"] --> BUS
 ```
 
-> **现状与纠偏说明**：当前代码过渡态里的 `SharedSessions` + `ManagedCodex.tsx` 采用了独占 `--stdio` 并在网页暴露了配对码、工作目录输入、Session ID 恢复与聊天框；实操已确认该交互不可用，目标架构（见 §9 与 ADR-007）是彻底下线网页表单与手动配对，切换为透明桥接。
+> **当前接入**：Codex 原生终端由 `agentmast codex` 连接串联代理；网页通过本机命令的一次性引导票据自动获得短时凭据，不提供新建、恢复或聊天表单。独立 Desktop 会话仍通过 Hook 观测。
 
 ### 2.1 进程模型
 - `agentmast up`：常驻 daemon，运行 HTTP/WS、Telegram 长轮询、transcript 用量采集，并按需托管本机回环共享 `codex app-server --listen ws://`。
@@ -60,9 +60,10 @@ flowchart LR
 | `agentmast uninstall-hooks [--codex\|--zcode\|--antigravity] [--project]` | 已实现 | 卸载 AgentMast 安装的 Hook 并还原 |
 | `agentmast hook ...` | 已实现 | 由各客户端的 Hook 进程调用（安装配置直接指向 `dist/hook.js`） |
 | `agentmast telegram setup` | 已实现 | 配置 bot token，并在私聊完成限时配对 |
-| `agentmast codex [args...]` | P0 待实现 | 在当前终端目录（支持原生 `resume` 选择器）以独立代理令牌启动连入 daemon 串联代理的原生 Codex TUI |
+| `agentmast codex [args...]` | 已实现 | 在当前终端目录（支持原生 `resume` 选择器）以独立代理令牌启动连入 daemon 串联代理的原生 Codex TUI |
 | `agentmast acp-proxy [-- agy acp ...]` | P1 待实现 | 串联代理 `IDE <-> agy acp` stdio JSON-RPC 流，单次仲裁并接管 ACP 审批 |
-| `agentmast operator-token revoke` | 保留 | 吊销当前网页短时操作者凭据（手动 `agentmast pair <6位码>` 随旧网页表单同批下线，改由本机启动命令自动授予） |
+| `agentmast open` | 已实现 | 打开看板并自动授予短时网页凭据 |
+| `agentmast operator-token revoke` | 已实现 | 吊销当前网页短时操作者凭据 |
 | `agentmast bench` / `pause` / `resume` | 路线图待办 | 实测基准生成与临时停用远程审批 |
 
 ## 3. 目录结构
@@ -80,14 +81,14 @@ agentdeck/
 │  │     ├─ approval-limits.ts
 │  │     ├─ daemon/{bus.ts, server.ts, approval-routing.ts, input-requests.ts, zcode-approvals.ts}
 │  │     ├─ adapters/{hook-transport.ts, claude-hooks.ts, codex-hooks.ts, zcode-hooks.ts, antigravity-hooks.ts, native-approval.ts, replay.ts}
-│  │     ├─ codex/{app-server.ts, shared-sessions.ts, approval-context.ts, permission-context.ts, user-input.ts, request-lifecycle.ts, operator-credentials.ts, operator-pairing.ts}
+│  │     ├─ codex/{app-server.ts, shared-sessions.ts, approval-context.ts, permission-context.ts, user-input.ts, request-lifecycle.ts, operator-credentials.ts, operator-bootstrap.ts}
 │  │     ├─ telegram/{bot.ts, managed-codex.ts, input-notices.ts, render.ts, pairing.ts, poll.ts, config.ts}
 │  │     ├─ tokens/{transcripts.ts, usage.ts, zcode-usage.ts, benchmark.ts}
 │  │     ├─ install/hooks.ts
 │  │     └─ scenarios/{video.ts, datasets.ts}
 │  └─ web/
 │     └─ src/{App.tsx, ws.ts, format.ts, approval-shortcuts.ts, approval-notifications.ts,
-│             components/{SessionCard, ApprovalList, InputRequestForm, ManagedCodex, ManagedApproval, ManagedQuestions, OperatorPairingDialog, TokenRace, PhoneMock, Header, Toasts, Icon}.tsx}
+│             components/{SessionCard, ApprovalList, InputRequestForm, ManagedCodex, ManagedApproval, ManagedQuestions, TokenRace, PhoneMock, Header, Toasts, Icon}.tsx}
 ├─ docs/
 └─ README.md
 ```
