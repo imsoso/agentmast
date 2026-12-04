@@ -66,22 +66,40 @@ async function cmdUp(flags: Record<string, string | boolean>) {
   const [{ OperatorCredentials }, { SharedSessions }, { ProxyTelegramSessions }] = await Promise.all([import('./codex/operator-credentials.js'), import('./codex/shared-sessions.js'), import('./codex/proxy-telegram-sessions.js')]);
   const sharedSessions = new SharedSessions();
   const proxySessions = new ProxyTelegramSessions();
+  let bridgeStart: Promise<import('./codex/bridge-process.js').BridgeProcess> | undefined;
+  let stopping = false;
+  const openCodexBridge = async () => {
+    if (stopping) throw new Error('Daemon is stopping');
+    if (bridgeStart) {
+      const current = bridgeStart;
+      if ((await current).closed && bridgeStart === current) bridgeStart = undefined;
+    }
+    if (stopping) throw new Error('Daemon is stopping');
+    if (!bridgeStart) {
+      const starting = import('./codex/bridge-process.js').then(({ BridgeProcess }) => BridgeProcess.start(proxySessions));
+      bridgeStart = starting;
+      void starting.catch(() => { if (bridgeStart === starting) bridgeStart = undefined; });
+    }
+    const bridge = await bridgeStart;
+    if (stopping || bridge.closed) throw new Error('Codex bridge unavailable');
+    return { url: bridge.url, token: bridge.token };
+  };
   const operatorCredentials = new OperatorCredentials(stateDir());
   const shellQuote = (value: string) => process.platform === 'win32' ? `"${value}"` : `'${value.replace(/'/g, "'\\''")}'`;
   const pairingCommand = `${shellQuote(process.execPath)} ${shellQuote(resolve(process.argv[1]))} pair`;
-  const srv = await startServer({ bus, port, token, operatorCredentials, sharedSessions, pairingCommand, approvalTimeoutSec, webDir: webDir() });
+  const srv = await startServer({ bus, port, token, operatorCredentials, sharedSessions, openCodexBridge, pairingCommand, approvalTimeoutSec, webDir: webDir() });
   try {
     writeAtomically(join(stateDir(), 'port'), `${new URL(srv.url).port}\n`);
   } catch (error) {
     srv.close();
     throw error;
   }
-  let stopping = false;
   const stop = () => {
     if (stopping) return;
     stopping = true;
-    void sharedSessions.close().catch(() => {
-      console.error('Could not confirm managed Codex process exit.');
+    const closeBridge = bridgeStart ? bridgeStart.then(bridge => bridge.close()) : Promise.resolve();
+    void Promise.allSettled([sharedSessions.close(), closeBridge]).then(results => {
+      if (results.some(result => result.status === 'rejected')) console.error('Could not confirm managed Codex process exit.');
     }).finally(() => { srv.close(); process.exit(0); });
   };
   process.once('SIGINT', stop);
@@ -131,6 +149,30 @@ async function cmdDemo(flags: Record<string, string | boolean>) {
   if (!flags['no-open']) openBrowser(srv.url);
 }
 
+async function cmdCodex(args: string[]) {
+  if (args.some(arg => arg === '--remote' || arg.startsWith('--remote=') || arg === '--remote-auth-token-env' || arg.startsWith('--remote-auth-token-env='))) {
+    throw new Error('AgentMast supplies the Codex remote connection options.');
+  }
+  const { readDaemonPort, readToken } = await import('./local-state.js');
+  const response = await fetch(`http://127.0.0.1:${readDaemonPort()}/api/codex/bridge`, {
+    method: 'POST', headers: { 'x-agentdeck-token': readToken() }, signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error('Codex bridge unavailable. Start agentmast up and check that Codex is installed.');
+  const result = await response.json() as { url?: unknown; token?: unknown };
+  if (typeof result.url !== 'string' || typeof result.token !== 'string' || !/^[a-f0-9]{64}$/.test(result.token)) throw new Error('Invalid Codex bridge response');
+  let url: URL;
+  try { url = new URL(result.url); } catch { throw new Error('Invalid Codex bridge response'); }
+  if (url.protocol !== 'ws:' || url.hostname !== '127.0.0.1' || !url.port || url.username || url.password || url.pathname !== '/' || url.search || url.hash) throw new Error('Invalid Codex bridge response');
+  const child = spawn('codex', ['--remote', url.href, '--remote-auth-token-env', 'AGENTMAST_CODEX_PROXY_TOKEN', ...args], {
+    stdio: 'inherit', env: { ...process.env, AGENTMAST_CODEX_PROXY_TOKEN: result.token },
+  });
+  const exitCode = await new Promise<number>((resolveExit, reject) => {
+    child.once('error', reject);
+    child.once('exit', (code, signal) => resolveExit(code ?? (signal ? 1 : 0)));
+  });
+  process.exitCode = exitCode;
+}
+
 async function cmdHooks(flags: Record<string, string | boolean>, install: boolean) {
   const { updateClaudeHooks, updateCodexHooks, updateZCodeHooks, updateAntigravityHooks } = await import('./install/hooks.js');
   const installers = { codex: updateCodexHooks, zcode: updateZCodeHooks, antigravity: updateAntigravityHooks };
@@ -161,6 +203,7 @@ Usage:
   agentmast install-hooks [--codex|--zcode|--antigravity] [--project]
   agentmast uninstall-hooks [--codex|--zcode|--antigravity] [--project]
   agentmast telegram setup                       pair a private Telegram chat
+  agentmast codex [args...]                      launch Codex through the approval bridge
   agentmast pair <six-digit-code>                 pair this browser once
   agentmast operator-token issue|revoke           manage the local operator credential
 
@@ -171,6 +214,7 @@ Coming next: policy test, run -- <cmd>, bench
 const { cmd, flags, positional } = parseArgs(process.argv.slice(2));
 const commands: Record<string, () => Promise<void> | void> = {
   up: () => cmdUp(flags),
+  codex: () => cmdCodex(process.argv.slice(3)),
   demo: () => cmdDemo(flags),
   'install-hooks': () => cmdHooks(flags, true),
   'uninstall-hooks': () => cmdHooks(flags, false),

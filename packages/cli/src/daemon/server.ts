@@ -20,6 +20,7 @@ export interface ServerOptions {
   token?: string;
   operatorCredentials?: OperatorCredentials;
   sharedSessions?: SharedSessions;
+  openCodexBridge?: () => Promise<{ url: string; token: string }>;
   pairingCommand?: string;
   approvalTimeoutSec?: number;
   host?: string;
@@ -148,6 +149,13 @@ export function startServer(opts: ServerOptions) {
       const tokenAuth = validToken(req.headers['x-agentdeck-token'], opts.token);
       const originAuth = isAllowedOrigin(req.headers.origin, port);
       if (req.headers.origin && !originAuth) return send(res, 403, { error: 'origin not allowed' });
+      if (path === '/api/codex/bridge') {
+        res.setHeader('cache-control', 'no-store');
+        if (req.method !== 'POST' || !opts.openCodexBridge) return send(res, 404, { error: 'not found' });
+        if (!tokenAuth || req.headers.origin) return send(res, 403, { error: 'authentication required' });
+        try { return send(res, 200, await opts.openCodexBridge()); }
+        catch { return send(res, 503, { error: 'Codex bridge unavailable' }); }
+      }
       if (path.startsWith('/api/operator/pairing/')) {
         res.setHeader('cache-control', 'no-store');
         if (!pairing || req.method !== 'POST') return send(res, 404, { error: 'not found' });

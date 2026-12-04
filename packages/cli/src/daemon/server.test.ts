@@ -7,9 +7,9 @@ import { startServer } from './server.js';
 import type { ApprovalRouting } from './approval-routing.js';
 import type { InputRequests } from './input-requests.js';
 
-type Post = (url: string, body: unknown) => Promise<{ status: number; body?: string }>;
+type Post = (url: string, body: unknown, headers?: Record<string, string>) => Promise<{ status: number; body?: string }>;
 
-async function withLiveServer(test: (bus: Bus, post: Post, routing: ApprovalRouting, inputs: InputRequests) => Promise<void>, sharedSessions?: import('../codex/shared-sessions.js').SharedSessions) {
+async function withLiveServer(test: (bus: Bus, post: Post, routing: ApprovalRouting, inputs: InputRequests) => Promise<void>, sharedSessions?: import('../codex/shared-sessions.js').SharedSessions, openCodexBridge?: () => Promise<{ url: string; token: string }>) {
   const host = '127.0.0.1:17788';
   const token = 'test-token';
   const bus = new Bus({ mode: 'live' });
@@ -21,14 +21,15 @@ async function withLiveServer(test: (bus: Bus, post: Post, routing: ApprovalRout
     return this;
   });
   const address = vi.spyOn(Server.prototype, 'address').mockReturnValue({ address: '127.0.0.1', port: 17788, family: 'IPv4' });
-  function post(url: string, body: unknown) {
+  function post(url: string, body: unknown, headers: Record<string, string> = {}) {
     const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), {
-      method: 'POST', url, headers: { host, 'content-type': 'application/json', 'x-agentdeck-token': token },
+      method: 'POST', url, headers: { host, 'content-type': 'application/json', 'x-agentdeck-token': token, ...headers },
     });
     return new Promise<{ status: number; body?: string }>(resolve => {
       const events = new EventEmitter();
       const res = Object.assign(events, {
         status: 0, writableEnded: false,
+        setHeader() { return this; },
         writeHead(status: number) { this.status = status; return this; },
         end(body?: string) { this.writableEnded = true; resolve({ status: this.status, body }); events.emit('close'); },
       });
@@ -38,7 +39,7 @@ async function withLiveServer(test: (bus: Bus, post: Post, routing: ApprovalRout
 
   let stop: (() => void) | undefined;
   try {
-    const server = await startServer({ bus, port: 17788, token, approvalTimeoutSec: 30, sharedSessions });
+    const server = await startServer({ bus, port: 17788, token, approvalTimeoutSec: 30, sharedSessions, openCodexBridge });
     stop = server.close;
     await test(bus, post, server.routing, server.inputs);
   } finally {
@@ -48,6 +49,19 @@ async function withLiveServer(test: (bus: Bus, post: Post, routing: ApprovalRout
     listen.mockRestore();
   }
 }
+
+it('only grants the Codex bridge credential to the authenticated local CLI', async () => {
+  const open = vi.fn(async () => ({ url: 'ws://127.0.0.1:1234', token: 'a'.repeat(64) }));
+  await withLiveServer(async (_bus, post) => {
+    expect((await post('/api/codex/bridge', {}, { 'x-agentdeck-token': 'wrong' })).status).toBe(403);
+    expect((await post('/api/codex/bridge', {}, { origin: 'http://127.0.0.1:17788' })).status).toBe(403);
+    expect(open).not.toHaveBeenCalled();
+    const response = await post('/api/codex/bridge', {});
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.body!)).toEqual({ url: 'ws://127.0.0.1:1234', token: 'a'.repeat(64) });
+    expect(open).toHaveBeenCalledOnce();
+  }, undefined, open);
+});
 
 it('keeps independent Codex activity and usage while removing only confirmed managed observations', async () => {
   const owned = new Set<string>();
