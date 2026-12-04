@@ -9,7 +9,7 @@ import type { InputRequests } from './input-requests.js';
 
 type Post = (url: string, body: unknown) => Promise<{ status: number; body?: string }>;
 
-async function withLiveServer(test: (bus: Bus, post: Post, routing: ApprovalRouting, inputs: InputRequests) => Promise<void>) {
+async function withLiveServer(test: (bus: Bus, post: Post, routing: ApprovalRouting, inputs: InputRequests) => Promise<void>, sharedSessions?: import('../codex/shared-sessions.js').SharedSessions) {
   const host = '127.0.0.1:17788';
   const token = 'test-token';
   const bus = new Bus({ mode: 'live' });
@@ -38,7 +38,7 @@ async function withLiveServer(test: (bus: Bus, post: Post, routing: ApprovalRout
 
   let stop: (() => void) | undefined;
   try {
-    const server = await startServer({ bus, port: 17788, token, approvalTimeoutSec: 30 });
+    const server = await startServer({ bus, port: 17788, token, approvalTimeoutSec: 30, sharedSessions });
     stop = server.close;
     await test(bus, post, server.routing, server.inputs);
   } finally {
@@ -48,6 +48,32 @@ async function withLiveServer(test: (bus: Bus, post: Post, routing: ApprovalRout
     listen.mockRestore();
   }
 }
+
+it('keeps independent Codex activity and usage while removing only confirmed managed observations', async () => {
+  const owned = new Set<string>();
+  let changed = () => {};
+  const managed = {
+    suppressCodexHook: (id: string) => owned.has(id),
+    subscribe: (listener: () => void) => { changed = listener; return () => {}; },
+    close: async () => {},
+  } as unknown as import('../codex/shared-sessions.js').SharedSessions;
+  await withLiveServer(async (bus, post) => {
+    const event = (sessionId: string, type: string, extra = {}) => post('/api/events', { sessionId, kind: 'codex', type, ...extra });
+    await event('managed', 'session_start'); // May arrive before thread/start confirms ownership.
+    await event('desktop', 'session_start');
+    await event('desktop', 'usage', { usageMode: 'total', usage: { input: 42, output: 7 } });
+    owned.add('managed');
+    changed();
+    await event('managed', 'usage', { usageMode: 'total', usage: { input: 999 } });
+    await event('cli', 'session_start');
+    await event('cli', 'usage', { usageMode: 'total', usage: { output: 12 } });
+    expect(bus.snapshot().sessions).toHaveLength(2);
+    expect(bus.snapshot().sessions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'desktop', tokens: expect.objectContaining({ input: 42, output: 7 }) }),
+      expect.objectContaining({ id: 'cli', tokens: expect.objectContaining({ output: 12 }) }),
+    ]));
+  }, managed);
+});
 
 it('keeps a no-ID ZCode request native after an identical prior call was approved and tool events were lost', async () => {
   await withLiveServer(async (bus, post, routing) => {

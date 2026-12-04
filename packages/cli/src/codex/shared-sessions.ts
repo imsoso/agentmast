@@ -77,8 +77,7 @@ export class SharedSessions {
   snapshot(): { threads: Thread[]; approvals: Approval[]; inputs: Input[] } {
     return { threads: [...this.threads.values()].map(thread => ({ ...thread, messages: thread.messages.map(message => ({ ...message })) })), approvals: [...this.approvals.values()].map(approval => ({ ...approval, view: approval.view.kind === 'command' ? { ...approval.view, available: [...approval.view.available] } : approval.view.kind === 'file' ? { ...approval.view, changes: approval.view.changes.map(change => ({ ...change })), available: [...approval.view.available] } : { ...approval.view, choices: approval.view.choices.map(choice => ({ ...choice })), available: [...approval.view.available] } })), inputs: [...this.inputs.values()].map(input => ({ ...input, questions: input.questions.map(question => ({ ...question, options: question.options?.map(option => ({ ...option })) ?? null })) })) };
   }
-  suppressCodexHook(threadId: string): boolean { return this.creating > 0 || this.threads.has(threadId) || this.hookIds.has(threadId)
-    || [...this.threads.values()].some(thread => thread.status === 'running'); }
+  suppressCodexHook(threadId: string): boolean { return this.threads.has(threadId) || this.hookIds.has(threadId); }
   subscribe(listener: Listener): () => void { this.listeners.add(listener); return () => this.listeners.delete(listener); }
   private changed(): void { for (const listener of this.listeners) { try { listener(); } catch { /* isolate subscribers */ } } }
 

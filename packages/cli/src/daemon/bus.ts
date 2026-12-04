@@ -69,6 +69,18 @@ export class Bus {
     return [...this.datasets.values()];
   }
 
+  /** Remove a Hook observation after its Codex identity is confirmed as managed. */
+  removeCodexObservation(id: string): void {
+    if (this.sessions.get(id)?.kind !== 'codex') return;
+    for (const [approvalId, pending] of this.approvals) {
+      if (pending.req.sessionId === id) this.decide({ approvalId, action: 'defer', by: 'unavailable' });
+    }
+    this.sessions.delete(id);
+    this.inputCalls.delete(id);
+    this.interruptedTurns.delete(id);
+    this.broadcast({ type: 'session_removed', sessionId: id });
+  }
+
   addDataset(ds: TokenDataset) {
     this.datasets.set(ds.id, ds);
     this.broadcast({ type: 'token_dataset', dataset: ds });

@@ -8,6 +8,35 @@ import { SharedSessions } from './shared-sessions.js';
 const dirs: string[] = [];
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 const id = '018fedcb-1234-7890-abcd-0123456789ab';
+it('suppresses only confirmed thread and session identities during creation and a running turn', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agentmast-identities-'));
+  dirs.push(dir);
+  const executable = join(dir, 'codex');
+  writeFileSync(executable, `#!${process.execPath}\n
+const readline = require('node:readline');
+const send = msg => process.stdout.write(JSON.stringify(msg) + '\\n');
+readline.createInterface({input:process.stdin}).on('line', line => {
+ const msg = JSON.parse(line);
+ if (msg.method === 'initialize') send({id:msg.id,result:{codexHome:process.env.CODEX_HOME}});
+ if (msg.method === 'thread/start') setTimeout(() => send({id:msg.id,result:{thread:{id:'${id}',sessionId:'managed-session',cwd:'/workspace',ephemeral:false}}}), 100);
+ if (msg.method === 'turn/start') send({id:msg.id,result:{turn:{id:'turn'}}});
+});
+`);
+  chmodSync(executable, 0o700);
+  const manager = new SharedSessions(executable, dir);
+  try {
+    const creating = manager.create('/workspace');
+    expect(manager.suppressCodexHook('desktop')).toBe(false);
+    expect(manager.suppressCodexHook(id)).toBe(false);
+    await creating;
+    expect(manager.suppressCodexHook(id)).toBe(true);
+    expect(manager.suppressCodexHook('managed-session')).toBe(true);
+    await manager.send(id, 'hello');
+    expect(manager.snapshot().threads[0].status).toBe('running');
+    expect(manager.suppressCodexHook('desktop')).toBe(false);
+    expect(manager.suppressCodexHook('cli')).toBe(false);
+  } finally { await manager.close(); }
+});
 it('creates a new thread using the supplied existing home and only sends the cwd', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'agentmast-shared-'));
   dirs.push(dir);

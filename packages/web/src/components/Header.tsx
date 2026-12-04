@@ -5,7 +5,7 @@ import { isSessionDone } from '../format';
 import type { DeckState } from '../ws';
 import { Icon } from './Icon';
 
-export function Header({ mode, connected, sessions, showPhone, onTogglePhone, onRestart, notifications }: {
+export function Header({ mode, connected, sessions, showPhone, onTogglePhone, onRestart, notifications, onPair, managedConnected }: {
   mode: DeckState['mode'];
   connected: boolean;
   sessions: Session[];
@@ -13,6 +13,8 @@ export function Header({ mode, connected, sessions, showPhone, onTogglePhone, on
   onTogglePhone: () => void;
   onRestart: () => void;
   notifications: ReturnType<typeof useApprovalNotifications>;
+  onPair: () => void;
+  managedConnected: boolean;
 }) {
   const [showNotificationHelp, setShowNotificationHelp] = useState(false);
   const stats = [
@@ -42,6 +44,9 @@ export function Header({ mode, connected, sessions, showPhone, onTogglePhone, on
             <span className={`size-1.5 rounded-full ${connected ? 'bg-emerald-400' : 'bg-zinc-500'}`} aria-hidden="true" />
             {connected ? 'Connected' : 'Offline'}
           </span>
+          {mode === 'live' && <button type="button" className="deck-button" onClick={onPair} disabled={!connected}>
+            {managedConnected ? 'Codex paired' : 'Pair Codex'}
+          </button>}
           {mode === 'live' && notifications.supported && (
             <button type="button" className="deck-button" aria-pressed={notifications.active} aria-label="Desktop notifications"
               disabled={notifications.blocked || notifications.requesting} onClick={() => void notifications.toggle()}

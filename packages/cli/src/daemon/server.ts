@@ -99,6 +99,11 @@ export function startServer(opts: ServerOptions) {
   const unsubscribeInputLifecycle = bus.subscribe(msg => {
     if (msg.type === 'session_update' && ['done', 'turn_done', 'waiting_input'].includes(msg.session.status)) inputs.cancelSession(msg.session.id);
   });
+  const unsubscribeManagedObservations = opts.sharedSessions?.subscribe(() => {
+    for (const session of bus.snapshot().sessions) {
+      if (session.kind === 'codex' && opts.sharedSessions?.suppressCodexHook(session.id)) bus.removeCodexObservation(session.id);
+    }
+  });
   let inputDisconnectTimer: NodeJS.Timeout | undefined;
   const inputHooks = new Map<string, { id: string; fingerprint: string; result: Promise<string[] | undefined>; waiters: number }>();
   const completedInputHooks = new Map<string, number>();
@@ -508,6 +513,7 @@ export function startServer(opts: ServerOptions) {
     server.once('error', error => {
       clearInterval(heartbeat);
       unsubscribeInputLifecycle();
+      unsubscribeManagedObservations?.();
       inputs.close();
       routing.close();
       reject(error);
@@ -524,6 +530,7 @@ export function startServer(opts: ServerOptions) {
           routing.close();
           clearTimeout(inputDisconnectTimer);
           unsubscribeInputLifecycle();
+          unsubscribeManagedObservations?.();
           inputs.close();
           zcodeApprovals?.close();
           transcripts?.close();

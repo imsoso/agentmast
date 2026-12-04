@@ -22,21 +22,24 @@ export function App() {
   });
   const [managedConnected, setManagedConnected] = useState(false);
   const [pairingSession, setPairingSession] = useState<string>();
+  const [pairingOpen, setPairingOpen] = useState(false);
   const [unsupportedApprovals, setUnsupportedApprovals] = useState<Record<string, boolean>>({});
   const showUnsupported = useCallback((id: string) => setUnsupportedApprovals(previous => ({ ...previous, [id]: true })), []);
   const requestCodexApprove = useCallback((id: string) => {
-    if (!managedConnected) setPairingSession(id);
+    if (!managedConnected) { setPairingSession(id); setPairingOpen(true); }
     else showUnsupported(id);
   }, [managedConnected, showUnsupported]);
   const dismissPairing = useCallback(() => {
     if (pairingSession) showUnsupported(pairingSession);
     setPairingSession(undefined);
+    setPairingOpen(false);
   }, [pairingSession, showUnsupported]);
   const finishPairing = useCallback((value: string) => {
     try { window.localStorage.setItem('agentmast.operator-token', value); } catch { /* memory-only when storage is unavailable */ }
     setOperatorToken(value);
     if (pairingSession) showUnsupported(pairingSession);
     setPairingSession(undefined);
+    setPairingOpen(false);
   }, [pairingSession, showUnsupported]);
   const [showPhone, setShowPhone] = useState(true);
   const [now, setNow] = useState(Date.now);
@@ -108,7 +111,7 @@ export function App() {
   return (
     <MotionConfig reducedMotion="user">
       <Header mode={state.mode} connected={state.connected} sessions={[...groups.active, ...groups.completed]} showPhone={showPhone}
-        onTogglePhone={togglePhone} onRestart={restart} notifications={notifications} />
+        onTogglePhone={togglePhone} onRestart={restart} notifications={notifications} onPair={() => setPairingOpen(true)} managedConnected={managedConnected} />
       <main className="deck-grid" data-mode={state.mode}>
         <section aria-labelledby="sessions-title" className="min-w-0">
           <div className="mb-4 flex items-baseline justify-between gap-3 border-b border-zinc-800/80 pb-3.5">
@@ -154,7 +157,7 @@ export function App() {
         </aside>
       </main>
       <Toasts toasts={state.toasts} onDismiss={dismissToast} />
-      {pairingSession && <OperatorPairingDialog onPaired={finishPairing} onDismiss={dismissPairing} />}
+      {pairingOpen && <OperatorPairingDialog onPaired={finishPairing} onDismiss={dismissPairing} />}
     </MotionConfig>
   );
 }
