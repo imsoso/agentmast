@@ -623,3 +623,36 @@ if(m.method==='turn/start'){send({method:'turn/started',params:{threadId:'${id}'
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it.each(['telegram', 'terminal'] as const)('closes the competing proxied Telegram button when %s wins', async winner => {
+  const { ProxyTelegramSessions } = await import('../codex/proxy-telegram-sessions.js');
+  const { installManagedCodexTelegram } = await import('./managed-codex.js');
+  const { mergeManagedSessions } = await import('./managed-sessions.js');
+  const { bot, calls, tap } = fixture();
+  const sessions = new ProxyTelegramSessions();
+  const upstream = vi.fn((_message: string) => true);
+  const connection: import('../codex/proxy-transport.js').ProxyConnection = { sendClient: () => true, sendUpstream: upstream, close: () => {} };
+  sessions.attach(connection);
+  const telegram = installManagedCodexTelegram(bot, 41, mergeManagedSessions(new ProxyTelegramSessions(), sessions), () => {});
+  telegram.setAvailable(true);
+  const receive = (direction: 'client' | 'upstream', msg: unknown) => connection.onMessage?.(direction, Buffer.from(JSON.stringify(msg)), false);
+  try {
+    receive('upstream', { id: 22, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread', turnId: 'turn', itemId: 'item', kind: 'command', command: 'pwd', cwd: '/workspace', availableDecisions: ['accept', 'decline'] } });
+    const approval = sessions.snapshot().approvals[0];
+    await vi.waitFor(() => expect(calls.some(call => call.method === 'sendMessage')).toBe(true));
+    await settled();
+    const sent = calls.find(call => call.method === 'sendMessage')!;
+    if (winner === 'telegram') {
+      await tap(sent.messageId!, `mc:${approval.id}:accept`);
+      receive('client', { id: 22, result: { decision: 'decline' } });
+    } else {
+      receive('client', { id: 22, result: { decision: 'decline' } });
+      await tap(sent.messageId!, `mc:${approval.id}:accept`);
+    }
+    expect(upstream).toHaveBeenCalledOnce();
+    expect(JSON.parse(upstream.mock.calls[0][0]).result.decision).toBe(winner === 'telegram' ? 'accept' : 'decline');
+    await vi.waitFor(() => expect(calls.some(call => call.method === 'editMessageText' && String(call.payload.text).includes('no longer pending'))).toBe(true));
+    await tap(sent.messageId!, `mc:${approval.id}:accept`);
+    expect(upstream).toHaveBeenCalledOnce();
+  } finally { telegram.dispose(); connection.onClose?.(); }
+});

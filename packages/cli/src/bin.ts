@@ -63,8 +63,9 @@ async function cmdUp(flags: Record<string, string | boolean>) {
   if (benchmark) bus.addDataset(benchmark);
   const approvalTimeoutSec = flags['approval-timeout'] === undefined ? undefined : Number(flags['approval-timeout']);
   if (flags['approval-timeout'] === true) throw new Error('Expected seconds after --approval-timeout');
-  const [{ OperatorCredentials }, { SharedSessions }] = await Promise.all([import('./codex/operator-credentials.js'), import('./codex/shared-sessions.js')]);
+  const [{ OperatorCredentials }, { SharedSessions }, { ProxyTelegramSessions }] = await Promise.all([import('./codex/operator-credentials.js'), import('./codex/shared-sessions.js'), import('./codex/proxy-telegram-sessions.js')]);
   const sharedSessions = new SharedSessions();
+  const proxySessions = new ProxyTelegramSessions();
   const operatorCredentials = new OperatorCredentials(stateDir());
   const shellQuote = (value: string) => process.platform === 'win32' ? `"${value}"` : `'${value.replace(/'/g, "'\\''")}'`;
   const pairingCommand = `${shellQuote(process.execPath)} ${shellQuote(resolve(process.argv[1]))} pair`;
@@ -89,7 +90,10 @@ async function cmdUp(flags: Record<string, string | boolean>) {
   if (!flags['no-open']) openBrowser(srv.url);
   void import('./telegram/config.js').then(async ({ loadTelegramConfig }) => {
     const telegram = loadTelegramConfig();
-    if (telegram) await (await import('./telegram/bot.js')).runTelegram(telegram, bus, srv.routing, srv.inputs, sharedSessions);
+    if (telegram) {
+      const [{ runTelegram }, { mergeManagedSessions }] = await Promise.all([import('./telegram/bot.js'), import('./telegram/managed-sessions.js')]);
+      await runTelegram(telegram, bus, srv.routing, srv.inputs, mergeManagedSessions(sharedSessions, proxySessions));
+    }
   }).catch(error => console.warn(error instanceof Error ? error.message : 'Telegram integration stopped.'));
 }
 

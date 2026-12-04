@@ -6,8 +6,10 @@ import { botApiSignal, retryableTelegramError, telegramFailure } from './poll.js
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 type Entry = { id: string; threadId: string; kind: 'command' | 'file' | 'permission' | 'input' | 'secret'; hash: string; messageId?: number; sending: boolean; confirmId?: number; selection?: string[] };
 
+export type ManagedTelegramSessions = Pick<SharedSessions, 'snapshot' | 'subscribe' | 'telegramDelivery' | 'decideTelegram' | 'permissionTelegram' | 'answerTelegram'>;
+
 /** Uses only complete, bounded presentations. Delivery becomes a channel only after send succeeds. */
-export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: SharedSessions, report: (message: string) => void = console.warn) {
+export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: ManagedTelegramSessions, report: (message: string) => void = console.warn) {
   const entries = new Map<string, Entry>();
   const retries = new Map<string, ReturnType<typeof setTimeout>>();
   const retryAttempts = new Map<string, number>();

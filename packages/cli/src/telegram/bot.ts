@@ -8,8 +8,7 @@ import type { TelegramConfig } from './config.js';
 import { botApiSignal, createTelegramBot, pollTelegram, retryableTelegramError, telegramFailure } from './poll.js';
 import { approvalText, MESSAGE_BUDGET, renderApprovals, type TelegramApproval } from './render.js';
 import { installTelegramInputNotices } from './input-notices.js';
-import { installManagedCodexTelegram } from './managed-codex.js';
-import type { SharedSessions } from '../codex/shared-sessions.js';
+import { installManagedCodexTelegram, type ManagedTelegramSessions } from './managed-codex.js';
 
 type Group = {
   sessionId: string;
@@ -31,7 +30,7 @@ export function installTelegramApprovals(
   report: (message: string) => void = console.warn,
   onDelivery?: (id: string, delivered: boolean) => void,
   inputs?: InputRequests,
-  managed?: SharedSessions,
+  managed?: ManagedTelegramSessions,
   registerManagedAvailability?: (set: (value: boolean) => void) => void,
 ) {
   const { chatId, userId } = config;
@@ -251,7 +250,7 @@ export function installTelegramApprovals(
   };
 }
 
-export async function runTelegram(config: TelegramConfig, bus: Bus, routing: ApprovalRouting, inputs: InputRequests, managed: SharedSessions) {
+export async function runTelegram(config: TelegramConfig, bus: Bus, routing: ApprovalRouting, inputs: InputRequests, managed: ManagedTelegramSessions) {
   const bot = createTelegramBot(config.token);
   const controller = new AbortController();
   let setManagedAvailable = (_value: boolean) => {};
