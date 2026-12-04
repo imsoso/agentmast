@@ -3,6 +3,7 @@ import { MAX_APPROVAL_REPLY_LENGTH, type ApprovalRequest, type DecisionAction } 
 import { KIND_LABEL, RISK_STYLE } from '../format';
 import { approvalShortcut } from '../approval-shortcuts';
 import { Icon } from './Icon';
+import { ManagedApprovalCard, type ManagedApproval } from './ManagedApproval';
 
 export type OnDecide = (id: string, action: DecisionAction, text?: string) => void;
 
@@ -79,13 +80,16 @@ function ApprovalItem({ approval, connected, onDecide, shortcutActive }: {
   );
 }
 
-export function ApprovalList({ approvals, connected, onDecide, shortcutApprovalId, focusedApproval, onApprovalFocused }: {
+export function ApprovalList({ approvals, connected, onDecide, shortcutApprovalId, focusedApproval, onApprovalFocused, managedApprovals = [], managedBusy = false, onManagedDecide }: {
   approvals: ApprovalRequest[];
   connected: boolean;
   onDecide: OnDecide;
   shortcutApprovalId?: string;
   focusedApproval?: string;
   onApprovalFocused?: () => void;
+  managedApprovals?: ManagedApproval[];
+  managedBusy?: boolean;
+  onManagedDecide?: (id: string, decision: string, contextHash?: string, selection?: string[], scope?: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const stackId = useId();
@@ -105,11 +109,12 @@ export function ApprovalList({ approvals, connected, onDecide, shortcutApprovalI
     onApprovalFocused?.();
   }, [focusedApproval, focusMatch, focusLater, onApprovalFocused]);
 
-  if (!first) return null;
+  if (!first && !managedApprovals.length) return null;
 
   return (
     <div className="mt-4">
-      <ApprovalItem key={first.id} approval={first} connected={connected} onDecide={onDecide} shortcutActive={first.id === shortcutApprovalId} />
+      {managedApprovals.map(approval => <ManagedApprovalCard key={approval.id} approval={approval} busy={managedBusy || !connected} onDecide={(decision, contextHash, selection, scope) => onManagedDecide?.(approval.id, decision, contextHash, selection, scope)} />)}
+      {first && <ApprovalItem key={first.id} approval={first} connected={connected} onDecide={onDecide} shortcutActive={first.id === shortcutApprovalId} />}
       {later.length > 0 && (
         <>
           <button type="button" aria-expanded={showLater} aria-controls={stackId} className="approval-stack" onClick={() => setExpanded(value => !value)}>

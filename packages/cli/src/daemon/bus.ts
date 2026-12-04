@@ -31,6 +31,7 @@ export interface BusOptions {
 export class Bus {
   readonly mode: 'live' | 'demo';
   private sessions = new Map<string, Session>();
+  private managedSessions = new Map<string, Session>();
   private approvals = new Map<string, PendingApproval>();
   private interruptedTurns = new Map<string, string>();
   private inputCalls = new Map<string, Set<string>>();
@@ -60,9 +61,18 @@ export class Bus {
     return {
       type: 'snapshot',
       mode: this.mode,
-      sessions: [...this.sessions.values()],
+      sessions: [...this.sessions.values(), ...this.managedSessions.values()],
       approvals: [...this.approvals.values()].map((p) => p.req),
     };
+  }
+
+  /** Publish bridge-owned cards without interpreting their protocol or decisions. */
+  setManagedSessions(sessions: Session[]): void {
+    const next = new Map(sessions.map(session => [session.id, session]));
+    const removed = [...this.managedSessions.keys()].filter(id => !next.has(id));
+    this.managedSessions = next;
+    for (const id of removed) this.broadcast({ type: 'session_removed', sessionId: id });
+    for (const session of next.values()) this.broadcast({ type: 'session_update', session });
   }
 
   listDatasets(): TokenDataset[] {
@@ -205,6 +215,7 @@ export class Bus {
   reset() {
     for (const id of [...this.approvals.keys()]) this.decide({ approvalId: id, action: 'reject', by: 'session_end' });
     this.sessions.clear();
+    this.managedSessions.clear();
     this.interruptedTurns.clear();
     this.inputCalls.clear();
     this.broadcast(this.snapshot());

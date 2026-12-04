@@ -18,3 +18,13 @@ it('places the latest approval first and shows active numbers only for its short
   expect(inactive).not.toContain('aria-keyshortcuts');
   expect(inactive).toContain('approval-key-inactive');
 });
+
+it('renders a managed command with the same compact visual hierarchy and complete context', () => {
+  const approval = { id: 'managed', threadId: 'thread', status: 'pending' as const, view: { kind: 'command' as const, command: 'printf test', cwd: '/workspace', environmentId: 'local', contextComplete: true, available: ['accept', 'decline'] } };
+  const html = renderToStaticMarkup(<ApprovalList approvals={[]} connected onDecide={() => {}} managedApprovals={[approval]} onManagedDecide={() => {}} />);
+  expect(html).toContain('text-sm font-medium text-amber-100');
+  expect(html).toContain('font-mono text-xs leading-5');
+  expect(html).toContain('/workspace');
+  expect(html).toContain('printf test');
+  expect(html).toContain('Allow once');
+});

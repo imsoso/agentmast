@@ -10,9 +10,9 @@
   2. **彻底禁止网页端「手动敲配对码（`agentmast pair`）+ 手动填 `cwd` 路径新建会话 + 手动选/输 `threadId` 勾选 Resume + 网页聊天输入框」**：实操验证确认这套交互不可用。会话必须永远从用户原本的终端 / IDE 发起，看板体验必须是 **0 手动配对、0 填路径、0 输 Session ID**。
 - **四平台当前进度与首要改造**：
   - **Claude Code / ZCode**：已实现终端/桌面零感发起 + `PermissionRequest` Hook 接管（待补 `permission_suggestions` → `updatedPermissions` 同类授权与 TG 工具覆盖面）。
-  - **Codex（P0 双向门禁和 P0-2 已完成）**：`agentmast codex` 通过 daemon 串联代理保留原生 TUI；单次命令审批可由终端、鉴权网页或 Telegram 抢先处理。真实终端/TG 双向测试、原生 `resume` 与看板断线回退已验证，独立 Codex Desktop 当前会话并行可用。网页建会话、恢复、聊天及手动配对已移除；`agentmast up` / `agentmast open` 通过一次性票据自动授予 30 分钟网页凭据。代理会话仍经受管快照、专用审批组件汇入看板，尚未完成 `Bus` 和统一 `ApprovalList` 收敛；未知或上下文不完整的审批仍回原客户端。
+  - **Codex（P0 双向门禁和 P0-2 已完成）**：`agentmast codex` 通过 daemon 串联代理保留原生 TUI；单次命令审批可由终端、鉴权网页或 Telegram 抢先处理。真实终端/TG 双向测试、原生 `resume` 与看板断线回退已验证，独立 Codex Desktop 当前会话并行可用。网页建会话、恢复、聊天及手动配对已移除；`agentmast up` / `agentmast open` 通过一次性票据自动授予 30 分钟网页凭据。代理会话已通过 `Bus` 发布状态并复用统一 `ApprovalList`；未知或上下文不完整的审批仍回原客户端。
   - **Antigravity**：Hook 已接入活动与 transcript Token 观测；人工审批待实现串联仲裁代理 `agentmast acp-proxy`（首期验证 IDE 与远程渠道并存时仅向 `agy acp` 回传一次原始 `optionId`，`allow_always` 生效范围单列验收，不在网页做新建或加载会话表单）。
-- **接手首要待办**：完成代理会话到 `Bus` 与统一 `ApprovalList` 的 P0 收敛，并处理用户反馈的新审批确认卡片字体不一致、字号偏大的 P0 问题；再按 [四平台统一看板与同类授权改造待办](./roadmap.md#四平台统一看板与同类授权改造待办) 推进 P1。
+- **接手首要待办**：P0 收敛与审批卡片字体调整已完成；按 [四平台统一看板与同类授权改造待办](./roadmap.md#四平台统一看板与同类授权改造待办) 推进 P1。
 
 ## 复制到新编码对话的 Prompt
 
@@ -21,7 +21,7 @@
 
 先读项目 AGENTS.md、docs/README.md、docs/handoff.md、docs/decisions.md（重点看 ADR-005、ADR-006、ADR-007）、docs/architecture.md（重点看 §5.3、§6.3 与 §9）和 docs/roadmap.md，检查 Git 状态与当前分支提交。
 
-严格按 docs/roadmap.md「四平台统一看板与同类授权改造待办」的顺序推进：先完成代理会话到 `Bus` / `ApprovalList` 的 P0 收敛和新审批确认卡片字体字号待办，再从 P1 Codex 同类命令与会话级授权开始。保留原生审核先行和用户明确选择授权范围的约束。
+严格按 docs/roadmap.md「四平台统一看板与同类授权改造待办」的顺序推进：P0 已完成，从 P1 Codex 同类命令与会话级授权开始。保留原生审核先行和用户明确选择授权范围的约束。
 
 涉及代码改动时运行 npm run typecheck、npm test 和 npm run build，并把完成状态和验收结果同步回 docs/roadmap.md。需要发布 npm 或推送远端时由我另行确认。
 ```

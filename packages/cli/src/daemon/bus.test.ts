@@ -13,6 +13,20 @@ function createApproval(bus: Bus, id: string, turnId?: string, timeoutSec?: numb
 
 afterEach(() => vi.useRealTimers());
 
+it('publishes bridge session updates and removals through the bus without touching native observations', () => {
+  const bus = new Bus({ mode: 'live' });
+  const events: unknown[] = [];
+  bus.subscribe(event => events.push(event));
+  bus.ingest({ sessionId: 'desktop', kind: 'codex', ts: 1, type: 'session_start' });
+  const managed = { id: 'card', managed: true, managedThreadId: 'thread', kind: 'codex' as const, title: 'project', cwd: '/tmp/project', status: 'running' as const, startedAt: 1, lastEventAt: 2, pendingApprovalIds: [], tokens: {} };
+  bus.setManagedSessions([managed]);
+  expect(bus.snapshot().sessions).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'desktop' }), managed]));
+  expect(events).toContainEqual({ type: 'session_update', session: managed });
+  bus.setManagedSessions([]);
+  expect(bus.snapshot().sessions.map(session => session.id)).toEqual(['desktop']);
+  expect(events).toContainEqual({ type: 'session_removed', sessionId: 'card' });
+});
+
 it('publishes a bounded reply preview without logging it or changing session activity', () => {
   const directory = mkdtempSync(join(tmpdir(), 'agentmast-reply-'));
   vi.stubEnv('AGENTDECK_STATE_DIR', directory);

@@ -101,7 +101,7 @@ export function startServer(opts: ServerOptions) {
   const managedTimes = new Map<string, number>();
   const managedCardIds = new Map<string, string>();
   const managedSnapshot = () => {
-    const legacy = opts.sharedSessions?.snapshot() ?? { threads: [], approvals: [], inputs: [] };
+    const legacy = typeof opts.sharedSessions?.snapshot === 'function' ? opts.sharedSessions.snapshot() : { threads: [], approvals: [], inputs: [] };
     const proxy = opts.proxySessions?.snapshot() ?? { threads: [], approvals: [], inputs: [] };
     const duplicateThreads = new Set(proxy.threads.filter(thread => legacy.threads.some(other => other.id === thread.id)).map(thread => thread.id));
     const duplicateApprovals = new Set(proxy.approvals.filter(approval => legacy.approvals.some(other => other.id === approval.id)).map(approval => approval.id));
@@ -130,20 +130,22 @@ export function startServer(opts: ServerOptions) {
         startedAt, lastEventAt: Date.now(), pendingApprovalIds: [], tokens: authorized ? thread.tokens ?? {} : {}, ...(waitingInput ? { pendingInputCount: 1 } : {}) };
     });
   };
-  const redactSession = (session: Session): Session => ({ ...session, title: 'Agent session', cwd: '', tokens: {}, pendingApprovalIds: [], lastAction: undefined, lastReply: undefined });
+  const redactSession = (session: Session): Session => ({ ...session, title: session.managed ? 'Managed Codex' : 'Agent session', cwd: '', tokens: {}, pendingApprovalIds: [], managedThreadId: undefined, lastAction: undefined, lastReply: undefined });
   const deckSnapshot = (authorized: boolean) => {
     const snapshot = bus.snapshot();
     const visible = authorized || bus.mode === 'demo';
-    return { ...snapshot, sessions: [...snapshot.sessions.map(session => visible ? session : redactSession(session)), ...managedCards(visible)], approvals: visible ? snapshot.approvals : [] };
+    return { ...snapshot, sessions: snapshot.sessions.map(session => visible ? session : redactSession(session)), approvals: visible ? snapshot.approvals : [] };
   };
   const unsubscribeInputLifecycle = bus.subscribe(msg => {
     if (msg.type === 'session_update' && ['done', 'turn_done', 'waiting_input'].includes(msg.session.status)) inputs.cancelSession(msg.session.id);
   });
   const unsubscribeManagedObservations = subscribeManaged(() => {
     for (const session of bus.snapshot().sessions) {
-      if (session.kind === 'codex' && suppressCodexHook(session.id)) bus.removeCodexObservation(session.id);
+      if (!session.managed && session.kind === 'codex' && suppressCodexHook(session.id)) bus.removeCodexObservation(session.id);
     }
+    bus.setManagedSessions(managedCards(true));
   });
+  bus.setManagedSessions(managedCards(true));
   let inputDisconnectTimer: NodeJS.Timeout | undefined;
   const inputHooks = new Map<string, { id: string; fingerprint: string; result: Promise<string[] | undefined>; waiters: number }>();
   const completedInputHooks = new Map<string, number>();
@@ -470,10 +472,6 @@ export function startServer(opts: ServerOptions) {
   wss.on('connection', (ws: WebSocket, _req: IncomingMessage, role: 'web' | 'pty') => {
     let operatorToken: string | undefined;
     const authorized = () => bus.mode === 'demo' || role === 'pty' || !!opts.operatorCredentials?.verify(operatorToken);
-    const sendCards = () => {
-      if (ws.readyState === ws.OPEN) for (const session of managedCards(authorized())) ws.send(JSON.stringify({ type: 'session_update', session }));
-    };
-    const unsubManaged = subscribeManaged(sendCards);
     const revokeTimer = setInterval(() => {
       if (operatorToken && !authorized()) {
         operatorToken = undefined;
@@ -527,7 +525,6 @@ export function startServer(opts: ServerOptions) {
     });
     ws.on('close', () => {
       clearInterval(revokeTimer);
-      unsubManaged?.();
       if (authorizedWebClients.delete(ws) && !authorizedWebClients.size && bus.mode === 'live') routing.setWebAvailable(false);
       if (inputClients.delete(ws) && !inputClients.size) {
         inputDisconnectTimer = setTimeout(() => { if (!inputClients.size) inputs.setWebAvailable(false); }, 3000).unref();
@@ -556,6 +553,7 @@ export function startServer(opts: ServerOptions) {
       clearInterval(heartbeat);
       unsubscribeInputLifecycle();
       unsubscribeManagedObservations?.();
+      bus.setManagedSessions([]);
       inputs.close();
       routing.close();
       reject(error);
@@ -574,6 +572,7 @@ export function startServer(opts: ServerOptions) {
           clearTimeout(inputDisconnectTimer);
           unsubscribeInputLifecycle();
           unsubscribeManagedObservations?.();
+          bus.setManagedSessions([]);
           inputs.close();
           zcodeApprovals?.close();
           transcripts?.close();

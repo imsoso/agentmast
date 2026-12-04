@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ManagedQuestions, type ManagedInput } from './ManagedQuestions';
-import { ManagedApprovalCard, type ManagedApproval } from './ManagedApproval';
+import type { ManagedApproval } from './ManagedApproval';
+import { ApprovalList } from './ApprovalList';
 import { connectManaged } from '../managed-connection';
 
 type Thread = { id: string; cwd: string; status: 'open' | 'running' | 'disconnected'; native?: boolean; result?: string; notice?: string };
@@ -52,9 +53,9 @@ export function ManagedCodex({ token, cards, layoutKey }: { token: string; cards
       const approvals = snapshot.approvals.filter(approval => approval.threadId === thread.id);
       const inputs = snapshot.inputs.filter(input => input.threadId === thread.id);
       if (!approvals.length && !inputs.length) return null;
-      const content = <div key={thread.id} className="mt-4 space-y-2 rounded border border-zinc-700 p-3">
-        {approvals.map(approval => <ManagedApprovalCard key={approval.id} approval={approval} busy={busy}
-          onDecide={(decision, contextHash, selection, scope) => void run(() => post(`/api/managed/threads/${thread.id}/approvals/${approval.id}`, { decision, ...(contextHash ? { contextHash } : {}), ...(selection ? { selection } : {}), ...(scope ? { scope } : {}) }))} />)}
+      const content = <div key={thread.id} className="space-y-2">
+        <ApprovalList approvals={[]} connected={true} onDecide={() => {}} managedApprovals={approvals} managedBusy={busy}
+          onManagedDecide={(id, decision, contextHash, selection, scope) => void run(() => post(`/api/managed/threads/${thread.id}/approvals/${id}`, { decision, ...(contextHash ? { contextHash } : {}), ...(selection ? { selection } : {}), ...(scope ? { scope } : {}) }))} />
         {inputs.map(input => <ManagedQuestions key={input.id} request={input} busy={busy} onAnswer={async answers => {
           setBusy(true);
           try { await post(`/api/managed/threads/${thread.id}/questions/${input.id}`, { answers }); }
