@@ -13,6 +13,7 @@ export type ProxyConnection = {
   onClose?: () => void;
   sendUpstream: (data: string) => boolean;
   sendClient: (data: string) => boolean;
+  close: () => void;
 };
 
 /** A loopback-only, authenticated transport. It does not interpret or authorize RPCs. */
@@ -56,6 +57,7 @@ export async function startProxyTransport(options: {
     const connection: ProxyConnection = {
       sendUpstream: data => send(remote, data),
       sendClient: data => send(client, data),
+      close: () => stop(),
     };
     const stop = () => {
       if (closed) return;
