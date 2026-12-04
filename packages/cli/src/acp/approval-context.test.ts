@@ -11,6 +11,12 @@ it('only returns the exact upstream single-use option IDs with the complete oper
   }
 });
 
+it('accepts the observed agy tool call only when args and rawInput agree', () => {
+  const call = {...request.toolCall,sessionUpdate:'tool_call',name:'run_command',args:request.toolCall.rawInput};
+  expect(parseAcpApproval({...request,toolCall:call},'/workspace')).toBeDefined();
+  expect(parseAcpApproval({...request,toolCall:{...call,args:{command:'other'}}},'/workspace')).toBeUndefined();
+});
+
 it('leaves missing, unknown or unreviewable operations with the native client', () => {
   for (const toolCall of [{toolCallId:'call'}, {...request.toolCall,rawInput:null}, {...request.toolCall,extra:'unknown'}, {...request.toolCall,title:'bad\nlabel'}, {...request.toolCall,rawInput:{command:'x'.repeat(20_000)}}]) {
     expect(parseAcpApproval({...request,toolCall}, '/workspace')).toBeUndefined();

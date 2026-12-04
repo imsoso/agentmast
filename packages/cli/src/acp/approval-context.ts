@@ -23,10 +23,12 @@ export function parseAcpApproval(params: unknown, cwd: unknown): AcpApproval | u
   if (!safe(call.toolCallId, 512) || !safe(call.title, 512) || !safe(call.kind, 64)
     || !['read','edit','delete','move','search','execute','fetch','other'].includes(call.kind)
     || (call.status !== undefined && call.status !== null && call.status !== 'pending')
+    || (call.sessionUpdate !== undefined && call.sessionUpdate !== 'tool_call' && call.sessionUpdate !== 'tool_call_update')
     || !Object.hasOwn(call, 'rawInput') || call.rawInput === null || call.rawInput === undefined) return;
   // Unknown operation fields or an incomplete JSON representation must remain native.
   if (Object.keys(params).some(key => !['sessionId','toolCall','options'].includes(key))
-    || Object.keys(call).some(key => !['toolCallId','title','kind','status','rawInput','locations','content','name'].includes(key))) return;
+    || Object.keys(call).some(key => !['sessionUpdate','toolCallId','title','kind','status','rawInput','args','locations','content','name'].includes(key))) return;
+  try { if (call.args !== undefined && JSON.stringify(call.args) !== JSON.stringify(call.rawInput)) return; } catch { return; }
   let detail: string;
   try { detail = JSON.stringify(call, null, 2); } catch { return; }
   if (!detail || Buffer.byteLength(detail) > 16_000 || /[\p{Cf}]/u.test(detail)) return;
