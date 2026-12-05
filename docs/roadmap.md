@@ -118,7 +118,7 @@ GitHub 仓库描述草案：`Local dashboard for Claude Code, Codex, ZCode, and 
 | `agentmast pause` / `resume` | 暂停期间所有远程审批与远程提问直接回退原客户端，看板和 Telegram 都显示暂停状态 |
 | 裁剪策略增强 | UserPromptSubmit 时注入预取的相关文件摘要，作为 bench 的第三组对照 |
 | 会话详情抽屉 | 最近 50 条事件 + 审批上下文 / diff 只读预览 |
-| Docker | `docker run -p 7788:7788 agentmast demo` 可用 |
+| Docker | 已添加仅运行 Demo 的镜像、容器监听配置与使用说明；仍需在可用 Docker 的环境构建镜像并验证 `docker run -p 7788:7788 agentmast demo`。 |
 | 浏览器审批通知 | 已实现。用户在 Live 看板开启并授予权限后，待审批请求和 `Needs input` 会触发系统通知。审批按 ID 去重；提问按会话和数量变化去重，回答后或闲置时关闭。点击定位对应审批或会话，通知只展示 Agent 和项目名。 |
 | 审批通道回退 | Live 模式下，只有看板已连接或 Telegram 能交付审批按钮时才继续远程审批。最后一个看板断开时给刷新留 3 秒，仍无可用通道就交回原生审批。 |
 | 通知降噪 | 按会话设置免打扰和通知汇总；需要人工决定的请求继续按渠道可用性处理 |

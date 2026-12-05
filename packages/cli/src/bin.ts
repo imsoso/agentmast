@@ -123,6 +123,8 @@ async function cmdDemo(flags: Record<string, string | boolean>) {
     import('./scenarios/video.js'),
   ]);
   const port = Number(flags.port ?? 7788);
+  const host = flags.host ?? '127.0.0.1';
+  if (host !== '127.0.0.1' && host !== '0.0.0.0') throw new Error('Demo host must be 127.0.0.1 or 0.0.0.0');
   const name = String(flags.scenario ?? 'video');
   const scenario = scenarios[name];
   if (!scenario) {
@@ -138,6 +140,7 @@ async function cmdDemo(flags: Record<string, string | boolean>) {
   const srv = await startServer({
     bus,
     port,
+    host,
     webDir: webDir(),
     // start the timeline once a browser is watching, so recordings begin cleanly
     onFirstWebClient: () => setTimeout(() => player.start(), delayMs),
@@ -145,8 +148,9 @@ async function cmdDemo(flags: Record<string, string | boolean>) {
       if (msg.type === 'demo_restart') player.start();
     },
   });
-  banner(srv.url, ` — demo "${scenario.id}" (press R in the page to restart)`);
-  if (!flags['no-open']) openBrowser(srv.url);
+  const url = host === '0.0.0.0' ? srv.url.replace('0.0.0.0', '127.0.0.1') : srv.url;
+  banner(url, ` — demo "${scenario.id}" (press R in the page to restart)`);
+  if (!flags['no-open']) openBrowser(url);
 }
 
 async function cmdCodex(args: string[]) {
@@ -211,7 +215,7 @@ function help() {
   console.log(`AgentMast v${VERSION}
 
 Usage:
-  agentmast demo [--scenario video] [--loop] [--speed 1] [--delay 1.5] [--port 7788] [--no-open]
+  agentmast demo [--scenario video] [--loop] [--speed 1] [--delay 1.5] [--port 7788] [--host 127.0.0.1|0.0.0.0] [--no-open]
   agentmast up   [--port 7788] [--approval-timeout 300] [--benchmark <dataset.json>] [--no-open]
   agentmast install-hooks [--codex|--zcode|--antigravity] [--project]
   agentmast uninstall-hooks [--codex|--zcode|--antigravity] [--project]

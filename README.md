@@ -14,6 +14,15 @@ npx agentmast demo
 
 The demo opens a local dashboard with simulated sessions, approvals, and a Token Race. Press `R` to replay. It runs without agent accounts or a Telegram bot.
 
+To run the demo in Docker from a source checkout:
+
+```sh
+docker build -t agentmast .
+docker run --rm -p 127.0.0.1:7788:7788 agentmast demo
+```
+
+Open [http://localhost:7788](http://localhost:7788). The image supports demo mode only; it does not connect to local agents or Telegram. Keep the published port on loopback when using the demo on a shared network.
+
 ## Monitor your sessions
 
 ```sh
