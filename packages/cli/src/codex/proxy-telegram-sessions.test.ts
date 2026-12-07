@@ -11,7 +11,10 @@ it('tracks only owned thread identities and gates web approval on a connected au
   receive('upstream', { method: 'thread/started', params: { thread: { id: 'desktop', cwd: '/other' } } });
   expect(sessions.suppressCodexHook('desktop')).toBe(false);
   receive('client', { id: 1, method: 'thread/resume', params: { threadId: 'owned' } });
-  receive('upstream', { id: 1, result: { thread: { id: 'owned', sessionId: 'hook-id', cwd: '/workspace' } } });
+  receive('upstream', { id: 1, result: { thread: { id: 'owned', sessionId: 'hook-id', cwd: '/workspace', ephemeral: false } } });
+  receive('client', { id: 2, method: 'thread/start', params: { cwd: '/workspace', ephemeral: true } });
+  receive('upstream', { id: 2, result: { thread: { id: 'ephemeral-title', cwd: '/workspace', ephemeral: true } } });
+  expect(sessions.snapshot().threads).toHaveLength(1);
   expect(sessions.suppressCodexHook('owned')).toBe(true);
   expect(sessions.suppressCodexHook('hook-id')).toBe(true);
   expect(sessions.snapshot().threads[0]).toMatchObject({ id: 'owned', cwd: '/workspace', native: true, status: 'open' });

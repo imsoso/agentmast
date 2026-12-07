@@ -731,6 +731,32 @@ it('sends a selected proxied permission subset for the session only once', async
   } finally { telegram.dispose(); connection.onClose?.(); }
 });
 
+it('accepts direct number selection when a single permission request is pending', async () => {
+  const { ProxyTelegramSessions } = await import('../codex/proxy-telegram-sessions.js');
+  const { installManagedCodexTelegram } = await import('./managed-codex.js');
+  const { bot, calls, tap } = fixture();
+  const sessions = new ProxyTelegramSessions();
+  const upstream = vi.fn((_message: string) => true);
+  const connection: import('../codex/proxy-transport.js').ProxyConnection = { sendClient: () => true, sendUpstream: upstream, close: () => {} };
+  sessions.attach(connection);
+  const telegram = installManagedCodexTelegram(bot, 41, sessions, () => {});
+  telegram.setAvailable(true);
+  const receive = (direction: 'client' | 'upstream', msg: unknown) => connection.onMessage?.(direction, Buffer.from(JSON.stringify(msg)), false);
+  try {
+    receive('client', { id:1, method:'initialize', params:{capabilities:{experimentalApi:true}} });
+    receive('upstream', { id:1, result:{userAgent:'Codex 0.173.0-alpha.4.1'} });
+    receive('upstream', { id:22, method:'item/permissions/requestApproval', params:{threadId:'thread',turnId:'turn',itemId:'item',cwd:'/workspace',permissions:{fileSystem:{write:['/workspace/a']}}} });
+    const approval = sessions.snapshot().approvals[0];
+    await vi.waitFor(() => expect(calls.some(call => call.method === 'sendMessage')).toBe(true));
+    await settled();
+    await bot.handleUpdate({ update_id:99, message:{ message_id:501, date:1, chat:privateChat, from:operator, text:'1' } });
+    const confirm = calls.filter(call => call.method === 'sendMessage').at(-1)!;
+    expect(confirm.payload.text).toContain('Write: /workspace/a');
+    await tap(confirm.messageId!, `mc:${approval.id}:grantSession`);
+    expect(JSON.parse(upstream.mock.calls[0][0]).result).toEqual({permissions:{fileSystem:{read:null,write:['/workspace/a']}},scope:'session'});
+  } finally { telegram.dispose(); connection.onClose?.(); }
+});
+
 it.each([false, true])('submits the offered session decision with the correct command or host scope (network=%s)', async network => {
   const { ProxyTelegramSessions } = await import('../codex/proxy-telegram-sessions.js');
   const { installManagedCodexTelegram } = await import('./managed-codex.js');

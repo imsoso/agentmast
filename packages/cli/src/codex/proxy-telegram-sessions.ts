@@ -23,7 +23,7 @@ export class ProxyTelegramSessions {
     const ids = new Set<string>();
     const pending = new Map<string, string>();
     const register = (raw: unknown) => {
-      if (!object(raw) || !validThread(raw.id) || typeof raw.cwd !== 'string' || !isAbsolute(raw.cwd) || raw.cwd.length > 4096) return;
+      if (!object(raw) || !validThread(raw.id) || typeof raw.cwd !== 'string' || !isAbsolute(raw.cwd) || raw.cwd.length > 4096 || raw.ephemeral === true) return;
       const existing = this.threads.get(raw.id);
       if (existing && existing.owner !== connection && existing.thread.status !== 'disconnected') return;
       if (!existing && this.threads.size >= 128) return;

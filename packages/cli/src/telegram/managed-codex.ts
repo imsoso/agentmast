@@ -125,7 +125,16 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
     }
     const message = ctx.message;
     const replyId = message?.reply_to_message?.message_id;
-    const permission = replyId === undefined ? undefined : [...entries.values()].find(value => value.kind === 'permission' && value.messageId === replyId);
+    const textEntries = [...entries.values()].filter(value => (value.kind === 'permission' || value.kind === 'input') && value.messageId !== undefined);
+    const direct = replyId === undefined && message && 'text' in message && typeof message.text === 'string' && !message.text.startsWith('/');
+    if (direct && textEntries.length > 1) {
+      await ctx.reply('Multiple requests are pending. Reply directly to the specific message you want to answer.');
+      return;
+    }
+    const fallbackEntry = direct && textEntries.length === 1 ? textEntries[0] : undefined;
+    const permission = replyId !== undefined
+      ? [...entries.values()].find(value => value.kind === 'permission' && value.messageId === replyId)
+      : fallbackEntry?.kind === 'permission' ? fallbackEntry : undefined;
     if (permission && message && 'text' in message && typeof message.text === 'string') {
       const approval = sessions.snapshot().approvals.find(value => value.id === permission.id);
       const parts = message.text.split(',').map(value => value.trim());
@@ -154,7 +163,9 @@ export function installManagedCodexTelegram(bot: Bot, chatId: number, sessions: 
       finally { permission.sending = false; }
       return;
     }
-    const entry = replyId === undefined ? undefined : [...entries.values()].find(value => value.kind === 'input' && value.messageId === replyId);
+    const entry = replyId !== undefined
+      ? [...entries.values()].find(value => value.kind === 'input' && value.messageId === replyId)
+      : fallbackEntry?.kind === 'input' ? fallbackEntry : undefined;
     if (entry && message && 'text' in message && typeof message.text === 'string') {
       const input = sessions.snapshot().inputs.find(value => value.id === entry.id);
       const lines = message.text.split(/\r?\n/).map(line => line.trim());
