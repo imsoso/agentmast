@@ -39,14 +39,14 @@ Codex starts reporting sessions after you review and trust the AgentMast hooks.
 - **Codex Desktop** — Open **Settings → Hooks** directly if no review prompt appears. Review and trust the AgentMast hooks.
 - **Codex CLI** — Open an interactive local session, enter `/hooks`, and review and trust the AgentMast hooks.
 
-Start `agentmast codex` in a project directory to keep the native Codex terminal and make supported command approvals available on the authorized dashboard and Telegram. Use `agentmast codex resume` for Codex’s native session picker. `agentmast up` opens the dashboard with an automatically granted short-lived credential; run `agentmast open` to reopen it. Independent Codex Desktop sessions remain observable through hooks and retain their own approvals. For another agent, install the corresponding hooks:
+Start `agentmast codex` in a project directory to keep the native Codex terminal and make supported command, permission, and verified file approvals available on the authorized dashboard and Telegram. Use `agentmast codex resume` for Codex’s native session picker. `agentmast up` opens the dashboard with an automatically granted short-lived credential; run `agentmast open` to reopen it. Independent Codex Desktop sessions remain observable through hooks and retain their own approvals. For ACP-compatible Antigravity editors, wrap `agy acp` with `agentmast acp-proxy -- agy acp` for single-use remote approvals. For another agent, install the corresponding hooks:
 
-| Agent | Hook install | Permissions | Session tokens |
+| Agent | Hook / bridge | Permissions | Session tokens |
 | --- | --- | --- | --- |
-| Claude Code | `agentmast install-hooks` | Web; eligible shell requests in Telegram | Automatic |
-| Codex | `agentmast install-hooks --codex` | `agentmast codex`: supported commands in terminal, web or Telegram; independent Desktop: in Codex | Automatic |
-| ZCode | `agentmast install-hooks --zcode` | Web when the request includes a native tool call ID. Telegram buttons are available for eligible read requests. | Available in a source build with `sqlite3` |
-| Antigravity CLI | `agentmast install-hooks --antigravity` | Confirm in Antigravity | Available in a source build when a transcript is present |
+| Claude Code | `agentmast install-hooks` | Web; Telegram for eligible `Read`, `Bash`, `Write`, and `Edit` requests (and `permission_suggestions` when provided) | Automatic |
+| Codex | `agentmast install-hooks --codex` + `agentmast codex` | `agentmast codex`: commands (single-use, persistent prefix, session scope), permissions (turn/session), and verified file changes in terminal, web, or Telegram; independent Desktop stays in Codex | Automatic |
+| ZCode | `agentmast install-hooks --zcode` | Web & Telegram for eligible `Read`, `Bash`, `Write`, and `Edit` requests when a native tool call ID is present | Automatic (requires `sqlite3`) |
+| Antigravity | `agentmast install-hooks --antigravity` / `agentmast acp-proxy` | `acp-proxy`: single-use ACP approvals in IDE, web, or Telegram; independent Desktop/CLI stays in Antigravity | Automatic when a transcript is present |
 
 Review workspace hooks where your agent requires trust. The `--project` flag scopes installation to the current project. Use `agentmast uninstall-hooks` with the same provider flag and scope to remove AgentMast's hooks.
 
@@ -60,9 +60,11 @@ On the dashboard, the newest pending approval has solid number badges: press **1
 
 With the dashboard closed, a working Telegram approval card can still handle the request. If no approval channel can handle it, AgentMast returns control to the agent's native prompt. Pending web approvals have a three-second reconnection window when the last dashboard tab closes.
 
-Codex’s native rules and automatic reviewer run first. For sessions started with `agentmast codex`, supported human command approvals can be handled once in the terminal, the authorized dashboard or paired Telegram. Unsupported requests and independent Desktop sessions stay in Codex. Similar-request and session-wide grants are not yet offered by the bridge. For supported native approvals shown by AgentMast, **Use ZCode** returns the request to ZCode, where broader permission choices may be available. AgentMast's Approve applies only to the current request.
+Codex’s native rules and automatic reviewer run first. For sessions started with `agentmast codex`, supported human approvals (including single-use commands, persistent command prefixes, session-scoped commands/permissions, and verified file changes) can be handled in the terminal, the authorized dashboard, or paired Telegram. Unsupported requests (such as `grantRoot`, non-blocking questions, and unverified managed-network policy amendments) and independent Desktop sessions stay in Codex. For supported native approvals shown by AgentMast, **Use ZCode** returns the request to ZCode, where broader permission choices may be available.
 
-Claude Code permission requests can be handled on the dashboard; only shell commands with a complete, bounded preview get Telegram buttons. Other requests are reviewed on the dashboard or returned to Claude Code. Interactive question and plan tools use their own native flows. An existing installation must refresh its hooks with `agentmast install-hooks` and start a new Claude Code session.
+Claude Code and ZCode permission requests can be handled on the dashboard; eligible `Read`, `Bash`, `Write`, and `Edit` requests with complete, bounded previews (and validated `permission_suggestions` when provided by the client) also receive Telegram buttons. Other requests are reviewed on the dashboard or returned to the native client. Interactive question and plan tools use their own native flows. An existing installation must refresh its hooks with `agentmast install-hooks` and start a new session.
+
+For Antigravity, `agentmast acp-proxy -- agy acp` arbitrates single-use `session/request_permission` decisions between the ACP editor, the dashboard, and Telegram. `allow_always` remains closed to remote channels until upstream exposes a verifiable persistence scope.
 
 ### Read your usage
 

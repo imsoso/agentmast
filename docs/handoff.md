@@ -18,7 +18,7 @@
   - **P2｜Antigravity `allow_always` 生效范围与扩展验收（2026-12-07 已核查 `agy acp 1.5.15`，保持保守关闭）**：隔离实测 `run_command`（默认与 `--sandbox`）仅提供 `allow_once` 与 `reject_once`（未提供 `allow_always`），`write_to_file`/`view_file`/`read_url_content` 默认不触发权限请求，`session/cancel` 可正常取消待批轮次；因无可验证持久范围与撤销语义的 `allow_always`，继续保持不对看板和 Telegram 开放，待上游提供可验证选项后再行验收。
   - **P2｜Codex 托管网络规则修订与协议边界待办（2026-12-07 已核对 `codex-cli 0.174.0-alpha.17`）**：`grantRoot` 在上游协议中仍标为 `[UNSTABLE]`、`isBlocking !== true` 非阻塞提问与空文件/无末尾换行 `add`/`delete` 继续保持保守关闭，`requirements.toml` 受管网络在隔离 `CODEX_HOME` 无法触发仍保持关闭；`ba28bd0` 投递重试已合入源码并由单测覆盖，待重启本地全局 daemon 做真机/断网验收。
   - **P1｜Claude Code 真实客户端与 Telegram 验收（本机无订阅，暂缓）**：待有可用账号时，补测 `permission_suggestions`、`Edit`/`Write`/`Bash` 及 `AskUserQuestion` 的真机验收。
-  - **全局包同步与发布准备**：当前 `/opt/homebrew/bin/agentmast`（`0.1.1`，2026-12-02 构建）仍指向旧版全局安装；本地可通过 `npm link`（在 `packages/cli`）或 `node packages/cli/dist/bin.js` 使用当前构建。待后续推进根 `README.md` 能力矩阵更新与下一个 npm 版本发布（发布与推送前须由用户确认）。
+  - **全局包同步与发布准备**：`/opt/homebrew/bin/agentmast` 已通过 `npm link` 链接到当前仓库 `packages/cli` 构建产物；后续仅待按需推进下一个 npm 版本发布（发布与推送前须由用户确认）。
 
 ## 复制到新编码对话的 Prompt
 
