@@ -15,10 +15,10 @@
   - **Codex（P0 与 P1 已完成）**：`agentmast codex` 通过 daemon 串联代理保留原生 TUI；单次命令审批、持久命令前缀、会话权限及命令/主机选项均可由终端、鉴权网页或 Telegram 抢先处理。真实终端/TG 双向测试、原生 `resume`、看板断线回退及独立 Codex Desktop 并行共存已验证；并已修复 Telegram 单条请求直接数字回复与 `ephemeral: true` 内部线程过滤，授权看板 Token 显示正常。
   - **Antigravity（Hook 观测与 P1 `acp-proxy` 首期单次审批已完成）**：`Antigravity.app` 桌面端在有效操作者凭据下已验证 Hook 状态与 Token 同步（桌面端原生审批不走代理）；`agentmast acp-proxy -- agy acp` 已通过真实模型 + 真机 Telegram 单次审批验证，并在隔离环境中验证远程批准、模拟 IDE 抢先拒绝、旧审批失效及 `transcript.jsonl` Token 同步。第三方 GUI ACP 编辑器待有对应客户端时补充；`allow_always` 生效范围归入 P2 单列验收。
 - **接手首要待办**：P0 收敛、审批卡片字体、Codex P1（持久前缀与会话授权）、ZCode 4.0.0 真实模型 + 真机 Telegram，以及 Antigravity 桌面端 Hook Token 同步与 `acp-proxy` 真机 Telegram 单次审批已完成验收。继续按 [四平台统一看板与同类授权改造待办](./roadmap.md#四平台统一看板与同类授权改造待办) 与其余章节推进以下未完成工作：
-  - **P2｜Antigravity `allow_always` 生效范围与扩展验收**：核查真实 `agy acp` 提供的 `allow_always` 在不同工具类型下的实际持久生效范围与取消行为，确认上下文完整后再决定开放给看板和 Telegram。
-  - **P2｜Codex 托管网络规则修订与协议边界待办**：在受管网络环境验证 `proposedNetworkPolicyAmendments` / `applyNetworkPolicyAmendment` 实际效果；按 [roadmap.md](./roadmap.md#codex-app-server-协议细节与真机验收待办) 核对 Codex 投递重试上线验收、`grantRoot` 目录授权与空文件/无换行/移动等文件边界及非阻塞结构化问题。
+  - **P2｜Antigravity `allow_always` 生效范围与扩展验收（2026-12-07 已核查 `agy acp 1.5.15`，保持保守关闭）**：隔离实测 `run_command`（默认与 `--sandbox`）仅提供 `allow_once` 与 `reject_once`（未提供 `allow_always`），`write_to_file`/`view_file`/`read_url_content` 默认不触发权限请求，`session/cancel` 可正常取消待批轮次；因无可验证持久范围与撤销语义的 `allow_always`，继续保持不对看板和 Telegram 开放，待上游提供可验证选项后再行验收。
+  - **P2｜Codex 托管网络规则修订与协议边界待办（2026-12-07 已核对 `codex-cli 0.174.0-alpha.17`）**：`grantRoot` 在上游协议中仍标为 `[UNSTABLE]`、`isBlocking !== true` 非阻塞提问与空文件/无末尾换行 `add`/`delete` 继续保持保守关闭，`requirements.toml` 受管网络在隔离 `CODEX_HOME` 无法触发仍保持关闭；`ba28bd0` 投递重试已合入源码并由单测覆盖，待重启本地全局 daemon 做真机/断网验收。
   - **P1｜Claude Code 真实客户端与 Telegram 验收（本机无订阅，暂缓）**：待有可用账号时，补测 `permission_suggestions`、`Edit`/`Write`/`Bash` 及 `AskUserQuestion` 的真机验收。
-  - **全局包同步与发布准备**：当前 `/opt/homebrew/bin/agentmast` 仍指向旧版构建；视需要更新本地全局链接或准备下一个 npm 版本（补齐根 `README.md` 功能矩阵/示例等发布项，发布与推送前须由用户确认）。
+  - **全局包同步与发布准备**：当前 `/opt/homebrew/bin/agentmast`（`0.1.1`，2026-12-02 构建）仍指向旧版全局安装；本地可通过 `npm link`（在 `packages/cli`）或 `node packages/cli/dist/bin.js` 使用当前构建。待后续推进根 `README.md` 能力矩阵更新与下一个 npm 版本发布（发布与推送前须由用户确认）。
 
 ## 复制到新编码对话的 Prompt
 

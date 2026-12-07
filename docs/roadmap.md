@@ -62,6 +62,7 @@
   - 同日补充：上述测试还连接真实 AgentMast daemon、认证后的看板 WebSocket 与 `installTelegramApprovals`（模拟 Telegram API），验证看板或 Telegram 抢先批准后命令执行与 Token / 回复摘录同步、模拟 IDE 抢先拒绝后命令不执行，以及旧看板审批返回失效提示。模型、IDE 客户端与 Telegram API 仍为测试替身，不能替代真实编辑器与真机 Telegram 验收。
   - 2026-12-07 真实模型实测：`Antigravity.app` 桌面端在有效 30 分钟操作者凭据下已验证 Hook 会话状态与 Token 同步正常；终端通过最小 ACP stdio 客户端驱动真实 `agentmast acp-proxy -- agy acp`，由真机 Telegram 批准后完成任务。真实第三方 GUI ACP 编辑器（如 Zed / VS Code ACP）待后续在有对应客户端时补充。
 - [ ] **P2｜Antigravity `allow_always` 生效范围与扩展验收**。在 `acp-proxy` 首期单次审批与并发仲裁通过后，单独验证上游提供的 `allow_always` 选项在不同工具类型下的实际持久生效范围与取消行为，确认上下文完整展示后再向看板和 Telegram 开放。
+  - 2026-12-07 隔离实测（`agy acp 1.5.15`）：`run_command`（默认与 `--sandbox`）仅返回 `allow_once`（`allow`）与 `reject_once`（`deny`），未提供 `allow_always`；默认配置下 `write_to_file`、`view_file`（含工作区外路径）与 `read_url_content` 未触发 `session/request_permission`；待批期间收到 `session/cancel` 时上游以 `stopReason: 'cancelled'` 正常结束且 `acp-proxy` 同步取消远程待办。因该版本未暴露可验证持久范围与撤销语义的 `allow_always`（且 ACP `allow_always` 无结构化作用域载荷），`parseAcpApproval` 继续保持不对看板与 Telegram 开放 `allow_always`；`AGENTMAST_REAL_AGY_TEST=1 npx vitest run src/acp/real-agy.test.ts` 5/5 通过。
 - [ ] **P2｜Codex 托管网络规则修订**。单独验证 `proposedNetworkPolicyAmendments` 与 `applyNetworkPolicyAmendment`。完整展示网络目标、协议、规则作用域和允许或拒绝的实际效果。依据该请求提供的决定和规则选项提交，经验证后再开放到相应渠道。
   - 2026-12-04 核查：`codex app-server 0.173.0-alpha.4.1` 的 `generate-ts --experimental` 已确认 `proposedNetworkPolicyAmendments` 与 `{ applyNetworkPolicyAmendment: { network_policy_amendment: { host, action } } }` 结构，但 `review_domains` 属于系统级 `requirements.toml` 策略，隔离 `CODEX_HOME` 无法触发真实托管网络审批；在有受管网络环境验证实际生效前保持不向远端开放。
 - [x] **P2｜放宽 Telegram 人工审批工具覆盖面**。对 `Edit`、`Write`、`Bash` 等请求，只有消息完整展示操作路径、命令、文件变更及适用的授权范围，并通过长度和安全预览校验后，才开放批准。摘要、截断或上下文缺失时只提示打开本地看板审阅。服务端校验回调来源和当前请求对应的完整展示记录。
@@ -75,9 +76,12 @@
 
 - [ ] **真实 Telegram 端到端验收**。用 `agentmast codex` 启动的真实终端会话与已配对的 Telegram 验证命令和文件审批、权限子集确认、非敏感答题、拒绝和超时；验证原终端 TUI / 网页 / Telegram 抢先处理、投递失败重试、断线恢复及过期消息。敏感问题只发无正文提醒，不记录答案或私有内容。
 - [ ] **上线并验收投递重试修复**。构建包含 `ba28bd0` 的版本并重启 daemon 核验投递重试逻辑。
+  - 2026-12-07 核对：`ba28bd0` 已合入当前分支（`telegram/managed-codex.ts` 与 `telegram.test.ts` 自动化覆盖），待重启本地全局 daemon 并结合真实 Telegram 网络异常完成线上验收。
 - [ ] **Codex Desktop 共享 `app-server` 可行性跟进**。跟进上游 Codex Desktop 是否开放连接本机共享 `app-server`（如 `--listen ws://` / `unix://`）的官方配置项，验证安全后再将桌面端并入同一桥接通道；未支持前仅用 Hook 观测，不做网页手动 `thread/resume`。
 - [ ] **目录授权及文件边界验证**。确认 `grantRoot` 是否实际生效、范围和取消行为，验证前继续拒绝；分别验证空文件、无末尾换行的新增 / 删除以及其他版本的新建、删除、移动，未验证前不开放批准。会话级授权也须单独验证。
+  - 2026-12-07 核对（`codex-cli 0.174.0-alpha.17`）：`generate-ts --experimental` 仍将 `FileChangeRequestApprovalParams.grantRoot` 标为 `[UNSTABLE] ... (unclear if this is honored today)`，`parseFileApproval` 继续保守拒绝 `grantRoot`。`parseFileApproval` 已对普通 `update`（含 `\ No newline at end of file`）开放单次与会话级批准，对非空且以 `\n` 结尾的 `add`/`delete` 与完整 hunk 的 `move_path` 开放单次批准；空文件及无末尾换行的 `add`/`delete` 继续保守关闭。`AGENTMAST_REAL_CODEX_TEST=1 npx vitest run src/codex/real-tui-telegram.test.ts` 在 `0.174.0-alpha.17` 上 2/2 通过。
 - [ ] **非阻塞结构化问题**。基于实际协议验证题目与 turn 的生命周期、答案关联、取消及隐私，再决定网页和 Telegram 能否支持；未知请求继续保守处理。
+  - 2026-12-07 核对（`codex-cli 0.174.0-alpha.17`）：`ToolRequestUserInputParams` 仍使用 `isBlocking: boolean`（`autoResolutionMs` 已标 `@deprecated`），`parseCodexQuestions` 继续拒绝 `isBlocking !== true` 的非阻塞提问。
 - [ ] **Codex 升级兼容性验收**。升级后复核版本门控、请求上下文、审批决定、上游收尾、敏感题目隐私和失败回退；未经验证的版本保持相应能力关闭。
 
 ### Agent 接入待办
