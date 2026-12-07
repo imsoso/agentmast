@@ -120,16 +120,6 @@ export class ApprovalNotifications {
     return true;
   }
 
-  test(onError: () => void): boolean {
-    try {
-      const notification = this.notify('AgentMast · Test notification', {
-        body: 'If you see this, desktop notifications are working.', tag: 'agentmast-test',
-      });
-      notification.onerror = onError;
-      return true;
-    } catch { return false; }
-  }
-
   close() {
     for (const notification of this.shown.values()) notification.close();
     this.shown.clear();
@@ -196,9 +186,5 @@ export function useApprovalNotifications({ mode, connected, approvals, sessions 
     catch { /* The opt-in still works for this tab without storage. */ }
   };
 
-  const test = () => {
-    if (active && !notifications.test(() => setFailed(true))) setFailed(true);
-  };
-
-  return { supported, active, test, blocked: permission === 'denied', requesting, failed, toggle };
+  return { supported, active, blocked: permission === 'denied', requesting, failed, toggle };
 }

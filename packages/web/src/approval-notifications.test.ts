@@ -71,14 +71,4 @@ describe('desktop notifications', () => {
   });
 
 
-  it('sends a privacy-safe test notification and reports delivery errors', () => {
-    const { notices, notifications } = setup();
-    const error = vi.fn();
-    expect(notifications.test(error)).toBe(true);
-    expect(notices[0].title).toBe('AgentMast · Test notification');
-    expect(JSON.stringify(notices[0].options)).not.toMatch(/session|project|command/i);
-    notices[0].onerror?.();
-    expect(error).toHaveBeenCalledOnce();
-  });
-
 });
