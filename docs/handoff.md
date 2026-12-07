@@ -12,22 +12,27 @@
   - **Claude Code / ZCode**：已实现终端/桌面零感发起 + `PermissionRequest` Hook 接管；网页与 Telegram 可选择完整展示的原生权限建议并通过 `updatedPermissions` 原样回传，未知授权范围只能在原客户端选择。
     ZCode 4.0.0 官方源码当前未将内部 `suggestedPermissionUpdates` 传给 PermissionRequest Hook；隔离真实 CLI 的 Bash 请求实测也未包含建议字段，因此不能向远端提供该请求的同类授权选项。
     2026-12-07：ZCode 4.0.0 已通过真实模型 + 真机 Telegram 验收（Telegram 批准执行与终端先拒绝收敛）；Claude Code 因本机无订阅暂缓真实终端验收。
-  - **Codex（P0 双向门禁和 P0-2 已完成）**：`agentmast codex` 通过 daemon 串联代理保留原生 TUI；单次命令审批可由终端、鉴权网页或 Telegram 抢先处理。真实终端/TG 双向测试、原生 `resume` 与看板断线回退已验证，独立 Codex Desktop 当前会话并行可用。网页建会话、恢复、聊天及手动配对已移除；`agentmast up` / `agentmast open` 通过一次性票据自动授予 30 分钟网页凭据。代理会话已通过 `Bus` 发布状态并复用统一 `ApprovalList`；未知或上下文不完整的审批仍回原客户端。已补充修复 Telegram 直接数字文本回复（仅有一条待处理请求时无需引用原消息）并过滤 Codex `ephemeral: true` 内部线程。
-  - **Antigravity**：Hook 已接入活动与 transcript Token 观测（Antigravity Desktop 桌面端通过 Hook 同步状态与 Token，审批仍在桌面端原生处理）；`agentmast acp-proxy` 已具备保守的单次审批串联仲裁与 `transcript.jsonl` Token / 回复摘录同步。真实 `agy acp` 在临时 Gemini 配置、合成密钥及本地模拟模型下，通过真实 daemon 和认证看板 WebSocket 验证远程批准、模拟 IDE 抢先拒绝、旧审批失效以及真实 Antigravity Token 同步；真实 ACP 客户端与真机 Telegram 审批仍待验收。`allow_always` 生效范围单列验收，不在网页做新建或加载会话表单。
-- **接手首要待办**：P0 收敛、审批卡片字体调整、Antigravity `acp-proxy` Token 同步、Telegram `Read`/`Bash`/`Write`/`Edit` 有界审批放开（含呈现摘要校验）以及 Codex 按能力协商与载荷结构门控已实现并通过自动化验证；P1 Codex 持久命令前缀及 ZCode 4.0.0 真实模型 + 真机 Telegram 已完成验收。继续按 [四平台统一看板与同类授权改造待办](./roadmap.md#四平台统一看板与同类授权改造待办) 完成以下真机 / 真实模型验收，以及剩余 P2 事项：
-  - **Codex 真实 Telegram 验收**：会话权限（`Grant for this session`）及命令 / 主机会话选项（`Allow command for session` / `Allow host for session`）。
-  - **Claude Code 真实客户端与 Telegram 验收**：同类授权建议（`permission_suggestions`）与 `Edit`/`Write`/`Bash` 在真实客户端和 Telegram 中的审批（本机无订阅，暂缓）。
-  - **Antigravity 真实客户端与 Telegram 验收**：桌面端 Hook 状态 / Token 同步（需在有效 30 分钟操作者凭据下查看）及 `agentmast acp-proxy` 在真实 ACP 客户端与 Telegram 中的单次审批；通过后再推进 P2 `allow_always` 生效范围验收。
-  - **Codex 托管网络规则修订（P2）**：已在 `0.173.0-alpha.4.1` 核对 `proposedNetworkPolicyAmendments` / `applyNetworkPolicyAmendment` 结构，待在有受管网络 `requirements.toml` 的环境下验证实际效果后再开放。
+  - **Codex（P0 与 P1 已完成）**：`agentmast codex` 通过 daemon 串联代理保留原生 TUI；单次命令审批、持久命令前缀、会话权限及命令/主机选项均可由终端、鉴权网页或 Telegram 抢先处理。真实终端/TG 双向测试、原生 `resume`、看板断线回退及独立 Codex Desktop 并行共存已验证；并已修复 Telegram 单条请求直接数字回复与 `ephemeral: true` 内部线程过滤，授权看板 Token 显示正常。
+  - **Antigravity（Hook 观测与 P1 `acp-proxy` 首期单次审批已完成）**：`Antigravity.app` 桌面端在有效操作者凭据下已验证 Hook 状态与 Token 同步（桌面端原生审批不走代理）；`agentmast acp-proxy -- agy acp` 已通过真实模型 + 真机 Telegram 单次审批验证，并在隔离环境中验证远程批准、模拟 IDE 抢先拒绝、旧审批失效及 `transcript.jsonl` Token 同步。第三方 GUI ACP 编辑器待有对应客户端时补充；`allow_always` 生效范围归入 P2 单列验收。
+- **接手首要待办**：P0 收敛、审批卡片字体、Codex P1（持久前缀与会话授权）、ZCode 4.0.0 真实模型 + 真机 Telegram，以及 Antigravity 桌面端 Hook Token 同步与 `acp-proxy` 真机 Telegram 单次审批已完成验收。继续按 [四平台统一看板与同类授权改造待办](./roadmap.md#四平台统一看板与同类授权改造待办) 与其余章节推进以下未完成工作：
+  - **P2｜Antigravity `allow_always` 生效范围与扩展验收**：核查真实 `agy acp` 提供的 `allow_always` 在不同工具类型下的实际持久生效范围与取消行为，确认上下文完整后再决定开放给看板和 Telegram。
+  - **P2｜Codex 托管网络规则修订与协议边界待办**：在受管网络环境验证 `proposedNetworkPolicyAmendments` / `applyNetworkPolicyAmendment` 实际效果；按 [roadmap.md](./roadmap.md#codex-app-server-协议细节与真机验收待办) 核对 Codex 投递重试上线验收、`grantRoot` 目录授权与空文件/无换行/移动等文件边界及非阻塞结构化问题。
+  - **P1｜Claude Code 真实客户端与 Telegram 验收（本机无订阅，暂缓）**：待有可用账号时，补测 `permission_suggestions`、`Edit`/`Write`/`Bash` 及 `AskUserQuestion` 的真机验收。
+  - **全局包同步与发布准备**：当前 `/opt/homebrew/bin/agentmast` 仍指向旧版构建；视需要更新本地全局链接或准备下一个 npm 版本（补齐根 `README.md` 功能矩阵/示例等发布项，发布与推送前须由用户确认）。
 
 ## 复制到新编码对话的 Prompt
 
 ```text
-接手 AgentMast 的后续编码。当前工作区应为 AgentMast 仓库根目录，GitHub 仓库为 imsoso/agentmast，npm 包和 CLI 都叫 agentmast。
+接手 AgentMast 的后续编码。当前工作区为 /Users/soso/Work/develop/codes/projects/agentdeck（分支 codex/agentmast-open-source），GitHub 仓库为 imsoso/agentmast，npm 包和 CLI 均为 agentmast。
 
-先读项目 AGENTS.md、docs/README.md、docs/handoff.md、docs/decisions.md（重点看 ADR-005、ADR-006、ADR-007）、docs/architecture.md（重点看 §5.3、§6.3 与 §9）和 docs/roadmap.md，检查 Git 状态与当前分支提交。
+先读项目 AGENTS.md、docs/README.md、docs/handoff.md、docs/decisions.md（重点看 ADR-005、ADR-006、ADR-007）、docs/architecture.md（重点看 §5.3、§6.3 与 §9）和 docs/roadmap.md，检查 Git 状态与最近提交（保留 untracked 的 localDocs/ 与本机 ~/.agentdeck 登录态）。
 
-严格按 docs/roadmap.md「四平台统一看板与同类授权改造待办」的顺序推进：P0 已完成，从 P1 Codex 同类命令与会话级授权开始。保留原生审核先行和用户明确选择授权范围的约束。
+当前进度：P0 全部完成；P1 中 Codex 持久前缀/会话权限、ZCode 4.0.0 真实模型+真机 Telegram、以及 Antigravity 桌面端 Hook Token 同步与 acp-proxy 真实模型+真机 Telegram 单次审批已验收；Claude Code 因无订阅暂缓，勿作为阻塞项。
 
-涉及代码改动时运行 npm run typecheck、npm test 和 npm run build，并把完成状态和验收结果同步回 docs/roadmap.md。需要发布 npm 或推送远端时由我另行确认。
+按 docs/roadmap.md 从第一个未完成的高优工程项继续：
+1. 先调研并实现/验证「P2｜Antigravity allow_always 生效范围与扩展验收」（先用隔离真实 agy acp 核实 allow_always 在不同工具下的持久范围与取消语义，确认无越权风险后再评估开放给看板和 Telegram）。
+2. 推进「Codex app-server 协议细节与真机验收待办」中可用自动化与隔离真实 app-server 覆盖的项（如目录授权 grantRoot 实际效果、文件边界与投递重试/非阻塞问题边界；受管网络 requirements.toml 若本机无法触发则先保持保守关闭并记录条件）。
+3. 完成后梳理本地全局 CLI 链接状态与 docs/roadmap.md 中剩余公开/文档待办（如根 README），向我汇报可推进项。
+
+遵守 AGENTS.md 对集成测试的限制（隔离临时 AGENTDECK_STATE_DIR、回环端口、合成凭据、不触碰真实配置）。涉及代码改动时运行 npm run typecheck、npm test 和 npm run build，同步更新 docs/roadmap.md 和 docs/handoff.md 并仅提交本任务相关改动；不要推送远端或发布 npm。
 ```
