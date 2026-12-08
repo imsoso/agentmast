@@ -37,6 +37,7 @@ function decisionToast(decision: Decision, title: string, origin?: ApprovalReque
 export interface DeckState {
   connected: boolean;
   authorized?: boolean;
+  authRejected?: boolean;
   mode: 'live' | 'demo';
   sessions: Record<string, Session>;
   order: string[];
@@ -66,6 +67,7 @@ const initial: DeckState = {
 };
 
 type Action =
+  | { type: 'connecting' }
   | { type: 'connected'; value: boolean }
   | { type: 'server'; msg: ServerMessage }
   | { type: 'dismiss_toast'; id: number };
@@ -77,6 +79,7 @@ function appendToast(state: DeckState, toast?: Omit<DeckToast, 'id'>) {
 }
 
 function reducer(state: DeckState, action: Action): DeckState {
+  if (action.type === 'connecting') return { ...state, connected: false, authorized: undefined, authRejected: false };
   if (action.type === 'connected') return { ...state, connected: action.value };
   if (action.type === 'dismiss_toast') return { ...state, toasts: state.toasts.filter((t) => t.id !== action.id) };
 
@@ -88,6 +91,7 @@ function reducer(state: DeckState, action: Action): DeckState {
         ...state,
         mode: msg.mode,
         authorized: msg.authorized,
+        authRejected: msg.authRejected,
         sessions,
         order: msg.sessions.map((s) => s.id),
         approvals: Object.fromEntries(msg.approvals.map((a) => [a.id, a])),
@@ -153,6 +157,7 @@ export function useDeck(operatorToken = '') {
   useEffect(() => {
     let closed = false;
     let retry: ReturnType<typeof setTimeout>;
+    dispatch({ type: 'connecting' });
     const connect = () => {
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
       const ws = new WebSocket(`${proto}://${location.host}/ws`);

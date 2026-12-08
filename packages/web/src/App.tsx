@@ -79,11 +79,11 @@ export function App() {
   const restart = useCallback(() => send({ type: 'demo_restart' }), [send]);
 
   useEffect(() => {
-    if (state.mode !== 'live' || state.authorized !== false || !operatorToken) return;
+    if (state.mode !== 'live' || !state.authRejected || !operatorToken) return;
     try { window.sessionStorage.removeItem('agentmast.operator-token'); } catch { /* memory-only */ }
     setOperatorToken('');
     setBootstrapError('Authorization expired or invalid. Run agentmast open to authorize this dashboard.');
-  }, [state.mode, state.authorized, operatorToken]);
+  }, [state.mode, state.authRejected, operatorToken]);
 
   useEffect(() => {
     const clock = window.setInterval(() => setNow(Date.now()), 1000);

@@ -392,7 +392,7 @@ it('reports authorized: false when a stale operatorToken is sent in hello and au
     await vi.waitFor(() => expect(messages.some(message => message.type === 'snapshot' && message.authorized === false)).toBe(true));
     const countBefore = messages.length;
     socket.send(JSON.stringify({ type: 'hello', role: 'web', supportsInput: true, operatorToken: 'stale-token' }));
-    await vi.waitFor(() => expect(messages.slice(countBefore).some(message => message.type === 'snapshot' && message.authorized === false)).toBe(true));
+    await vi.waitFor(() => expect(messages.slice(countBefore).some(message => message.type === 'snapshot' && message.authorized === false && message.authRejected === true)).toBe(true));
     socket.send(JSON.stringify({ type: 'hello', role: 'web', supportsInput: true, operatorToken: token }));
     await vi.waitFor(() => expect(messages.some(message => message.type === 'snapshot' && message.authorized === true)).toBe(true));
   } finally { socket.terminate(); server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true }); }

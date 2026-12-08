@@ -490,7 +490,7 @@ export function startServer(opts: ServerOptions) {
         operatorToken = undefined;
         if (authorizedWebClients.delete(ws) && !authorizedWebClients.size) routing.setWebAvailable(false);
         if (inputClients.delete(ws) && !inputClients.size) inputs.setWebAvailable(false);
-        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ ...deckSnapshot(false), inputRequests: [], authorized: false }));
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ ...deckSnapshot(false), inputRequests: [], authorized: false, authRejected: true }));
       }
     }, 1000).unref();
     if (role === 'web') {
@@ -521,7 +521,7 @@ export function startServer(opts: ServerOptions) {
           if (role === 'web') { authorizedWebClients.add(ws); routing.setWebAvailable(true); }
           if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ ...deckSnapshot(true), inputRequests: inputs.list(), authorized: true }));
         } else if (ws.readyState === ws.OPEN) {
-          ws.send(JSON.stringify({ ...deckSnapshot(false), inputRequests: [], authorized: false }));
+          ws.send(JSON.stringify({ ...deckSnapshot(false), inputRequests: [], authorized: false, authRejected: true }));
         }
       }
       if (msg.type === 'hello' && msg.supportsInput === true && authorized()) {
