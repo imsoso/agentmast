@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { openBrowser } from './open-browser.js';
 
 const VERSION = '0.1.1';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -30,18 +31,6 @@ function webDir(): string | undefined {
   // published: dist/web ; dev (tsx): ../../web/dist
   const candidates = [join(here, 'web'), resolve(here, '../../web/dist')];
   return candidates.find((d) => existsSync(join(d, 'index.html')));
-}
-
-function openBrowser(url: string) {
-  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
-  const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
-  try {
-    const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
-    child.on('error', () => console.error('Could not open the dashboard browser.'));
-    child.unref();
-  } catch {
-    /* headless environments: just print the URL */
-  }
 }
 
 const banner = (url: string, extra = '') =>
@@ -105,7 +94,7 @@ async function cmdUp(flags: Record<string, string | boolean>) {
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   banner(srv.url, ' — live mode');
-  if (!flags['no-open']) openBrowser(`${srv.url}/#token=${srv.issueBootstrap()}`);
+  if (!flags['no-open']) openBrowser(`${srv.url}/#token=${srv.issueBootstrap()}`, typeof flags.browser === 'string' ? flags.browser : undefined);
   void import('./telegram/config.js').then(async ({ loadTelegramConfig }) => {
     const telegram = loadTelegramConfig();
     if (telegram) {
@@ -150,7 +139,7 @@ async function cmdDemo(flags: Record<string, string | boolean>) {
   });
   const url = host === '0.0.0.0' ? srv.url.replace('0.0.0.0', '127.0.0.1') : srv.url;
   banner(url, ` — demo "${scenario.id}" (press R in the page to restart)`);
-  if (!flags['no-open']) openBrowser(url);
+  if (!flags['no-open']) openBrowser(url, typeof flags.browser === 'string' ? flags.browser : undefined);
 }
 
 async function cmdCodex(args: string[]) {
@@ -179,14 +168,14 @@ async function cmdCodex(args: string[]) {
   process.exitCode = exitCode;
 }
 
-async function cmdOpen() {
+async function cmdOpen(flags: Record<string, string | boolean>) {
   const { readDaemonPort, readToken } = await import('./local-state.js');
   const url = `http://127.0.0.1:${readDaemonPort()}`;
   const response = await fetch(`${url}/api/operator/bootstrap/issue`, { method: 'POST', headers: { 'x-agentdeck-token': readToken() }, signal: AbortSignal.timeout(5000) });
   if (!response.ok) throw new Error('Could not open the dashboard. Start agentmast up first.');
   const value = await response.json() as { ticket?: unknown };
   if (typeof value.ticket !== 'string' || !/^[a-f0-9]{64}$/.test(value.ticket)) throw new Error('Invalid dashboard bootstrap response');
-  openBrowser(`${url}/#token=${value.ticket}`);
+  openBrowser(`${url}/#token=${value.ticket}`, typeof flags.browser === 'string' ? flags.browser : undefined);
   console.log(`Opening AgentMast at ${url}`);
 }
 
@@ -234,7 +223,7 @@ const commands: Record<string, () => Promise<void> | void> = {
   up: () => cmdUp(flags),
   codex: () => cmdCodex(process.argv.slice(3)),
   'acp-proxy': async () => { process.exitCode = await (await import('./acp/proxy.js')).runAcpProxy(positional); },
-  open: cmdOpen,
+  open: () => cmdOpen(flags),
   demo: () => cmdDemo(flags),
   'install-hooks': () => cmdHooks(flags, true),
   'uninstall-hooks': () => cmdHooks(flags, false),

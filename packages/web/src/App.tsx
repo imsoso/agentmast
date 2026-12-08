@@ -32,9 +32,33 @@ export function App() {
       try { window.sessionStorage.setItem('agentmast.operator-token', token); } catch { /* memory-only */ }
       setOperatorToken(token);
       setBootstrapError('');
+      try {
+        const channel = new BroadcastChannel('agentmast.operator-auth');
+        channel.postMessage({ type: 'token', token });
+        channel.close();
+      } catch { /* BroadcastChannel optional */ }
     }).catch(error => { if (!cancelled) setBootstrapError(error instanceof Error ? error.message : 'Authorization failed.'); });
     return () => { cancelled = true; };
   }, []);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel !== 'function') return;
+    const channel = new BroadcastChannel('agentmast.operator-auth');
+    channel.onmessage = event => {
+      const data = event.data as { type?: unknown; token?: unknown } | undefined;
+      if (data?.type === 'request_token' && operatorToken && state.authorized !== false) {
+        channel.postMessage({ type: 'token', token: operatorToken });
+      } else if (data?.type === 'token' && typeof data.token === 'string' && data.token && data.token !== operatorToken) {
+        try { window.sessionStorage.setItem('agentmast.operator-token', data.token); } catch { /* memory-only */ }
+        setOperatorToken(data.token);
+        setBootstrapError('');
+      }
+    };
+    if (!operatorToken && !window.location.hash.includes('token=')) {
+      channel.postMessage({ type: 'request_token' });
+    }
+    return () => channel.close();
+  }, [operatorToken, state.authorized]);
   const [showPhone, setShowPhone] = useState(true);
   const [now, setNow] = useState(Date.now);
   const [focusedApproval, setFocusedApproval] = useState<string>();
