@@ -51,7 +51,7 @@ export class CodexAppServer {
     const client = new CodexAppServer(options.executable ?? 'codex', resolve(options.codexHome));
     try {
       const result = await client.request('initialize', {
-        clientInfo: { name: 'agentmast', title: 'AgentMast', version: '0.1.1' },
+        clientInfo: { name: 'agentmast', title: 'AgentMast', version: '0.1.2' },
         capabilities: options.experimental ? { experimentalApi: true, requestAttestation: false } : null,
       });
       if (!result || typeof result !== 'object' || typeof (result as Record<string, unknown>).codexHome !== 'string'

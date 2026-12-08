@@ -1,8 +1,18 @@
+<div align="center">
+
 # AgentMast
 
-[简体中文](docs/README.zh-CN.md) · [npm](https://www.npmjs.com/package/agentmast)
+**A local-first dashboard and Telegram remote for parallel AI coding agents.**
 
-AgentMast is a local dashboard for parallel AI coding agents. See which Claude Code, Codex, ZCode, or Antigravity session is running, waiting for input, or blocked on a permission request. Handle supported requests in the browser or in a paired Telegram chat.
+[![npm version](https://img.shields.io/npm/v/agentmast)](https://www.npmjs.com/package/agentmast)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](https://nodejs.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+English · [简体中文](docs/README.zh-CN.md) · [npm](https://www.npmjs.com/package/agentmast)
+
+</div>
+
+AgentMast lets you monitor parallel **Claude Code**, **Codex**, **ZCode**, and **Antigravity** sessions from one local dashboard—see which agent is running, waiting for input, or blocked on a permission request, and handle supported approvals in your browser or paired Telegram chat.
 
 ## Try the demo
 
@@ -69,6 +79,20 @@ For Antigravity, `agentmast acp-proxy -- agy acp` arbitrates single-use `session
 ### Read your usage
 
 Session cards show tokens reported by supported agents. In a source build, Token Race groups live totals by session or by agent. Load a recorded benchmark with `agentmast up --benchmark dataset.json` to compare repeat runs of the same task. The demo's comparison is simulated.
+
+### Architecture
+
+```mermaid
+flowchart LR
+  CC["Claude Code / ZCode\n(Hooks + PermissionRequest)"] --> HK["dist/hook.js"]
+  CX["Codex TUI\n(agentmast codex)"] <-->|"Local WS proxy"| BUS
+  AG["Antigravity ACP\n(agentmast acp-proxy)"] <-->|"Stdio JSON-RPC"| BUS
+  OBS["Antigravity / Codex Desktop\n(Hooks only)"] --> HK
+  HK --> BUS["AgentMast Daemon\n(Bus + State Machine)"]
+  TR["Local Transcripts / SQLite"] --> BUS
+  BUS <--> WEB["Local Web Dashboard\n(127.0.0.1 + Operator Token)"]
+  BUS <--> TG["Telegram Bot\n(Long Polling)"]
+```
 
 ### Where data goes
 

@@ -1,8 +1,18 @@
+<div align="center">
+
 # AgentMast
 
-[English](../README.md) · [npm](https://www.npmjs.com/package/agentmast)
+**并行 AI 编码 Agent 的本地优先统一看板与 Telegram 远程审批遥控器。**
 
-AgentMast 是并行编码 Agent 的本地看板。你可以同时查看 Claude Code、Codex、ZCode 和 Antigravity CLI 的会话，知道哪个任务在运行、等输入或等权限确认。支持的权限请求可以在网页或已配对的 Telegram 私聊里处理。
+[![npm version](https://img.shields.io/npm/v/agentmast)](https://www.npmjs.com/package/agentmast)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D20-brightgreen)](https://nodejs.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../LICENSE)
+
+[English](../README.md) · 简体中文 · [npm](https://www.npmjs.com/package/agentmast)
+
+</div>
+
+AgentMast 让你在一个本地看板里同时盯住 **Claude Code**、**Codex**、**ZCode** 和 **Antigravity** 会话：实时看到哪个任务在运行、等输入或卡在权限确认，并在浏览器或已配对的 Telegram 私聊里处理受支持的审批请求。
 
 ## 先看 Demo
 
@@ -50,6 +60,20 @@ Codex 需要审核并信任 AgentMast 的 Hook，才会开始上报会话。
 网页中最新待审批请求的数字为实色：按 **1** 批准、**2** 拒绝、**3** 写反馈，支持时按 **4** 回原客户端。其他请求的数字为灰色，输入文字时不会触发快捷键。
 
 关掉看板后，只有可用的 Telegram 审批卡才能继续远程处理。Telegram 未配对、投递失败或无法接收按钮回调时，AgentMast 会把请求交回客户端原生审批。已经等待的审批会给看板刷新留 3 秒重连时间。
+
+## 架构概览
+
+```mermaid
+flowchart LR
+  CC["Claude Code / ZCode\n(Hooks + PermissionRequest)"] --> HK["dist/hook.js"]
+  CX["Codex 原生终端\n(agentmast codex)"] <-->|"本地 WS 串联代理"| BUS
+  AG["Antigravity ACP\n(agentmast acp-proxy)"] <-->|"Stdio JSON-RPC"| BUS
+  OBS["Antigravity / Codex 桌面端\n(仅 Hook 观测)"] --> HK
+  HK --> BUS["AgentMast Daemon\n(事件总线 + 统一状态机)"]
+  TR["本地 Transcript / SQLite"] --> BUS
+  BUS <--> WEB["本地网页看板\n(127.0.0.1 + 短时凭据)"]
+  BUS <--> TG["Telegram Bot\n(长轮询)"]
+```
 
 ## 查看 Token
 

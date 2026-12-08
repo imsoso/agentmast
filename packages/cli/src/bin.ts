@@ -4,7 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openBrowser } from './open-browser.js';
 
-const VERSION = '0.1.1';
+const VERSION = '0.1.2';
 const here = dirname(fileURLToPath(import.meta.url));
 
 function parseArgs(argv: string[]) {
