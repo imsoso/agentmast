@@ -1,6 +1,6 @@
 {
   "name": "agentmast",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Local AI coding agent dashboard for Claude Code, Codex, ZCode, and Antigravity with Telegram approvals and session token usage.",
   "repository": {
     "type": "git",
