@@ -10,6 +10,8 @@
 
 [English](../README.md) · 简体中文 · [npm](https://www.npmjs.com/package/agentmast)
 
+![AgentMast Demo](./assets/demo-tour.gif)
+
 </div>
 
 AgentMast 让你在一个本地看板里同时盯住 **Claude Code**、**Codex**、**ZCode** 和 **Antigravity** 会话：实时看到哪个任务在运行、等输入或卡在权限确认，并在浏览器或已配对的 Telegram 私聊里处理受支持的审批请求。

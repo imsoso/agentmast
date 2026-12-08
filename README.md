@@ -10,6 +10,8 @@
 
 English · [简体中文](docs/README.zh-CN.md) · [npm](https://www.npmjs.com/package/agentmast)
 
+![AgentMast Demo](docs/assets/demo-tour.gif)
+
 </div>
 
 AgentMast lets you monitor parallel **Claude Code**, **Codex**, **ZCode**, and **Antigravity** sessions from one local dashboard—see which agent is running, waiting for input, or blocked on a permission request, and handle supported approvals in your browser or paired Telegram chat.
