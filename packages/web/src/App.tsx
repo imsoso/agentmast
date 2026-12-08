@@ -55,6 +55,13 @@ export function App() {
   const restart = useCallback(() => send({ type: 'demo_restart' }), [send]);
 
   useEffect(() => {
+    if (state.mode !== 'live' || state.authorized !== false || !operatorToken) return;
+    try { window.sessionStorage.removeItem('agentmast.operator-token'); } catch { /* memory-only */ }
+    setOperatorToken('');
+    setBootstrapError('Authorization expired or invalid. Run agentmast open to authorize this dashboard.');
+  }, [state.mode, state.authorized, operatorToken]);
+
+  useEffect(() => {
     const clock = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(clock);
   }, []);
@@ -107,7 +114,9 @@ export function App() {
       <Header mode={state.mode} connected={state.connected} sessions={[...groups.active, ...groups.completed]} showPhone={showPhone}
         onTogglePhone={togglePhone} onRestart={restart} notifications={notifications} />
       {bootstrapError && <p role="alert" className="px-4 text-sm text-amber-300">{bootstrapError}</p>}
-      {state.mode === 'live' && !operatorToken && <p className="px-4 text-sm text-zinc-400">Run <code>agentmast open</code> to authorize this dashboard.</p>}
+      {state.mode === 'live' && (!operatorToken || state.authorized === false) && !bootstrapError && (
+        <p role="status" className="px-4 text-sm text-amber-300">Authorization required or expired. Run <code>agentmast open</code> to authorize this dashboard.</p>
+      )}
       <main className="deck-grid" data-mode={state.mode}>
         <section aria-labelledby="sessions-title" className="min-w-0">
           <div className="mb-4 flex items-baseline justify-between gap-3 border-b border-zinc-800/80 pb-3.5">

@@ -490,7 +490,7 @@ export function startServer(opts: ServerOptions) {
         operatorToken = undefined;
         if (authorizedWebClients.delete(ws) && !authorizedWebClients.size) routing.setWebAvailable(false);
         if (inputClients.delete(ws) && !inputClients.size) inputs.setWebAvailable(false);
-        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ ...deckSnapshot(false), inputRequests: [] }));
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ ...deckSnapshot(false), inputRequests: [], authorized: false }));
       }
     }, 1000).unref();
     if (role === 'web') {
@@ -498,13 +498,13 @@ export function startServer(opts: ServerOptions) {
       if (bus.mode === 'demo') routing.setWebAvailable(true);
       ws.on('pong', () => { if (webClients.has(ws)) webClients.set(ws, true); });
     }
-    ws.send(JSON.stringify({ ...deckSnapshot(authorized()), inputRequests: role === 'web' && authorized() ? inputs.list() : [] }));
+    ws.send(JSON.stringify({ ...deckSnapshot(authorized()), inputRequests: role === 'web' && authorized() ? inputs.list() : [], authorized: authorized() }));
     for (const ds of bus.listDatasets()) ws.send(JSON.stringify({ type: 'token_dataset', dataset: ds }));
     const unsub = bus.subscribe((msg) => {
       if (role !== 'web' && (msg.type === 'input_request' || msg.type === 'input_resolved')) return;
       if (!authorized() && ['approval_created', 'approval_resolved', 'input_request', 'input_resolved', 'demo_phone_reply'].includes(msg.type)) return;
       if (ws.readyState !== ws.OPEN) return;
-      if (msg.type === 'snapshot') { ws.send(JSON.stringify({ ...deckSnapshot(authorized()), inputRequests: role === 'web' && authorized() ? inputs.list() : [] })); return; }
+      if (msg.type === 'snapshot') { ws.send(JSON.stringify({ ...deckSnapshot(authorized()), inputRequests: role === 'web' && authorized() ? inputs.list() : [], authorized: authorized() })); return; }
       ws.send(JSON.stringify(!authorized() && msg.type === 'session_update' ? { ...msg, session: redactSession(msg.session) } : msg));
     });
     ws.on('message', (raw) => {
@@ -515,10 +515,14 @@ export function startServer(opts: ServerOptions) {
         return;
       }
       if (role !== 'web' || !msg) return;
-      if (msg.type === 'hello' && typeof msg.operatorToken === 'string' && opts.operatorCredentials?.verify(msg.operatorToken)) {
-        operatorToken = msg.operatorToken;
-        if (role === 'web') { authorizedWebClients.add(ws); routing.setWebAvailable(true); }
-        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ ...deckSnapshot(true), inputRequests: inputs.list() }));
+      if (msg.type === 'hello' && typeof msg.operatorToken === 'string') {
+        if (opts.operatorCredentials?.verify(msg.operatorToken)) {
+          operatorToken = msg.operatorToken;
+          if (role === 'web') { authorizedWebClients.add(ws); routing.setWebAvailable(true); }
+          if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ ...deckSnapshot(true), inputRequests: inputs.list(), authorized: true }));
+        } else if (ws.readyState === ws.OPEN) {
+          ws.send(JSON.stringify({ ...deckSnapshot(false), inputRequests: [], authorized: false }));
+        }
       }
       if (msg.type === 'hello' && msg.supportsInput === true && authorized()) {
         inputClients.add(ws);

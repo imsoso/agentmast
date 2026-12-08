@@ -147,7 +147,7 @@ export interface TokenDataset {
 
 /** daemon -> clients */
 export type ServerMessage =
-  | { type: 'snapshot'; mode: 'live' | 'demo'; sessions: Session[]; approvals: ApprovalRequest[]; inputRequests?: InputRequest[] }
+  | { type: 'snapshot'; mode: 'live' | 'demo'; sessions: Session[]; approvals: ApprovalRequest[]; inputRequests?: InputRequest[]; authorized?: boolean }
   | { type: 'session_update'; session: Session }
   | { type: 'session_removed'; sessionId: string }
   | { type: 'input_request'; request: InputRequest }

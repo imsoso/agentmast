@@ -377,3 +377,23 @@ it('redacts all live approvals and questions until the websocket is authenticate
     expect(await input.result).toEqual(['answer']);
   } finally { socket.terminate(); server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true }); }
 }, 10_000);
+
+it('reports authorized: false when a stale operatorToken is sent in hello and authorized: true once valid', async ({ skip }) => {
+  const directory = mkdtempSync(join(tmpdir(), 'agentmast-stale-auth-'));
+  const credentials = new OperatorCredentials(directory); const token = credentials.issue(); const bus = new Bus({ mode: 'live' });
+  let server: Awaited<ReturnType<typeof startServer>>;
+  try { server = await startServer({ bus, port: 0, operatorCredentials: credentials }); }
+  catch (error) { rmSync(directory, { recursive: true, force: true }); if ((error as NodeJS.ErrnoException).code === 'EPERM') return skip(); throw error; }
+  const socket = new WebSocket(server.url.replace('http:', 'ws:') + '/ws', { origin: server.url });
+  const messages: any[] = [];
+  try {
+    socket.on('message', data => messages.push(JSON.parse(data.toString())));
+    await new Promise<void>(resolve => socket.once('open', () => resolve()));
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'snapshot' && message.authorized === false)).toBe(true));
+    const countBefore = messages.length;
+    socket.send(JSON.stringify({ type: 'hello', role: 'web', supportsInput: true, operatorToken: 'stale-token' }));
+    await vi.waitFor(() => expect(messages.slice(countBefore).some(message => message.type === 'snapshot' && message.authorized === false)).toBe(true));
+    socket.send(JSON.stringify({ type: 'hello', role: 'web', supportsInput: true, operatorToken: token }));
+    await vi.waitFor(() => expect(messages.some(message => message.type === 'snapshot' && message.authorized === true)).toBe(true));
+  } finally { socket.terminate(); server.close(); bus.reset(); rmSync(directory, { recursive: true, force: true }); }
+}, 10_000);

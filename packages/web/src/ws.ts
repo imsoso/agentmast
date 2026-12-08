@@ -36,6 +36,7 @@ function decisionToast(decision: Decision, title: string, origin?: ApprovalReque
 
 export interface DeckState {
   connected: boolean;
+  authorized?: boolean;
   mode: 'live' | 'demo';
   sessions: Record<string, Session>;
   order: string[];
@@ -86,6 +87,7 @@ function reducer(state: DeckState, action: Action): DeckState {
       return {
         ...state,
         mode: msg.mode,
+        authorized: msg.authorized,
         sessions,
         order: msg.sessions.map((s) => s.id),
         approvals: Object.fromEntries(msg.approvals.map((a) => [a.id, a])),
