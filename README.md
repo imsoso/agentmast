@@ -74,6 +74,15 @@ Session cards show tokens reported by supported agents. In a source build, Token
 
 The dashboard listens on loopback. AgentMast stores local configuration and the normalized event log under `~/.agentdeck`. When Telegram is enabled, the bot sends supported permission previews, Claude Code questions, and privacy-limited input reminders to the paired chat. A preview may include a command or file path; questions and answers may contain sensitive information. [Architecture and security model](docs/architecture.md)
 
+## FAQ
+
+- **Why don’t `Antigravity.app` Desktop or standalone `agy` CLI `Approve` dialogs appear on the dashboard or Telegram?**
+  Antigravity Hooks do not expose a `PermissionRequest` or permission-prompt notification event, so native dialogs in `Antigravity.app` or standalone `agy` stay in the native window while the card remains `running`. For remote single-use approvals, wrap `agy acp` with `agentmast acp-proxy -- agy acp` in an ACP-compatible editor.
+- **Why don’t independent Codex Desktop approvals appear on the dashboard?**
+  Codex’s `PermissionRequest` Hook runs before its built-in automatic reviewer (`approvalsReviewer`), so AgentMast keeps independent Desktop windows observable via hooks without intercepting their approvals. Start `agentmast codex` in your project terminal to handle supported approvals from the terminal, dashboard, or Telegram.
+- **Why does another browser or tab show `Agent session` and `Token usage unavailable`?**
+  Unauthenticated tabs only receive redacted session data. Run `agentmast open` to authorize your browser; additional tabs opened in the same browser automatically share the short-lived credential in memory.
+
 ## Build from source
 
 ```sh

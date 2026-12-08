@@ -57,6 +57,15 @@ Codex 需要审核并信任 AgentMast 的 Hook，才会开始上报会话。
 
 看板仅监听本机回环地址，配置和会话事件日志保存在 `~/.agentdeck`。开启 Telegram 后，支持的审批预览和 Claude Code 问题会发往已配对的私聊，问题和答案可能含有敏感信息。[架构与安全模型](./architecture.md)
 
+## 常见问题（FAQ）
+
+- **为什么 `Antigravity.app` 桌面端或直接终端运行 `agy` 弹出 `Approve` 时，网页和 Telegram 没有反应？**
+  Antigravity 官方 Hooks 目前只提供生命周期事件，没有 `PermissionRequest` 或权限弹窗通知事件，因此桌面端和独立 `agy` 弹窗时看板会停留在 `running`，需回原窗口点击确认。如需远程审批，请在支持 ACP 的编辑器中通过 `agentmast acp-proxy -- agy acp` 启动。
+- **为什么独立启动的 Codex Desktop 弹窗也不走看板？**
+  Codex 的 `PermissionRequest` Hook 触发早于其内置自动审核（`approvalsReviewer`），为避免抢跑原生自动审批，独立桌面端仅做 Hook 观测；在项目终端用 `agentmast codex` 启动即可在终端、看板和 Telegram 处理受支持审批。
+- **为什么在另一个浏览器打开 `127.0.0.1:7788` 只显示 `Agent session` 和 `Token usage unavailable`？**
+  未持有效短时凭据的页面只会看到脱敏状态。运行 `agentmast open` 即可在常用浏览器打开已授权页面；同一浏览器内再开的新标签页会自动在内存中同步该凭据。
+
 [源码构建](../README.md#build-from-source) · [项目文档](./README.md) · [路线图](./roadmap.md) · [MIT 许可](../LICENSE)
 
 Codex 原生自动审核和规则先行；`agentmast codex` 会话中真正需要人工批准的受支持请求（单次命令、持久命令前缀、会话级命令/权限及已验证的文件变更）可在终端、鉴权看板或 Telegram 处理。未支持请求（如 `grantRoot`、非阻塞提问及未验证的托管网络规则）和独立 Desktop 会话仍回原端处理。支持的 ZCode 审批可点 **Use ZCode** 回到客户端，查看是否提供更广的授权范围。
