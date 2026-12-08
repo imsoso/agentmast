@@ -1,9 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, utimesSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { writeAtomically } from '../local-state.js';
-
-export const OPERATOR_TTL_MS = 24 * 60 * 60_000;
 
 /** Separate from the hook token. Every protected operation must call verify. */
 export class OperatorCredentials {
@@ -29,40 +27,35 @@ export class OperatorCredentials {
     }
   }
 
-  /** Reuse an unexpired credential without disconnecting other authorized tabs. */
+  /** Reuse an active credential without disconnecting other authorized tabs. */
   loadOrIssue(): string {
     const existing = this.read();
-    if (existing) return existing.token;
+    if (existing) return existing;
     try {
-      const info = lstatSync(this.path);
-      if (info.isFile() && info.mtimeMs <= Date.now() && Date.now() - info.mtimeMs >= OPERATOR_TTL_MS) return this.issue();
+      lstatSync(this.path);
       throw new Error('Invalid operator credential file');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     return this.issue();
   }
 
   verify(token: unknown): boolean {
     if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return false;
     const stored = this.read();
-    if (!stored || !timingSafeEqual(Buffer.from(token, 'ascii'), Buffer.from(stored.token, 'ascii'))) return false;
-    if (Date.now() - stored.mtimeMs >= OPERATOR_TTL_MS / 2) {
-      const now = new Date();
-      try { utimesSync(this.path, now, now); } catch { /* best-effort sliding renewal */ }
-    }
-    return true;
+    return stored !== undefined && timingSafeEqual(Buffer.from(token, 'ascii'), Buffer.from(stored, 'ascii'));
   }
 
-  private read(): { token: string; mtimeMs: number } | undefined {
+  private read(): string | undefined {
     let fd: number | undefined;
     try {
       fd = openSync(this.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
       const info = fstatSync(fd);
-      if (!info.isFile() || info.size !== 65 || info.mtimeMs > Date.now() + 1000 || Date.now() - info.mtimeMs >= OPERATOR_TTL_MS || (process.platform !== 'win32' && ((info.mode & 0o077) !== 0
+      if (!info.isFile() || info.size !== 65 || (process.platform !== 'win32' && ((info.mode & 0o077) !== 0
         || (process.getuid && info.uid !== process.getuid())))) return;
       const stored = readFileSync(fd, 'utf8');
       if (!/^[a-f0-9]{64}\n$/.test(stored)) return;
-      return { token: stored.slice(0, 64), mtimeMs: info.mtimeMs };
+      return stored.slice(0, 64);
     } catch {
       return;
     } finally {

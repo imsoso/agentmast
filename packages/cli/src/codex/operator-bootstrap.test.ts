@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync, utimesSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { OperatorBootstrap } from './operator-bootstrap.js';
-import { OPERATOR_TTL_MS, OperatorCredentials } from './operator-credentials.js';
+import { OperatorCredentials } from './operator-credentials.js';
 
 it('exchanges a single-use short-lived ticket for a short-lived operator credential', () => {
   const dir = mkdtempSync(join(tmpdir(), 'agentmast-bootstrap-'));
@@ -18,8 +18,7 @@ it('exchanges a single-use short-lived ticket for a short-lived operator credent
     expect(bootstrap.claim(ticket)).toBeUndefined();
     const next = bootstrap.issue();
     expect(bootstrap.claim(next)).toBe(token);
-    const old = new Date(Date.now() - OPERATOR_TTL_MS - 5000);
-    utimesSync(join(dir, 'codex-managed', 'operator-token'), old, old);
+    credentials.revoke();
     expect(credentials.verify(token)).toBe(false);
     const replacement = bootstrap.claim(bootstrap.issue());
     expect(replacement).not.toBe(token);
