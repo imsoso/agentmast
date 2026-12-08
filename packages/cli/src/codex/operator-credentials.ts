@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFi
 import { join, resolve } from 'node:path';
 import { writeAtomically } from '../local-state.js';
 
-export const OPERATOR_TTL_MS = 30 * 60_000;
+export const OPERATOR_TTL_MS = 24 * 60 * 60_000;
 
 /** Separate from the hook token. Every protected operation must call verify. */
 export class OperatorCredentials {
