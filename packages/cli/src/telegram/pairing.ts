@@ -24,6 +24,7 @@ export function installPairing(
       finish(undefined);
       return;
     }
+    if (!attempts.has(ctx.from.id) && attempts.size >= 1024) return;
     const senderAttempts = attempts.get(ctx.from.id) ?? 0;
     if (senderAttempts >= MAX_ATTEMPTS) return;
     const supplied = ctx.match.trim();
@@ -36,7 +37,7 @@ export function installPairing(
         : 'AgentMast could not save this pairing.');
     } else {
       const nextAttempts = senderAttempts + 1;
-      if (attempts.size < 1024 || attempts.has(ctx.from.id)) attempts.set(ctx.from.id, nextAttempts);
+      attempts.set(ctx.from.id, nextAttempts);
       await ctx.reply(nextAttempts >= MAX_ATTEMPTS ? 'Too many invalid attempts for this user.' : 'Invalid pairing code.');
     }
   });
