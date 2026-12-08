@@ -1,6 +1,6 @@
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { extname, join, normalize } from 'node:path';
+import { extname, join, normalize, resolve, sep } from 'node:path';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { MAX_APPROVAL_REPLY_LENGTH, type AgentEvent, type ApprovalRequest, type ClientMessage, type Decision, type Session } from '@agentdeck/shared';
@@ -31,6 +31,11 @@ export interface ServerOptions {
   onClientMessage?: (msg: ClientMessage, ws: WebSocket) => void;
   onFirstWebClient?: () => void;
 }
+
+const ALLOWED_EVENT_TYPES = new Set<AgentEvent['type']>([
+  'session_start', 'prompt', 'tool_pre', 'tool_post', 'notify', 'stop', 'interrupt', 'session_end',
+  'usage', 'reply_preview', 'input_status', 'approval_request', 'approval_resolved',
+]);
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -170,10 +175,11 @@ export function startServer(opts: ServerOptions) {
   let sawFirstClient = false;
 
   const server = createServer(async (req, res) => {
-    const port = (server.address() as import('node:net').AddressInfo).port;
-    if (!isAllowedHost(req.headers.host, port)) return send(res, 421, { error: 'host not allowed' });
-    const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
-    const path = url.pathname;
+    try {
+      const port = (server.address() as import('node:net').AddressInfo).port;
+      if (!isAllowedHost(req.headers.host, port)) return send(res, 421, { error: 'host not allowed' });
+      const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
+      const path = url.pathname;
 
     if (path.startsWith('/api/')) {
       const tokenAuth = validToken(req.headers['x-agentdeck-token'], opts.token);
@@ -268,11 +274,14 @@ export function startServer(opts: ServerOptions) {
       }
       try {
         return await handleApi(req, res, path);
-      } catch (err) {
-        return send(res, 400, { error: (err as Error).message });
+      } catch {
+        return send(res, 400, { error: 'invalid request' });
       }
     }
     return serveStatic(res, path);
+    } catch {
+      return send(res, 400, { error: 'bad request' });
+    }
   });
 
   async function handleApi(req: IncomingMessage, res: ServerResponse, path: string) {
@@ -285,7 +294,11 @@ export function startServer(opts: ServerOptions) {
 
     if (req.method === 'POST' && path === '/api/events') {
       const { transcriptPath, ...ev } = await readJson<AgentEvent & { transcriptPath?: unknown }>(req);
-      if (!ev.sessionId || !ev.type) return send(res, 400, { error: 'sessionId and type are required' });
+      if (typeof ev.sessionId !== 'string' || !ev.sessionId || ev.sessionId.length > 512
+        || typeof ev.type !== 'string' || !ALLOWED_EVENT_TYPES.has(ev.type)
+        || (ev.kind !== undefined && (typeof ev.kind !== 'string' || !ev.kind || ev.kind.length > 64))) {
+        return send(res, 400, { error: 'invalid event' });
+      }
       const event = { ...ev, kind: ev.kind ?? 'generic', ts: ev.ts ?? Date.now() };
       if (event.kind === 'codex' && suppressCodexHook(event.sessionId)) return send(res, 202, { ok: true });
       // ZCode can emit SessionStart when a user opens an existing conversation without running a turn.
@@ -412,15 +425,30 @@ export function startServer(opts: ServerOptions) {
   }
 
   function serveStatic(res: ServerResponse, path: string) {
+    const securityHeaders = {
+      'content-security-policy': "frame-ancestors 'none'",
+      'x-frame-options': 'DENY',
+      'x-content-type-options': 'nosniff',
+    };
     const dir = opts.webDir;
     if (!dir || !existsSync(join(dir, 'index.html'))) {
-      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+      res.writeHead(200, { ...securityHeaders, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-cache' });
       return res.end('AgentMast daemon is running. Web UI not built — run `npm run build`, or use the Vite dev server.');
     }
-    const safe = normalize(decodeURIComponent(path)).replace(/^(\.\.[/\\])+/, '');
-    let file = join(dir, safe);
-    if (!file.startsWith(dir) || !existsSync(file) || statSync(file).isDirectory()) file = join(dir, 'index.html');
-    res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
+    let decoded: string;
+    try { decoded = decodeURIComponent(path); } catch { return send(res, 400, { error: 'invalid path' }); }
+    const root = resolve(dir);
+    const safe = normalize(decoded).replace(/^(\.\.[/\\])+/, '').replace(/^[/\\]+/, '');
+    let file = resolve(root, safe);
+    if ((file !== root && !file.startsWith(root + sep)) || !existsSync(file) || statSync(file).isDirectory()) {
+      file = join(root, 'index.html');
+    }
+    const ext = extname(file);
+    res.writeHead(200, {
+      ...securityHeaders,
+      'content-type': MIME[ext] ?? 'application/octet-stream',
+      'cache-control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
+    });
     createReadStream(file).pipe(res);
   }
 

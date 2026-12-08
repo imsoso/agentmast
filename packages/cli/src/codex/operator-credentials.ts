@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, unlinkSync, utimesSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { writeAtomically } from '../local-state.js';
 
@@ -31,8 +31,8 @@ export class OperatorCredentials {
 
   /** Reuse an unexpired credential without disconnecting other authorized tabs. */
   loadOrIssue(): string {
-    const token = this.read();
-    if (token) return token;
+    const existing = this.read();
+    if (existing) return existing.token;
     try {
       const info = lstatSync(this.path);
       if (info.isFile() && info.mtimeMs <= Date.now() && Date.now() - info.mtimeMs >= OPERATOR_TTL_MS) return this.issue();
@@ -45,10 +45,15 @@ export class OperatorCredentials {
   verify(token: unknown): boolean {
     if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return false;
     const stored = this.read();
-    return stored !== undefined && timingSafeEqual(Buffer.from(token, 'ascii'), Buffer.from(stored, 'ascii'));
+    if (!stored || !timingSafeEqual(Buffer.from(token, 'ascii'), Buffer.from(stored.token, 'ascii'))) return false;
+    if (Date.now() - stored.mtimeMs >= OPERATOR_TTL_MS / 2) {
+      const now = new Date();
+      try { utimesSync(this.path, now, now); } catch { /* best-effort sliding renewal */ }
+    }
+    return true;
   }
 
-  private read(): string | undefined {
+  private read(): { token: string; mtimeMs: number } | undefined {
     let fd: number | undefined;
     try {
       fd = openSync(this.path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -57,7 +62,7 @@ export class OperatorCredentials {
         || (process.getuid && info.uid !== process.getuid())))) return;
       const stored = readFileSync(fd, 'utf8');
       if (!/^[a-f0-9]{64}\n$/.test(stored)) return;
-      return stored.slice(0, 64);
+      return { token: stored.slice(0, 64), mtimeMs: info.mtimeMs };
     } catch {
       return;
     } finally {

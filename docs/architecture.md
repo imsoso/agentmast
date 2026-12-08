@@ -8,7 +8,7 @@
 |---|---|
 | 运行时 | Node ≥ 20 + TypeScript，单进程 daemon |
 | HTTP / WS | `node:http` + `ws`（不引框架，依赖越少越好） |
-| 存储 | 内存状态 + `~/.agentdeck/events.jsonl` 追加日志（敏感问答与审批输入仅驻内存） |
+| 存储 | 内存状态 + `~/.agentdeck/events.jsonl` 追加日志（仅保留工具名与脱敏摘要，剔除命令参数、提示词、问答及模型回复；超过 2 MB 自动轮转，敏感问答与审批输入仅驻内存） |
 | Claude Code / ZCode 接入 | 官方 Hooks（轻量 `dist/hook.js` 入口）；人工审批直接接入原生 `PermissionRequest` Hook |
 | Codex 接入 | 本机回环 `codex app-server --listen ws://` + 串联代理和透明终端入口 `agentmast codex`；未挂载窗口由官方 Hooks + rollout JSONL 兜底观测 |
 | Antigravity 接入 | 面向 ACP 编辑器走 `agentmast acp-proxy`（透明 stdio JSON-RPC 代理包装 `agy acp`）；独立桌面端与 CLI 走官方 Hooks（`PreToolUse` 返回 `allow`）+ transcript JSONL 观测 |
@@ -143,7 +143,7 @@ interface ApprovalRequest {
 
 interface Decision {
   approvalId: string; action: 'approve' | 'reject' | 'reply' | 'defer'; text?: string;
-  by: 'web' | 'telegram' | 'timeout' | 'session_end' | 'replay';
+  by: 'web' | 'telegram' | 'timeout' | 'session_end' | 'cancelled' | 'unavailable' | 'replay';
 }
 
 interface TokenDataset {
@@ -207,7 +207,7 @@ stateDiagram-v2
 
 | 方法 | 路径 | 调用方 | 鉴权 | 请求 | 响应 |
 |---|---|---|---|---|---|
-| GET | `/api/health` | 任意 | Host | — | `{ ok, mode, version }` |
+| GET | `/api/health` | 任意 | Host | — | `{ ok, mode }` |
 | GET | `/api/state` | Web | Host（有 Origin 时校验） | — | `snapshot` |
 | POST | `/api/events` | Hook | Host + Token | `AgentEvent`（`ts` 可省略），支持 Hook 附带 `transcriptPath` | `202` |
 | POST | `/api/approvals` | hook | Host + Token | `{ sessionId, summary, risk, ruleId, detail, tool }` | **长轮询**：拿到决定返回 `200 Decision`；超时或被取消返回 `204` |
@@ -237,7 +237,7 @@ stateDiagram-v2
 |---|---|
 | Host 白名单 | 所有 HTTP 和 WS 请求的 `Host` 必须是 `127.0.0.1:<port>`、`localhost:<port>` 或 `[::1]:<port>`，否则返回 421。这是为了防 DNS rebinding：rebinding 之后同源 GET 不带 Origin，单靠 Origin 校验挡不住 |
 | Origin（浏览器） | 浏览器同源 GET 不带 `Origin`，因此 GET 请求在携带 `Origin` 时才校验其为本地地址；POST 请求必须带本地 `Origin` 且要求 `Content-Type: application/json` |
-| Token（Hook 与 CLI 代理） | Hook 请求带 `X-AgentDeck-Token`（来自 `~/.agentdeck/token`，权限 0600）；`agentmast codex` 连向 daemon 本地代理端口及 daemon 对接后端 `app-server` 使用独立的本机代理令牌，与网页凭据隔离 |
+| Token（Hook 与 CLI 代理） | Hook 请求带 `X-AgentDeck-Token`（来自 `~/.agentdeck/token`，权限 0600；`agentdeck` 命名、内部包 `@agentdeck/*` 及 `~/.agentdeck` 目录为向后兼容保留）；`agentmast codex` 连向 daemon 本地代理端口及 daemon 对接后端 `app-server` 使用独立的本机代理令牌，与网页凭据隔离 |
 | 短时网页凭据（受控操作必选） | `Host / Origin` 校验浏览器来源，受控审批/问题正文读取与决定提交**强制校验服务端短时网页凭据**（未持有效凭据仅返回脱敏卡片状态）。由本机启动命令（`agentmast up` 及重开看板命令）自动签发一次性引导票据经 `#token=...` 换取短时凭据并清除地址栏，替代旧的手动 6 位码 `agentmast pair`；支持 `operator-token revoke` 立即吊销 |
 | WS 握手 | 在 upgrade 阶段校验 Host 与合法本地 Origin（或本地 Token），缺少凭据即拒绝 |
 | 审批 ID 与上下文校验 | 审批 ID 一次性生效。受管文件、权限及规则修订只有在渠道完整展示操作和授权范围时才可批准。服务端再校验展示内容对应的哈希及请求状态。 |

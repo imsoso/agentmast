@@ -1,8 +1,8 @@
-import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { OperatorCredentials } from './operator-credentials.js';
+import { OPERATOR_TTL_MS, OperatorCredentials } from './operator-credentials.js';
 
 const dirs: string[] = [];
 function setup() {
@@ -45,5 +45,17 @@ describe('operator credentials', () => {
     }
     expect(credentials.verify(null)).toBe(false);
     expect(credentials.verify('not-a-token')).toBe(false);
+  });
+
+  it('renews an active credential after half its TTL while expiring inactive ones', () => {
+    const { credentials, path } = setup();
+    const token = credentials.issue();
+    const halfAged = new Date(Date.now() - OPERATOR_TTL_MS / 2 - 1000);
+    utimesSync(path, halfAged, halfAged);
+    expect(credentials.verify(token)).toBe(true);
+    expect(statSync(path).mtimeMs).toBeGreaterThan(halfAged.getTime());
+    const expired = new Date(Date.now() - OPERATOR_TTL_MS - 1000);
+    utimesSync(path, expired, expired);
+    expect(credentials.verify(token)).toBe(false);
   });
 });

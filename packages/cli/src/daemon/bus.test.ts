@@ -33,14 +33,17 @@ it('publishes a bounded reply preview without logging it or changing session act
   try {
     const bus = new Bus({ mode: 'live', persist: true });
     const trace = { sessionId: 'preview-test', kind: 'codex' } as const;
-    bus.ingest({ ...trace, type: 'stop', ts: 2, replyPreview: 'First private reply' });
-    bus.ingest({ ...trace, type: 'reply_preview', ts: 3, replyPreview: 'Second private reply '.repeat(100) });
+    bus.ingest({ ...trace, type: 'prompt', ts: 1, text: 'secret prompt text' });
+    bus.ingest({ ...trace, type: 'tool_pre', ts: 2, tool: { name: 'Bash', input: { command: 'echo secret_token' } } });
+    bus.ingest({ ...trace, type: 'stop', ts: 3, replyPreview: 'First private reply' });
+    bus.ingest({ ...trace, type: 'reply_preview', ts: 4, replyPreview: 'Second private reply '.repeat(100) });
     const [session] = bus.snapshot().sessions;
-    expect(session).toMatchObject({ lastEventAt: 2, status: 'turn_done' });
+    expect(session).toMatchObject({ lastEventAt: 3, status: 'turn_done' });
     expect(session.lastReply).toHaveLength(360);
     expect(session.lastReply).toMatch(/^Second private reply.+…$/);
     const log = readFileSync(join(directory, 'events.jsonl'), 'utf8');
-    expect(log).not.toMatch(/private reply|replyPreview|reply_preview/);
+    expect(log).not.toMatch(/private reply|replyPreview|reply_preview|secret prompt text|secret_token/);
+    expect(log).toContain('"name":"Bash"');
   } finally {
     vi.unstubAllEnvs();
     rmSync(directory, { recursive: true, force: true });

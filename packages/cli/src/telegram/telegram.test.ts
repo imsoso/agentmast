@@ -80,14 +80,14 @@ describe('Telegram pairing', () => {
     expect(calls.at(-1)?.payload.text).toContain('AgentMast paired');
   });
 
-  it('consumes at most five invalid attempts and expires after five minutes', async () => {
+  it('locks out a single sender after five invalid attempts without blocking others, and expires after five minutes', async () => {
     vi.useFakeTimers();
     const locked = fixture();
-    const finish = vi.fn(() => false);
+    const finish = vi.fn(() => true);
     installPairing(locked.bot, '012345', Date.now(), finish);
     for (let attempt = 0; attempt < 5; attempt++) await locked.command('/start 111111');
     await locked.command('/start 012345');
-    expect(finish.mock.calls).toEqual([[undefined]]);
+    expect(finish).not.toHaveBeenCalled();
 
     const expired = fixture();
     const expire = vi.fn(() => false);

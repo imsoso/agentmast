@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { stateDir } from '../local-state.js';
 import { DEFAULT_APPROVAL_TIMEOUT_SEC } from '../approval-limits.js';
@@ -11,6 +11,8 @@ import {
   type Session,
   type TokenDataset,
 } from '@agentdeck/shared';
+
+const MAX_EVENT_LOG_BYTES = 2 * 1024 * 1024;
 
 type Listener = (msg: ServerMessage) => void;
 
@@ -126,8 +128,14 @@ export class Bus {
     this.sessions.set(ev.sessionId, next);
     if (this.logFile && ev.type !== 'reply_preview' && ev.type !== 'input_status') {
       try {
-        const { replyPreview: _replyPreview, pendingInputCount: _pendingInputCount, inputCallId: _inputCallId, ...loggedEvent } = ev;
-        appendFileSync(this.logFile, JSON.stringify(loggedEvent) + '\n', { mode: 0o600 });
+        try {
+          if (statSync(this.logFile).size >= MAX_EVENT_LOG_BYTES) renameSync(this.logFile, `${this.logFile}.1`);
+        } catch {
+          /* file may not exist yet */
+        }
+        const { replyPreview: _replyPreview, pendingInputCount: _pendingInputCount, inputCallId: _inputCallId, text: _text, tool, ...loggedEvent } = ev;
+        const sanitized = tool ? { ...loggedEvent, tool: { name: tool.name } } : loggedEvent;
+        appendFileSync(this.logFile, JSON.stringify(sanitized) + '\n', { mode: 0o600 });
       } catch {
         /* logging must never break the pipeline */
       }

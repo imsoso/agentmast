@@ -295,3 +295,36 @@ it('returns a pending question to the native client when its session ends', asyn
     expect(inputs.list()).toEqual([]);
   });
 });
+
+it('returns 400 for malformed static URLs, sets security headers, and validates /api/events', async ({ skip }) => {
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { Bus } = await import('./bus.js');
+  const { startServer } = await import('./server.js');
+  const webDir = mkdtempSync(join(tmpdir(), 'agentmast-webdir-'));
+  writeFileSync(join(webDir, 'index.html'), '<!doctype html><html></html>');
+  const bus = new Bus({ mode: 'live' });
+  let srv: Awaited<ReturnType<typeof startServer>>;
+  try { srv = await startServer({ bus, port: 0, token: 'hook-token', webDir }); }
+  catch (err) { rmSync(webDir, { recursive: true, force: true }); if ((err as NodeJS.ErrnoException).code === 'EPERM') return skip(); throw err; }
+  try {
+    const malformed = await fetch(`${srv.url}/%E0%A4%A`);
+    expect(malformed.status).toBe(400);
+    const home = await fetch(`${srv.url}/`);
+    expect(home.status).toBe(200);
+    expect(home.headers.get('x-frame-options')).toBe('DENY');
+    expect(home.headers.get('content-security-policy')).toBe("frame-ancestors 'none'");
+    expect(home.headers.get('x-content-type-options')).toBe('nosniff');
+    const badEvent = await fetch(`${srv.url}/api/events`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-agentdeck-token': 'hook-token' },
+      body: JSON.stringify({ sessionId: 's', type: 'unknown_type' }),
+    });
+    expect(badEvent.status).toBe(400);
+  } finally {
+    srv.close();
+    bus.reset();
+    rmSync(webDir, { recursive: true, force: true });
+  }
+});

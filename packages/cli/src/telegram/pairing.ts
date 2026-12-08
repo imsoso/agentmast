@@ -14,7 +14,7 @@ export function installPairing(
   startsAt: number,
   finish: (chat: Pick<TelegramConfig, 'chatId' | 'userId'> | undefined) => boolean,
 ) {
-  let attempts = 0;
+  const attempts = new Map<number, number>();
   let completed = false;
   bot.command('start', async ctx => {
     if (completed || ctx.chat.type !== 'private' || !ctx.from || ctx.from.is_bot || !ctx.message
@@ -24,6 +24,8 @@ export function installPairing(
       finish(undefined);
       return;
     }
+    const senderAttempts = attempts.get(ctx.from.id) ?? 0;
+    if (senderAttempts >= MAX_ATTEMPTS) return;
     const supplied = ctx.match.trim();
     if (!supplied) {
       await ctx.reply('Send /start followed by the pairing code shown in your AgentMast terminal.');
@@ -33,10 +35,9 @@ export function installPairing(
       await ctx.reply(saved ? 'AgentMast paired. Approval requests will appear in this chat when AgentMast is running.'
         : 'AgentMast could not save this pairing.');
     } else {
-      attempts++;
-      completed = attempts >= MAX_ATTEMPTS;
-      if (completed) finish(undefined);
-      await ctx.reply(completed ? 'Pairing code expired. Start setup again.' : 'Invalid pairing code.');
+      const nextAttempts = senderAttempts + 1;
+      if (attempts.size < 1024 || attempts.has(ctx.from.id)) attempts.set(ctx.from.id, nextAttempts);
+      await ctx.reply(nextAttempts >= MAX_ATTEMPTS ? 'Too many invalid attempts for this user.' : 'Invalid pairing code.');
     }
   });
 }
