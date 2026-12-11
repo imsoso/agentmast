@@ -108,7 +108,7 @@ export function reduceSession(prev: Session | undefined, ev: AgentEvent): Sessio
       break;
     case 'interrupt':
       if (s.status === 'running' || s.status === 'waiting_terminal') {
-        s.status = 'waiting_input';
+        s.status = 'turn_done';
         delete s.nativeApprovalPending;
         if (ev.text) s.lastAction = ev.text;
       }

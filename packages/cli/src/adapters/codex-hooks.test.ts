@@ -37,7 +37,7 @@ describe('Codex native hook payloads', () => {
     expect(event('SessionStart', { source: 'compact' })).toBeUndefined();
     const active = reduceSession(undefined, event('UserPromptSubmit')!);
     const interrupted = reduceSession(active, event('Interrupt')!);
-    expect(interrupted).toMatchObject({ status: 'waiting_input', lastAction: 'Turn interrupted' });
+    expect(interrupted).toMatchObject({ status: 'turn_done', lastAction: 'Turn interrupted' });
   });
 
   it('shows native approval even when the daemon missed the turn start', () => {

@@ -76,6 +76,17 @@ describe('Codex async input tracking', () => {
 });
 
 describe('transcript token usage', () => {
+  it('keeps interrupted Codex turns without token reports unavailable and reads a later report', () => {
+    const reader = createUsageReader('codex');
+    reader.consume(JSON.stringify({ type: 'event_msg', payload: { type: 'task_started' } }));
+    reader.consume(JSON.stringify({ type: 'event_msg', payload: { type: 'turn_aborted' } }));
+    expect(reader.totals()).toEqual({});
+    reader.consume(JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: { total_token_usage: {
+      input_tokens: 30, cached_input_tokens: 20, output_tokens: 5,
+    } } } }));
+    expect(reader.totals()).toEqual({ input: 10, cacheRead: 20, output: 5 });
+  });
+
   it('keeps the last Claude usage for each message and request pair', () => {
     const reader = createUsageReader('claude-code');
     reader.consume(JSON.stringify({ type: 'assistant', message: { id: 'placeholder', model: '<synthetic>', usage: { input_tokens: 0 } } }));

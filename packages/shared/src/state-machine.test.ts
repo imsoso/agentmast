@@ -61,6 +61,18 @@ describe('session state machine', () => {
     expect(reduceSession(s, ev('tool_post')).status).toBe('running');
   });
 
+  it('ends an interrupted turn while preserving any separately tracked question and usage', () => {
+    for (const waiting of [false, true]) {
+      const events = [ev('session_start'), ev('prompt'), ev('usage', { usage: { input: 10, output: 2 } }),
+        ev('input_status', { pendingInputCount: 1 })];
+      if (waiting) events.push(ev('notify', { notifyKind: 'permission_prompt' }));
+      const interrupted = run(...events, ev('interrupt', { text: 'Turn interrupted' }));
+      expect(interrupted).toMatchObject({ status: 'turn_done', lastAction: 'Turn interrupted', pendingInputCount: 1, tokens: { input: 10, output: 2 } });
+      expect(interrupted.nativeApprovalPending).toBeUndefined();
+      expect(reduceSession(interrupted, ev('prompt')).status).toBe('running');
+    }
+  });
+
   it('done is terminal until a new session_start', () => {
     const s = run(ev('session_start'), ev('session_end'), ev('prompt'));
     expect(s.status).toBe('done');
