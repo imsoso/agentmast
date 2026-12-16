@@ -100,6 +100,17 @@ flowchart LR
 
 The dashboard listens on loopback. AgentMast stores local configuration and the normalized event log under `~/.agentdeck`. When Telegram is enabled, the bot sends supported permission previews, Claude Code questions, and privacy-limited input reminders to the paired chat. A preview may include a command or file path; questions and answers may contain sensitive information. [Architecture and security model](docs/architecture.md)
 
+## Security boundary
+
+AgentMast is a notification and confirmation channel, not a security boundary. It helps you answer a permission request when you are away from your computer; it does not decide whether a command is safe, and it does not stop a model from reaching the same effect through scripts or indirect calls. Matching command text alone cannot do that reliably, so AgentMast only forwards requests that the client already asks a human to confirm.
+
+For real protection, restrict the environment the agent runs in:
+
+- Run agents under an account with minimal privileges.
+- Expose only the directories the task needs.
+- Review the full command and target by hand before approving high-risk actions such as changing services or deleting directories.
+- For remote machines, such as older Windows hosts, first confirm that a reachable channel to the machine exists. AgentMast only covers local sessions where its hooks are installed.
+
 ## FAQ
 
 - **Why don’t `Antigravity.app` Desktop or standalone `agy` CLI `Approve` dialogs appear on the dashboard or Telegram?**
